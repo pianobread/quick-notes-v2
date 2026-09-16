@@ -5,10 +5,15 @@ only knows about the layer(s) directly below it (spec section 11).
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List
 
-from PySide6.QtWidgets import QApplication, QMessageBox, QStyle
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle
 
 from app.note_manager import NoteManager
 from app.settings import SettingsManager
@@ -20,6 +25,13 @@ from ui.tray import TrayIcon
 from utils.paths import get_database_path, get_settings_path
 
 logger = logging.getLogger(__name__)
+
+EXPORT_FORMAT_VERSION = 1
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "_", name).strip(" .") or "note"
+    return cleaned[:60]
 
 
 class QuickNotesApp:
@@ -55,7 +67,9 @@ class QuickNotesApp:
     def _connect_signals(self) -> None:
         self.window.new_note_requested.connect(self.create_new_note)
         self.window.note_selected.connect(self.open_note)
-        self.window.delete_requested.connect(self.delete_note)
+        self.window.delete_requested.connect(self.delete_notes)
+        self.window.export_requested.connect(self.export_notes)
+        self.window.import_requested.connect(self.import_notes)
         self.window.search_changed.connect(self.search_notes)
         self.window.settings_requested.connect(self.open_settings)
         self.window.hide_requested.connect(self.hide_window)
@@ -82,31 +96,32 @@ class QuickNotesApp:
         self._apply_shortcut_bindings()
 
     def _apply_shortcut_bindings(self) -> None:
+        # Only new-note/previous-note are *global* (system-wide) shortcuts,
+        # registered via RegisterHotKey so they work even when Quick Notes
+        # isn't focused - that's the whole point of a "summon from
+        # anywhere" hotkey. The move-window shortcuts are handled locally
+        # instead (see MainWindow._apply_move_shortcuts): they only need
+        # to work while the window is already focused, and going through
+        # RegisterHotKey for them was actually counterproductive - Win+Arrow
+        # combos are frequently already claimed system-wide (by the shell's
+        # own snap handling, PowerToys, etc.), so registration kept failing
+        # with a spurious "already used by another application" warning for
+        # a shortcut that was never meant to be global in the first place.
         if self._shortcut_manager is None:
             return
 
         failed: list[str] = []
 
         def bind(name: str, shortcut: str, callback) -> None:
-            if not shortcut:
-                # An empty shortcut is a deliberate "disabled" state (only
-                # the move-window shortcuts can be cleared this way - new
-                # note/previous note always fall back to a default instead).
-                self._shortcut_manager.unregister(name)
-                return
             if not self._shortcut_manager.register(name, shortcut, callback):
                 failed.append(shortcut)
 
         bind("new_note", self.settings.shortcut_new_note, self.create_new_note)
         bind(
-            "previous_note",
+            "toggle_window",
             self.settings.shortcut_previous_note,
-            self.handle_previous_note_shortcut,
+            self.handle_toggle_window_shortcut,
         )
-        bind("move_up", self.settings.shortcut_move_up, lambda: self._move_window(0, -1))
-        bind("move_down", self.settings.shortcut_move_down, lambda: self._move_window(0, 1))
-        bind("move_left", self.settings.shortcut_move_left, lambda: self._move_window(-1, 0))
-        bind("move_right", self.settings.shortcut_move_right, lambda: self._move_window(1, 0))
 
         if failed:
             QMessageBox.warning(
@@ -116,10 +131,6 @@ class QuickNotesApp:
                 "already be used by another application: " + ", ".join(failed) +
                 ". You can change them in Settings.",
             )
-
-    def _move_window(self, dx: int, dy: int) -> None:
-        step = self.settings.window_move_step
-        self.window.move_by(dx * step, dy * step)
 
     # -- note operations ----------------------------------------------------
 
@@ -167,17 +178,89 @@ class QuickNotesApp:
             )
         self._refresh_note_list()
 
-    def delete_note(self, note_id: int) -> None:
+    def delete_notes(self, note_ids: List[int]) -> None:
+        if not note_ids:
+            return
         try:
-            self.note_manager.delete_note(note_id)
+            self.note_manager.delete_notes(note_ids)
         except StorageError:
             logger.exception("Delete failed")
-            self._show_transient_error("Could not delete that note.")
+            self._show_transient_error("Could not delete the selected note(s).")
             return
         if self.note_manager.current_note is None:
             self._open_most_recent_or_new()
         else:
             self._refresh_note_list()
+
+    def export_notes(self, note_ids: List[int]) -> None:
+        notes = self.note_manager.get_notes_by_ids(note_ids)
+        if not notes:
+            return
+
+        default_name = (
+            f"{_safe_filename(notes[0].display_name)}.json"
+            if len(notes) == 1
+            else "quick_notes_export.json"
+        )
+        path_str, _ = QFileDialog.getSaveFileName(
+            self.window, "Export Notes", default_name, "Quick Notes Export (*.json)"
+        )
+        if not path_str:
+            return
+        path = Path(path_str)
+        if path.suffix.lower() != ".json":
+            path = path.with_suffix(".json")
+
+        payload = {
+            "quick_notes_export_version": EXPORT_FORMAT_VERSION,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "notes": [
+                {
+                    "content_html": note.content_html,
+                    "created_at": note.created_at.isoformat(),
+                    "modified_at": note.modified_at.isoformat(),
+                }
+                for note in notes
+            ],
+        }
+        try:
+            path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except OSError as exc:
+            logger.exception("Export failed")
+            self._show_transient_error(f"Could not export notes: {exc}")
+            return
+
+        QMessageBox.information(
+            self.window,
+            "Quick Notes",
+            f"Exported {len(notes)} note{'s' if len(notes) != 1 else ''} to {path.name}.",
+        )
+
+    def import_notes(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self.window, "Import Notes", "", "Quick Notes Export (*.json);;All files (*)"
+        )
+        if not path_str:
+            return
+
+        try:
+            raw = Path(path_str).read_text(encoding="utf-8")
+            data = json.loads(raw)
+            entries = data.get("notes") if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                raise ValueError("This file doesn't look like a Quick Notes export.")
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            self._show_transient_error(f"Could not import notes: {exc}")
+            return
+
+        imported = self.note_manager.import_notes(entries)
+        self._refresh_note_list()
+        if imported:
+            QMessageBox.information(
+                self.window, "Quick Notes", f"Imported {imported} note{'s' if imported != 1 else ''}."
+            )
+        else:
+            self._show_transient_error("No notes were found in that file.")
 
     def search_notes(self, query: str) -> None:
         notes = self.note_manager.search_notes(query)
@@ -191,22 +274,28 @@ class QuickNotesApp:
 
     # -- shortcut behaviors -------------------------------------------------
 
-    def handle_previous_note_shortcut(self) -> None:
-        """Implements the previous-note shortcut's show/navigate/hide
-        behavior described in NoteManager.compute_previous_note()."""
-        self.window.flush_pending_edits()
-        if self.note_manager.is_current_note_empty() and self.note_manager.current_note is not None:
-            self.note_manager.delete_note(self.note_manager.current_note.id)
+    def handle_toggle_window_shortcut(self) -> None:
+        """Default Ctrl+Alt+P: a pure show/hide toggle for the window.
 
-        if self.window.isVisible() and self.note_manager.is_showing_previous_note():
+        This used to navigate to a "previous note" via NoteManager's
+        anchor-tracking logic (compute_previous_note/navigate_to_previous_note/
+        is_showing_previous_note - still present there, just unused now).
+        That meant pressing the shortcut again after hiding could bring
+        back a different, older note instead of the one you were just
+        looking at. This version never switches notes at all: whatever
+        note is open stays open the whole time it's hidden, so showing
+        the window again always brings back that exact same note.
+        """
+        if self.window.isVisible():
+            self.window.flush_pending_edits()
+            if self.note_manager.is_current_note_empty() and self.note_manager.current_note is not None:
+                # Don't leave an empty note behind just because the window
+                # was hidden - matches the cleanup on quit/new note.
+                self.note_manager.delete_note(self.note_manager.current_note.id)
+                self._open_most_recent_or_new()
             self.hide_window()
-            return
-
-        note = self.note_manager.navigate_to_previous_note()
-        if note is not None:
-            self.window.load_note_html(note.content_html)
-        self.show_window()
-        self._refresh_note_list()
+        else:
+            self.show_window()
 
     def show_window(self) -> None:
         self.window.show_and_focus()

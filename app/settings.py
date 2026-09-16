@@ -19,16 +19,24 @@ logger = logging.getLogger(__name__)
 class Settings:
     # Global shortcuts (parsed by shortcuts/global_shortcut.py)
     shortcut_new_note: str = "Ctrl+Alt+N"
+    # Field name kept as-is for settings.json backwards compatibility, but
+    # this is now a pure show/hide toggle for the window (see
+    # app.application.handle_toggle_window_shortcut) - it never switches
+    # to a different note anymore.
     shortcut_previous_note: str = "Ctrl+Alt+P"
 
-    # Global "move window" shortcuts - lets the window be repositioned
-    # without a mouse (e.g. to peek at whatever is underneath it). Unlike
-    # the two shortcuts above, an empty string here is a valid, deliberate
-    # "disabled" state rather than falling back to a default.
+    # "Move window" shortcuts - lets the window be repositioned without a
+    # mouse (e.g. to peek at whatever is underneath it). These are LOCAL
+    # shortcuts (only active while Quick Notes itself has focus - see
+    # ui/main_window.py's _create_move_shortcuts), not global/system-wide
+    # hotkeys like the two above: Win+Arrow combos are frequently already
+    # claimed system-wide by the shell's own window-snap handling or other
+    # utilities, so registering them globally kept failing with a spurious
+    # "already used by another application" error. An empty string here is
+    # a valid, deliberate "disabled" state rather than falling back to a
+    # default (unlike the two shortcuts above).
     # "Meta" is Qt's portable name for the Windows/Super key (QKeySequence
-    # doesn't understand the string "Win"); shortcuts/global_shortcut.py's
-    # own parser accepts both spellings, but the string stored here has to
-    # be one QKeySequenceEdit can also display and round-trip correctly.
+    # doesn't understand the string "Win").
     shortcut_move_up: str = "Meta+Up"
     shortcut_move_down: str = "Meta+Down"
     shortcut_move_left: str = "Meta+Left"

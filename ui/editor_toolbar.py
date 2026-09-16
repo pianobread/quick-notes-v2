@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QFont, QTextListFormat
-from PySide6.QtWidgets import QComboBox, QInputDialog, QToolBar, QToolButton
+from PySide6.QtWidgets import QComboBox, QFileDialog, QInputDialog, QMessageBox, QToolBar, QToolButton
 
 from ui.editor import NoteEditor
 
@@ -38,6 +38,7 @@ class EditorToolbar(QToolBar):
         self.addSeparator()
 
         self._add_action("🔗", "Insert link", self._prompt_link)
+        self._add_action("🖼", "Insert image", self._prompt_image)
         self._add_action("∑", "Insert equation (Ctrl+Shift+E)", editor.open_equation_dialog)
 
         self._editor.cursorPositionChanged.connect(self.update_format_states)
@@ -109,3 +110,13 @@ class EditorToolbar(QToolBar):
         url, ok = QInputDialog.getText(self, "Insert Link", "URL:")
         if ok and url.strip():
             self._editor.insert_link(url.strip())
+
+    def _prompt_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Insert Image",
+            "",
+            "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)",
+        )
+        if path and not self._editor.insert_image_from_file(path):
+            QMessageBox.warning(self, "Insert Image", "Couldn't read that file as an image.")

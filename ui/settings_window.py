@@ -7,6 +7,7 @@ from typing import Dict, Optional
 
 from PySide6.QtGui import QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -39,7 +41,18 @@ class SettingsWindow(QDialog):
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Quick Notes Settings")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
+        # This dialog has grown a lot of rows (equation/move-shortcut/
+        # preset controls on top of the original settings) - tall enough
+        # that on a lot of screens it used to render partly off-screen
+        # with no way to reach the OK button. Cap it to a sane fraction of
+        # the available screen and let the content scroll instead.
+        screen = QApplication.primaryScreen()
+        max_height = 640
+        if screen is not None:
+            max_height = max(420, int(screen.availableGeometry().height() * 0.85))
+        self.resize(460, min(640, max_height))
+
         self._base_settings = settings
         # Working copy of custom presets so edits are only committed on OK
         self._custom_presets: Dict[str, Dict[str, str]] = dict(settings.custom_presets)
@@ -50,13 +63,25 @@ class SettingsWindow(QDialog):
         self._accent_color = settings.accent_color
         self._equation_color = settings.equation_color
 
-        form = QFormLayout(self)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        scroll_content = QWidget()
+        form = QFormLayout(scroll_content)
+        form.setContentsMargins(12, 12, 12, 12)
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll_area.setWidget(scroll_content)
+        outer_layout.addWidget(scroll_area, 1)
 
         self._shortcut_new = QKeySequenceEdit(QKeySequence(settings.shortcut_new_note))
         form.addRow("New note shortcut:", self._shortcut_new)
 
         self._shortcut_prev = QKeySequenceEdit(QKeySequence(settings.shortcut_previous_note))
-        form.addRow("Previous note shortcut:", self._shortcut_prev)
+        form.addRow("Show/hide window shortcut:", self._shortcut_prev)
 
         self._opacity = QDoubleSpinBox()
         self._opacity.setRange(0.35, 1.0)
@@ -136,11 +161,12 @@ class SettingsWindow(QDialog):
         form.addRow("Equation color:", self._equation_color_button)
 
         # ── Move-window shortcuts ────────────────────────────────────────────
-        move_group = QGroupBox("Move window (global shortcuts)")
+        move_group = QGroupBox("Move window (while focused)")
         move_layout = QFormLayout(move_group)
         move_hint = QLabel(
             "Reposition the window without a mouse (default: the Windows "
-            "key + an arrow). Leave a field blank to disable that direction. "
+            "key + an arrow). Only works while Quick Notes is focused - "
+            "leave a field blank to disable that direction. "
             "\u201cMeta\u201d in a shortcut means the Windows key."
         )
         move_hint.setWordWrap(True)
@@ -197,13 +223,18 @@ class SettingsWindow(QDialog):
         # this explicitly - see ui/theme.py).
         self._on_appearance_changed(self._appearance.currentText())
 
-        # ── OK / Cancel ───────────────────────────────────────────────────
+        # ── OK / Cancel (pinned outside the scroll area - always reachable,
+        # even if the rest of the content needs to scroll) ─────────────────
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        button_bar = QWidget()
+        button_layout = QHBoxLayout(button_bar)
+        button_layout.setContentsMargins(12, 8, 12, 12)
+        button_layout.addWidget(buttons)
+        outer_layout.addWidget(button_bar)
 
     # ── Theming (this dialog is its own top-level window - see ui/theme.py) ────
 

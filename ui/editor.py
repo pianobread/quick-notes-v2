@@ -4,10 +4,19 @@ equations (spec sections 5-6).
 """
 from __future__ import annotations
 
+import base64
 import logging
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextImageFormat, QTextListFormat
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QTextCharFormat,
+    QTextCursor,
+    QTextImageFormat,
+    QTextListFormat,
+)
 from PySide6.QtWidgets import QTextEdit
 
 from ui.equation_dialog import EquationDialog
@@ -298,6 +307,43 @@ class NoteEditor(QTextEdit):
         fmt.setForeground(QColor(self._accent_color))
         fmt.setFontUnderline(True)
         cursor.insertText(display_text, fmt)
+
+    # -- images ---------------------------------------------------------------
+
+    # A photo straight off a phone/camera would blow out this narrow column
+    # (and bloat the saved note) if inserted at full resolution.
+    _MAX_IMAGE_WIDTH = 480
+
+    def insert_image_from_file(self, path: str) -> bool:
+        """Insert an image file at the cursor. Returns False if the file
+        couldn't be read as an image."""
+        image = QImage(path)
+        if image.isNull():
+            return False
+        return self._insert_image(image)
+
+    def _insert_image(self, image: QImage) -> bool:
+        # Images are embedded directly as a base64 data: URI rather than
+        # via a named resource (contrast with equations, which regenerate
+        # their image from the LaTeX source on load - see
+        # _register_equation_resources). An arbitrary photo can't be
+        # regenerated from nothing, so the pixel data itself has to be
+        # what's stored; a data: URI keeps the note fully self-contained,
+        # which also makes it trivially exportable/importable as-is.
+        if image.width() > self._MAX_IMAGE_WIDTH:
+            image = image.scaledToWidth(
+                self._MAX_IMAGE_WIDTH, Qt.TransformationMode.SmoothTransformation
+            )
+
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not image.save(buffer, "PNG"):
+            return False
+        encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
+
+        cursor = self.textCursor()
+        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}">')
+        return True
 
     # -- lists -------------------------------------------------------------
 

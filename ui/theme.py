@@ -113,10 +113,21 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             border-radius: 4px;
             padding: 2px 4px;
         }}
+        QComboBox:on {{
+            border: 1px solid {accent};
+            border-radius: 4px;
+        }}
+        QComboBox::drop-down {{
+            border: none;
+            background: transparent;
+            width: 18px;
+        }}
         QComboBox QAbstractItemView {{
             background-color: {bg};
             color: {fg};
             selection-background-color: {selection_bg};
+            border: 1px solid {border};
+            outline: none;
         }}
         QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {{
             background-color: {sec_bg};
@@ -124,6 +135,11 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             border: 1px solid {border};
             border-radius: 4px;
             padding: 4px;
+        }}
+        QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+        QKeySequenceEdit:focus, QComboBox:focus {{
+            border: 1px solid {accent};
+            border-radius: 4px;
         }}
         QListWidget {{
             background-color: {bg};

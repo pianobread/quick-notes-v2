@@ -8,7 +8,7 @@ import sys
 from typing import List, Optional
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QTextCursor
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -56,7 +56,9 @@ class _DragStrip(QWidget):
 class MainWindow(QWidget):
     new_note_requested = Signal()
     note_selected = Signal(int)
-    delete_requested = Signal(int)
+    delete_requested = Signal(list)
+    export_requested = Signal(list)
+    import_requested = Signal()
     search_changed = Signal(str)
     settings_requested = Signal()
     hide_requested = Signal()
@@ -75,6 +77,10 @@ class MainWindow(QWidget):
         self._resolved_bg = settings.background_color
         self._resolved_border = "#3e3e3e"
         self._build_ui()
+        # Local (focus-only), not global - see app/application.py's
+        # _apply_shortcut_bindings for why these are handled here instead
+        # of via the system-wide hotkey manager.
+        self._move_shortcuts = self._create_move_shortcuts()
         self.apply_settings(settings)
 
         self._autosave_timer = QTimer(self)
@@ -123,6 +129,8 @@ class MainWindow(QWidget):
         self.note_list.new_note_requested.connect(self.new_note_requested)
         self.note_list.note_selected.connect(self.note_selected)
         self.note_list.delete_requested.connect(self.delete_requested)
+        self.note_list.export_requested.connect(self.export_requested)
+        self.note_list.import_requested.connect(self.import_requested)
         self.note_list.search_changed.connect(self.search_changed)
         self.note_list.setVisible(False)
         self._splitter.addWidget(self.note_list)
@@ -173,10 +181,10 @@ class MainWindow(QWidget):
             self.note_list.focus_search()
 
     def move_by(self, dx: int, dy: int) -> None:
-        """Move the window by (dx, dy) pixels - used by the global
-        "move window" shortcuts (default Win+Arrow keys) so the window can
-        be repositioned without touching the mouse, e.g. to peek at
-        whatever it's covering.
+        """Move the window by (dx, dy) pixels - the actual mechanics
+        behind the move-window shortcuts (see _create_move_shortcuts),
+        so the window can be repositioned without touching the mouse,
+        e.g. to peek at whatever it's covering.
 
         Keeps the window from being pushed somewhere you can't get it back
         from: it can never go above the top of the screen (there's no
@@ -195,6 +203,31 @@ class MainWindow(QWidget):
             new_pos.setX(min(max(new_pos.x(), min_x), max_x))
             new_pos.setY(min(max(new_pos.y(), min_y), max_y))
         self.move(new_pos)
+
+    def _create_move_shortcuts(self) -> dict:
+        """Build the (initially unbound) move-window shortcuts. Real key
+        sequences are assigned in apply_settings() since they're
+        user-configurable.
+
+        These are local QShortcuts, not global hotkeys: WidgetWithChildrenShortcut
+        means each one only fires while this window (or a child widget of
+        it, e.g. the editor) actually has focus - moving the window is
+        only useful while you're looking at it anyway, and staying local
+        means these can't fail to register just because something else on
+        the system already claimed the same combination globally.
+        """
+        directions = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+        shortcuts = {}
+        for direction, (dx, dy) in directions.items():
+            shortcut = QShortcut(QKeySequence(), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda dx=dx, dy=dy: self._move_by_step(dx, dy))
+            shortcuts[direction] = shortcut
+        return shortcuts
+
+    def _move_by_step(self, dx: int, dy: int) -> None:
+        step = self._settings.window_move_step
+        self.move_by(dx * step, dy * step)
 
     # -- settings/appearance -----------------------------------------------
 
@@ -225,6 +258,11 @@ class MainWindow(QWidget):
         self.editor.set_accent_color(accent)
 
         self._apply_background_style(settings.background_style, bg)
+
+        self._move_shortcuts["up"].setKey(QKeySequence(settings.shortcut_move_up))
+        self._move_shortcuts["down"].setKey(QKeySequence(settings.shortcut_move_down))
+        self._move_shortcuts["left"].setKey(QKeySequence(settings.shortcut_move_left))
+        self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
 
         stylesheet = build_stylesheet(theme)
         # Dialogs opened from the editor (equation insert/edit) are their
