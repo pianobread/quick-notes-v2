@@ -1,0 +1,13 @@
+# Quick Notes dependencies.
+#
+# PySide6   - the GUI toolkit (window, editor, dialogs, tray icon).
+# matplotlib - used only for its mathtext engine, to render equations
+#              as images (spec section 6). Imported lazily by the app,
+#              so it does not slow down normal note-taking startup.
+#
+# Installed automatically by install.ps1 into a dedicated virtual
+# environment; only needed manually if you are running Quick Notes
+# from source (see README.md).
+
+PySide6>=6.6,<7
+matplotlib>=3.8

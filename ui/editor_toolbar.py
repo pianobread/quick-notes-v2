@@ -1,0 +1,111 @@
+"""Compact formatting toolbar for the note editor."""
+from __future__ import annotations
+
+from PySide6.QtGui import QFont, QTextListFormat
+from PySide6.QtWidgets import QComboBox, QInputDialog, QToolBar, QToolButton
+
+from ui.editor import NoteEditor
+
+
+class EditorToolbar(QToolBar):
+    def __init__(self, editor: NoteEditor, parent=None):
+        super().__init__(parent)
+        self._editor = editor
+        self.setMovable(False)
+        self.setFloatable(False)
+
+        self._btn_bold = self._add_action("B", "Bold (Ctrl+B)", editor.toggle_bold, checkable=True)
+        self._btn_italic = self._add_action("I", "Italic (Ctrl+I)", editor.toggle_italic, checkable=True)
+        self._btn_underline = self._add_action("U", "Underline (Ctrl+U)", editor.toggle_underline, checkable=True)
+        self._btn_strike = self._add_action("S", "Strikethrough (Ctrl+Shift+X)", editor.toggle_strikethrough, checkable=True)
+        self.addSeparator()
+
+        self._heading_box = QComboBox()
+        self._heading_box.addItems(["Normal", "Heading 1", "Heading 2", "Heading 3"])
+        self._heading_box.currentIndexChanged.connect(editor.set_heading)
+        self.addWidget(self._heading_box)
+        self.addSeparator()
+
+        self._btn_bullet = self._add_action("\u2022", "Bulleted list (Ctrl+Shift+L)", editor.toggle_bullet_list, checkable=True)
+        self._btn_numbered = self._add_action("1.", "Numbered list (Ctrl+Shift+O)", editor.toggle_numbered_list, checkable=True)
+        self._btn_checkbox = self._add_action("\u2611", "Checkbox (Ctrl+Shift+C)", editor.insert_checkbox)
+        self.addSeparator()
+
+        self._btn_code = self._add_action("</>", "Code (Ctrl+` or Ctrl+Shift+M)", editor.toggle_code_format, checkable=True)
+        self._btn_size_up = self._add_action("A+", "Increase size (Ctrl+=)", lambda: editor.increase_font_size())
+        self._btn_size_down = self._add_action("A-", "Decrease size (Ctrl+-)", lambda: editor.decrease_font_size())
+        self._btn_font = self._add_action("Aa", "Cycle font (Ctrl+Shift+F)", editor.cycle_font_family)
+        self.addSeparator()
+
+        self._add_action("🔗", "Insert link", self._prompt_link)
+        self._add_action("∑", "Insert equation (Ctrl+Shift+E)", editor.open_equation_dialog)
+
+        self._editor.cursorPositionChanged.connect(self.update_format_states)
+        self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
+        self.update_format_states()
+
+    def _add_action(self, label: str, tooltip: str, callback, checkable: bool = False) -> QToolButton:
+        button = QToolButton()
+        button.setText(label)
+        button.setToolTip(tooltip)
+        button.setCheckable(checkable)
+        button.clicked.connect(callback)
+        self.addWidget(button)
+        return button
+
+    def update_format_states(self) -> None:
+        cursor = self._editor.textCursor()
+        char_fmt = cursor.charFormat()
+
+        self._btn_bold.blockSignals(True)
+        self._btn_italic.blockSignals(True)
+        self._btn_underline.blockSignals(True)
+        self._btn_strike.blockSignals(True)
+        self._btn_code.blockSignals(True)
+        self._btn_bullet.blockSignals(True)
+        self._btn_numbered.blockSignals(True)
+        self._heading_box.blockSignals(True)
+
+        is_bold = char_fmt.fontWeight() > QFont.Weight.Normal
+        self._btn_bold.setChecked(is_bold)
+        self._btn_italic.setChecked(char_fmt.fontItalic())
+        self._btn_underline.setChecked(char_fmt.fontUnderline())
+        self._btn_strike.setChecked(char_fmt.fontStrikeOut())
+
+        families = char_fmt.fontFamilies()
+        is_code = bool(families) and families[0] == "Consolas"
+        self._btn_code.setChecked(is_code)
+
+        current_list = cursor.currentList()
+        is_bullet = False
+        is_numbered = False
+        if current_list is not None:
+            style = current_list.format().style()
+            is_bullet = (style == QTextListFormat.Style.ListDisc)
+            is_numbered = (style == QTextListFormat.Style.ListDecimal)
+        self._btn_bullet.setChecked(is_bullet)
+        self._btn_numbered.setChecked(is_numbered)
+
+        size = char_fmt.fontPointSize()
+        if size == 20:
+            self._heading_box.setCurrentIndex(1)
+        elif size == 16:
+            self._heading_box.setCurrentIndex(2)
+        elif size == 14:
+            self._heading_box.setCurrentIndex(3)
+        else:
+            self._heading_box.setCurrentIndex(0)
+
+        self._btn_bold.blockSignals(False)
+        self._btn_italic.blockSignals(False)
+        self._btn_underline.blockSignals(False)
+        self._btn_strike.blockSignals(False)
+        self._btn_code.blockSignals(False)
+        self._btn_bullet.blockSignals(False)
+        self._btn_numbered.blockSignals(False)
+        self._heading_box.blockSignals(False)
+
+    def _prompt_link(self) -> None:
+        url, ok = QInputDialog.getText(self, "Insert Link", "URL:")
+        if ok and url.strip():
+            self._editor.insert_link(url.strip())

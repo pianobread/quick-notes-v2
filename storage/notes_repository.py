@@ -1,4 +1,6 @@
-"""Persistence for notes."""
+"""Persistence for notes. The only module that translates between Note
+objects and SQL rows.
+"""
 from __future__ import annotations
 
 import logging
@@ -30,6 +32,13 @@ def _row_to_note(row) -> Note:
 
 
 class NotesRepository:
+    """CRUD + search operations for notes, backed by a Database.
+
+    This is the sole boundary between the application layer and SQL.
+    Swapping SQLite for another storage engine later only requires a new
+    implementation with this same interface (spec section 10).
+    """
+
     def __init__(self, database: Database):
         self._db = database
 
@@ -83,6 +92,17 @@ class NotesRepository:
     def delete(self, note_id: int) -> None:
         with self._db.transaction() as cursor:
             cursor.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+
+    def delete_empty_notes(self) -> int:
+        with self._db.transaction() as cursor:
+            cursor.execute(
+                """
+                DELETE FROM notes
+                WHERE (plain_text IS NULL OR TRIM(plain_text) = '')
+                  AND (content_html IS NULL OR content_html NOT LIKE '%<img%')
+                """
+            )
+            return cursor.rowcount
 
     def search(self, query: str) -> List[Note]:
         query = (query or "").strip()

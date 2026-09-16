@@ -1,4 +1,9 @@
-"""Thin SQLite connection/schema management."""
+"""Thin SQLite connection/schema management.
+
+This is the only module allowed to hold a raw SQLite connection. All SQL
+lives here and in notes_repository.py; nothing above the storage layer
+should ever see a sqlite3 connection or write raw SQL (spec section 10).
+"""
 from __future__ import annotations
 
 import contextlib
@@ -24,21 +29,35 @@ CREATE INDEX IF NOT EXISTS idx_notes_modified_at
 
 
 class StorageError(Exception):
-    """Raised when a storage operation fails."""
+    """Raised when a storage operation fails.
+
+    Callers (the application layer) should catch this, log/report it,
+    and never let a raw sqlite3 exception escape the storage layer.
+    """
 
 
 class Database:
+    """Owns the SQLite connection and schema for Quick Notes.
+
+    A single long-lived connection is used (SQLite handles this well for
+    a single-process desktop app) with WAL journaling enabled so an
+    unexpected shutdown mid-write is unlikely to corrupt the file, and so
+    reads are not blocked by the occasional autosave write.
+    """
+
     def __init__(self, db_path: Path):
         self.db_path = db_path
         self._connection: Optional[sqlite3.Connection] = None
 
     def connect(self) -> None:
         try:
+            # Ensure the parent directory exists; a fresh install may not
+            # have created it yet.
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._connection = sqlite3.connect(
                 str(self.db_path),
                 check_same_thread=False,
-                isolation_level=None,
+                isolation_level=None,  # autocommit; we manage transactions explicitly
             )
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA journal_mode = WAL;")
@@ -66,6 +85,12 @@ class Database:
 
     @contextlib.contextmanager
     def transaction(self) -> Iterator[sqlite3.Cursor]:
+        """Run a block of statements atomically.
+
+        Commits on success; rolls back and raises StorageError on
+        failure, so a failed save can never leave the database (or the
+        user's note) in a half-written state.
+        """
         conn = self.connection
         cursor = conn.cursor()
         try:

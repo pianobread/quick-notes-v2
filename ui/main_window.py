@@ -4,6 +4,7 @@ Windows title bar (spec section 2)."""
 from __future__ import annotations
 
 import logging
+import sys
 from typing import List, Optional
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
@@ -18,11 +19,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.settings import Settings
+from app.settings import Settings, resolve_theme
 from models.note import Note
 from ui.editor import NoteEditor
 from ui.editor_toolbar import EditorToolbar
 from ui.note_list import NoteListPanel
+from ui.theme import build_stylesheet, detect_dark_system
+from utils.win_compositor import apply_acrylic, apply_mica, remove_compositor_effect
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +72,8 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         self._settings = settings
+        self._resolved_bg = settings.background_color
+        self._resolved_border = "#3e3e3e"
         self._build_ui()
         self.apply_settings(settings)
 
@@ -167,6 +172,30 @@ class MainWindow(QWidget):
         if self.note_list.isVisible():
             self.note_list.focus_search()
 
+    def move_by(self, dx: int, dy: int) -> None:
+        """Move the window by (dx, dy) pixels - used by the global
+        "move window" shortcuts (default Win+Arrow keys) so the window can
+        be repositioned without touching the mouse, e.g. to peek at
+        whatever it's covering.
+
+        Keeps the window from being pushed somewhere you can't get it back
+        from: it can never go above the top of the screen (there's no
+        title bar to drag it back down by), and always leaves a sliver
+        on-screen horizontally/at the bottom.
+        """
+        screen = self.screen()
+        new_pos = self.pos() + QPoint(dx, dy)
+        if screen is not None:
+            geo = screen.availableGeometry()
+            margin = 40
+            min_x = geo.left() - self.width() + margin
+            max_x = geo.right() - margin
+            min_y = geo.top()
+            max_y = geo.bottom() - margin
+            new_pos.setX(min(max(new_pos.x(), min_x), max_x))
+            new_pos.setY(min(max(new_pos.y(), min_y), max_y))
+        self.move(new_pos)
+
     # -- settings/appearance -----------------------------------------------
 
     def apply_settings(self, settings: Settings) -> None:
@@ -174,42 +203,80 @@ class MainWindow(QWidget):
         self.setWindowOpacity(settings.window_opacity)
         self.resize(settings.window_width, settings.window_height)
 
+        is_dark_system = detect_dark_system()
+        theme = resolve_theme(settings, is_dark_system)
+        bg = theme["background_color"]
+        fg = theme["text_color"]
+        accent = theme["accent_color"]
+
+        self._resolved_bg = bg
+        self._resolved_border = theme["border_color"]
+
         font = self.editor.font()
         font.setFamily(settings.editor_font)
         font.setPointSize(settings.text_size)
         self.editor.setFont(font)
+        # Equations and links each have their own colour: an explicit
+        # override if the user set one, otherwise they follow the theme
+        # (text colour / accent colour respectively) so switching presets
+        # updates them immediately instead of leaving stale colours behind.
+        eq_color = settings.equation_color or fg
+        self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
+        self.editor.set_accent_color(accent)
 
-        stylesheet = f"""
-            QTextEdit {{
-                background-color: {settings.background_color};
-                color: {settings.text_color};
-                border: none;
-            }}
-            QLabel, QPushButton, QToolButton {{
-                color: {settings.text_color};
-            }}
-            QPushButton, QToolButton {{
-                background: transparent;
-                border: none;
-            }}
-            QPushButton:hover, QToolButton:hover {{
-                background-color: rgba(255, 255, 255, 30);
-                border-radius: 4px;
-            }}
-        """
+        self._apply_background_style(settings.background_style, bg)
+
+        stylesheet = build_stylesheet(theme)
+        # Dialogs opened from the editor (equation insert/edit) are their
+        # own top-level windows and don't inherit this stylesheet
+        # automatically - hand it to the editor so it can apply it there
+        # too (see ui/theme.py for why).
+        self.editor.set_dialog_stylesheet(stylesheet)
         self.setStyleSheet(stylesheet)
         self.update()
 
+    def _apply_background_style(self, style: str, bg_hex: str) -> None:
+        """Apply (or remove) the Windows Acrylic/Mica compositor backdrop.
+
+        This setting used to be stored and shown in Settings but nothing
+        ever called the compositor helpers in utils/win_compositor.py, so
+        choosing "acrylic" or "mica" silently did nothing. A no-op off
+        Windows (win_compositor's functions already guard for that), so
+        this is safe to call unconditionally on every apply_settings().
+        """
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(self.winId())
+        except Exception:
+            logger.debug("Could not resolve a native window handle", exc_info=True)
+            return
+
+        remove_compositor_effect(hwnd)  # always start clean before (re)applying
+        if style == "acrylic":
+            color = QColor(bg_hex)
+            if not color.isValid():
+                color = QColor("#1e1e1e")
+            tint = (0x80 << 24) | (color.blue() << 16) | (color.green() << 8) | color.red()
+            apply_acrylic(hwnd, tint)
+        elif style == "mica":
+            apply_mica(hwnd)
+        # "solid" (or anything unrecognized): leave the compositor effect
+        # removed and rely on the normal translucent-paint background.
+
     def paintEvent(self, event) -> None:
-        # A translucent frameless QWidget has a fully transparent (and
-        # therefore square-cornered) surface by default, so the rounded
-        # background is painted here explicitly.
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
         radius = self._settings.corner_radius
-        path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), radius, radius)
-        painter.fillPath(path, QColor(self._settings.background_color))
+        rect = self.rect().adjusted(0, 0, -1, -1)
+        path.addRoundedRect(rect, radius, radius)
+        painter.fillPath(path, QColor(self._resolved_bg))
+
+        pen_color = QColor(self._resolved_border)
+        pen_color.setAlpha(120)
+        painter.setPen(pen_color)
+        painter.drawPath(path)
         super().paintEvent(event)
 
     # -- autosave debouncing -------------------------------------------------

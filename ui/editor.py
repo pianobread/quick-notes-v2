@@ -7,10 +7,18 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextListFormat
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextImageFormat, QTextListFormat
 from PySide6.QtWidgets import QTextEdit
 
-from ui.equations import CHECKBOX_CHECKED, CHECKBOX_UNCHECKED, render_equation_image
+from ui.equation_dialog import EquationDialog
+from ui.equations import (
+    CHECKBOX_CHECKED,
+    CHECKBOX_UNCHECKED,
+    equation_resource_name,
+    equation_source_from_resource,
+    font_family_to_fontset,
+    render_equation_image,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +39,10 @@ class NoteEditor(QTextEdit):
         self.setAcceptRichText(True)
         self.setFrameStyle(0)
         self.setTabChangesFocus(False)
+        self._equation_foreground = "#ffffff"
+        self._equation_font_size: float = 16.0
+        self._accent_color = "#4c9ffe"
+        self._dialog_stylesheet = ""
         self.textChanged.connect(self.content_changed)
 
     # -- persistence helpers --------------------------------------------
@@ -39,10 +51,142 @@ class NoteEditor(QTextEdit):
         return self.toHtml()
 
     def set_html(self, html: str) -> None:
+        # Equation images use custom resource URLs.  Recreate those resources
+        # before setHtml() so persisted equations render immediately after a
+        # note is reopened instead of depending on an in-memory image object.
+        self._register_equation_resources(html)
         was_blocked = self.blockSignals(True)
         self.setHtml(html)
+        # Links are saved with an explicit colour baked into their character
+        # format (see insert_link/_refresh_link_colors below). If the note
+        # was last saved under a different theme/accent colour, repaint them
+        # to match the *current* one instead of leaving the stale colour.
+        self._refresh_link_colors()
         self.blockSignals(was_blocked)
         self.moveCursor(QTextCursor.MoveOperation.End)
+
+    @property
+    def equation_foreground(self) -> str:
+        return self._equation_foreground
+
+    @property
+    def equation_font_size(self) -> float:
+        return self._equation_font_size
+
+    def set_equation_foreground(self, color: str) -> None:
+        self.set_equation_appearance(color, self._equation_font_size)
+
+    def set_equation_font_size(self, font_size: float) -> None:
+        self.set_equation_appearance(self._equation_foreground, font_size)
+
+    def set_equation_appearance(self, foreground: str, font_size: float) -> None:
+        """Update the colour and/or size used for equations and re-render
+        every equation already in the document to match (spec section 6 +
+        the appearance-customization follow-up: equations must react to
+        settings changes immediately, not just newly-inserted ones)."""
+        self._equation_foreground = foreground or self._equation_foreground
+        try:
+            self._equation_font_size = max(1.0, float(font_size))
+        except (TypeError, ValueError):
+            pass
+        self._refresh_equation_resources()
+
+    def set_accent_color(self, color: str) -> None:
+        """Update the accent colour used for hyperlinks and repaint every
+        link already in the document to match (previously this was a fixed
+        colour that never changed with the theme - see _refresh_link_colors)."""
+        if not color:
+            return
+        self._accent_color = color
+        self._refresh_link_colors()
+
+    def set_dialog_stylesheet(self, stylesheet: str) -> None:
+        """Stash the current theme's stylesheet so dialogs opened from
+        here (the equation editor) can apply it to themselves. Dialogs are
+        their own top-level windows, so they don't automatically inherit
+        a style sheet set on the main window (see ui/theme.py)."""
+        self._dialog_stylesheet = stylesheet
+
+    def _register_equation_resources(self, html: str) -> None:
+        import re
+
+        names = set(re.findall(r"equation://v1/[A-Za-z0-9_-]+", html or ""))
+        fontset = font_family_to_fontset(self.font().family())
+        for resource_name in names:
+            source = equation_source_from_resource(resource_name)
+            if source is None:
+                continue
+            image = render_equation_image(
+                source,
+                font_size=self._equation_font_size,
+                foreground=self._equation_foreground,
+                fontset=fontset,
+            )
+            if image is not None:
+                self.document().addResource(
+                    self.document().ResourceType.ImageResource,
+                    QUrl(resource_name),
+                    image,
+                )
+
+    def _refresh_equation_resources(self) -> None:
+        # QTextDocument doesn't expose an image-resource iterator, so scan the
+        # serialized HTML for our stable equation resource names instead.
+        import re
+        names = set(re.findall(r"equation://v1/[A-Za-z0-9_-]+", self.toHtml() or ""))
+        fontset = font_family_to_fontset(self.font().family())
+        for resource_name in names:
+            source = equation_source_from_resource(resource_name)
+            if source is None:
+                continue
+            image = render_equation_image(
+                source,
+                font_size=self._equation_font_size,
+                foreground=self._equation_foreground,
+                fontset=fontset,
+            )
+            if image is not None:
+                self.document().addResource(
+                    self.document().ResourceType.ImageResource,
+                    QUrl(resource_name),
+                    image,
+                )
+        self.viewport().update()
+
+    def _refresh_link_colors(self) -> None:
+        """Recolour every hyperlink already in the document to the current
+        accent colour.  Runs with signals blocked by the caller (or blocks
+        them itself) so this never looks like a user edit / triggers an
+        autosave on its own."""
+        color = QColor(self._accent_color)
+        if not color.isValid():
+            return
+
+        was_blocked = self.blockSignals(True)
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()
+        try:
+            block = self.document().begin()
+            while block.isValid():
+                it = block.begin()
+                while not it.atEnd():
+                    fragment = it.fragment()
+                    if fragment.isValid() and fragment.charFormat().isAnchor():
+                        frag_cursor = QTextCursor(self.document())
+                        frag_cursor.setPosition(fragment.position())
+                        frag_cursor.setPosition(
+                            fragment.position() + fragment.length(),
+                            QTextCursor.MoveMode.KeepAnchor,
+                        )
+                        fmt = QTextCharFormat()
+                        fmt.setForeground(color)
+                        frag_cursor.mergeCharFormat(fmt)
+                    it += 1
+                block = block.next()
+        finally:
+            cursor.endEditBlock()
+            self.blockSignals(was_blocked)
+        self.viewport().update()
 
     # -- basic character formatting ---------------------------------------
 
@@ -72,13 +216,19 @@ class NoteEditor(QTextEdit):
     def toggle_code_format(self) -> None:
         fmt = QTextCharFormat()
         current = self.currentCharFormat()
-        is_code = current.fontFamily() == "Consolas"
+        # Note: QTextCharFormat.fontFamily()/setFontFamily() (a single
+        # family name) are deprecated in favor of the FontFamilies
+        # (list) API in this Qt version; the deprecated accessors were
+        # observed to crash the process outright, so the list-based API
+        # is used here instead even though only one family is ever set.
+        current_families = current.fontFamilies()
+        is_code = bool(current_families) and current_families[0] == "Consolas"
         if is_code:
-            fmt.setFontFamily(self.font().family())
+            fmt.setFontFamilies([self.font().family()])
             fmt.setFontFixedPitch(False)
             fmt.clearBackground()
         else:
-            fmt.setFontFamily("Consolas")
+            fmt.setFontFamilies(["Consolas"])
             fmt.setFontFixedPitch(True)
             fmt.setBackground(QColor(128, 128, 128, 60))
         self._merge_char_format(fmt)
@@ -103,13 +253,49 @@ class NoteEditor(QTextEdit):
     def set_alignment(self, alignment: Qt.AlignmentFlag) -> None:
         self.setAlignment(alignment)
 
+    def increase_font_size(self, delta: float = 2.0) -> None:
+        cursor = self.textCursor()
+        current_fmt = cursor.charFormat()
+        current_size = current_fmt.fontPointSize() or self.font().pointSize() or 11
+        new_size = min(max(current_size + delta, 8), 48)
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(new_size)
+        self._merge_char_format(fmt)
+
+    def decrease_font_size(self, delta: float = 2.0) -> None:
+        cursor = self.textCursor()
+        current_fmt = cursor.charFormat()
+        current_size = current_fmt.fontPointSize() or self.font().pointSize() or 11
+        new_size = min(max(current_size - delta, 8), 48)
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(new_size)
+        self._merge_char_format(fmt)
+
+    def cycle_font_family(self) -> None:
+        """Cycle font family between sans-serif, serif, and monospace."""
+        families = ["Segoe UI", "Georgia", "Consolas"]
+        cursor = self.textCursor()
+        current_families = cursor.charFormat().fontFamilies()
+        current_family = current_families[0] if current_families else self.font().family()
+
+        next_family = families[0]
+        for i, family in enumerate(families):
+            if current_family.lower() == family.lower():
+                next_family = families[(i + 1) % len(families)]
+                break
+
+        fmt = QTextCharFormat()
+        fmt.setFontFamilies([next_family])
+        fmt.setFontFixedPitch(next_family == "Consolas")
+        self._merge_char_format(fmt)
+
     def insert_link(self, url: str, text: str | None = None) -> None:
         cursor = self.textCursor()
         display_text = text or url
         fmt = QTextCharFormat()
         fmt.setAnchor(True)
         fmt.setAnchorHref(url)
-        fmt.setForeground(QColor("#4c9ffe"))
+        fmt.setForeground(QColor(self._accent_color))
         fmt.setFontUnderline(True)
         cursor.insertText(display_text, fmt)
 
@@ -131,6 +317,13 @@ class NoteEditor(QTextEdit):
             cursor.setBlockFormat(block_fmt)
             current_list.remove(cursor.block())
         else:
+            if current_list is not None:
+                # Switching from one list style to a different one: the
+                # block must be detached from its current list before
+                # joining a new one. Leaving a block referenced by two
+                # QTextList objects at once corrupts the document and
+                # can crash later, unrelated-looking operations.
+                current_list.remove(cursor.block())
             list_fmt = QTextListFormat()
             list_fmt.setStyle(style)
             cursor.createList(list_fmt)
@@ -150,17 +343,41 @@ class NoteEditor(QTextEdit):
         fails, e.g. because of a malformed equation - the editor must
         never crash on bad input (spec section 15).
         """
-        image = render_equation_image(latex_source)
+        fontset = font_family_to_fontset(self.font().family())
+        image = render_equation_image(
+            latex_source,
+            font_size=self._equation_font_size,
+            foreground=self._equation_foreground,
+            fontset=fontset,
+        )
         if image is None:
             return False
 
         cursor = self.textCursor()
-        resource_name = f"equation://{abs(hash(latex_source))}-{id(image)}"
+        resource_name = equation_resource_name(latex_source.strip())
         self.document().addResource(
-            self.document().ResourceType.ImageResource, QUrl(resource_name), image
+            self.document().ResourceType.ImageResource,
+            QUrl(resource_name),
+            image,
         )
         cursor.insertImage(resource_name)
         return True
+
+    def open_equation_dialog(self) -> None:
+        """Open the equation insertion dialog (also triggered by Ctrl+Shift+E)."""
+        fontset = font_family_to_fontset(self.font().family())
+        dialog = EquationDialog(
+            self,
+            foreground=self._equation_foreground,
+            font_size=self._equation_font_size,
+            fontset=fontset,
+        )
+        dialog.setStyleSheet(self._dialog_stylesheet)
+        if dialog.exec():
+            text = dialog.equation_text()
+            if text:
+                self.insert_equation(text)
+
 
     # -- internal -----------------------------------------------------------
 
@@ -170,6 +387,47 @@ class NoteEditor(QTextEdit):
             cursor.select(QTextCursor.SelectionType.WordUnderCursor)
         cursor.mergeCharFormat(fmt)
         self.mergeCurrentCharFormat(fmt)
+
+    # -- equation editing --------------------------------------------------
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        """Double-click an equation to edit its original source."""
+        cursor = self.cursorForPosition(event.position().toPoint())
+        fmt = cursor.charFormat()
+        if fmt.isImageFormat():
+            image_format = QTextImageFormat(fmt)
+            source = equation_source_from_resource(image_format.name())
+            if source is not None:
+                fontset = font_family_to_fontset(self.font().family())
+                dialog = EquationDialog(
+                    self,
+                    initial_text=source,
+                    foreground=self._equation_foreground,
+                    font_size=self._equation_font_size,
+                    fontset=fontset,
+                )
+                dialog.setStyleSheet(self._dialog_stylesheet)
+                if dialog.exec():
+                    new_source = dialog.equation_text()
+                    image = render_equation_image(
+                        new_source,
+                        font_size=self._equation_font_size,
+                        foreground=self._equation_foreground,
+                        fontset=fontset,
+                    )
+                    if image is not None:
+                        resource_name = equation_resource_name(new_source)
+                        self.document().addResource(
+                            self.document().ResourceType.ImageResource,
+                            QUrl(resource_name),
+                            image,
+                        )
+                        cursor.setPosition(cursor.position())
+                        cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
+                        cursor.insertImage(resource_name)
+                        self.content_changed.emit()
+                return
+        super().mouseDoubleClickEvent(event)
 
     # -- interactive checkboxes -------------------------------------------
 
@@ -199,3 +457,79 @@ class NoteEditor(QTextEdit):
                 select_cursor.insertText(replacement)
                 return True
         return False
+
+    def keyPressEvent(self, event) -> None:
+        modifiers = event.modifiers()
+        key = event.key()
+
+        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+
+        if ctrl and not alt:
+            if key == Qt.Key.Key_B and not shift:
+                self.toggle_bold()
+                event.accept()
+                return
+            if key == Qt.Key.Key_I and not shift:
+                self.toggle_italic()
+                event.accept()
+                return
+            if key == Qt.Key.Key_U and not shift:
+                self.toggle_underline()
+                event.accept()
+                return
+            if (key == Qt.Key.Key_X and shift) or (key == Qt.Key.Key_S and alt):
+                self.toggle_strikethrough()
+                event.accept()
+                return
+            if (key == Qt.Key.Key_QuoteLeft and not shift) or (key == Qt.Key.Key_M and shift):
+                self.toggle_code_format()
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Equal, Qt.Key.Key_Plus, Qt.Key.Key_BracketRight):
+                self.increase_font_size()
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Minus, Qt.Key.Key_BracketLeft):
+                self.decrease_font_size()
+                event.accept()
+                return
+            if key == Qt.Key.Key_F and shift:
+                self.cycle_font_family()
+                event.accept()
+                return
+            if key == Qt.Key.Key_L and shift:
+                self.toggle_bullet_list()
+                event.accept()
+                return
+            if key == Qt.Key.Key_O and shift:
+                self.toggle_numbered_list()
+                event.accept()
+                return
+            if key == Qt.Key.Key_C and shift:
+                self.insert_checkbox()
+                event.accept()
+                return
+            if key == Qt.Key.Key_E and shift:
+                self.open_equation_dialog()
+                event.accept()
+                return
+            if key == Qt.Key.Key_0:
+                self.set_heading(0)
+                event.accept()
+                return
+            if key == Qt.Key.Key_1:
+                self.set_heading(1)
+                event.accept()
+                return
+            if key == Qt.Key.Key_2:
+                self.set_heading(2)
+                event.accept()
+                return
+            if key == Qt.Key.Key_3:
+                self.set_heading(3)
+                event.accept()
+                return
+
+        super().keyPressEvent(event)

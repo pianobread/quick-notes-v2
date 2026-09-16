@@ -1,0 +1,4 @@
+# Extra dependency needed only to run the automated test suite
+# (tests/). Not required to run the app itself, so it is kept out of
+# requirements.txt / the installer's venv.
+pytest>=7.4

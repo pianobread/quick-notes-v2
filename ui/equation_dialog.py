@@ -16,10 +16,20 @@ from ui.equations import render_equation_image
 
 
 class EquationDialog(QDialog):
-    def __init__(self, parent=None, initial_text: str = ""):
+    def __init__(
+        self,
+        parent=None,
+        initial_text: str = "",
+        foreground: str = "#ffffff",
+        font_size: float = 13,
+        fontset: str = "dejavusans",
+    ):
         super().__init__(parent)
         self.setWindowTitle("Insert Equation")
         self.setModal(True)
+        self._foreground = foreground
+        self._font_size = font_size
+        self._fontset = fontset
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(r"Enter a formula (e.g. \frac{x^2+y^2}{z}):"))
@@ -30,6 +40,7 @@ class EquationDialog(QDialog):
         self._preview = QLabel("Preview will appear here")
         self._preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview.setMinimumHeight(60)
+        self._preview.setScaledContents(False)
         layout.addWidget(self._preview)
 
         buttons = QDialogButtonBox(
@@ -54,13 +65,31 @@ class EquationDialog(QDialog):
             self._preview.setPixmap(QPixmap())
             return
 
-        image = render_equation_image(text)
+        image = render_equation_image(
+            text,
+            foreground=self._foreground,
+            font_size=self._font_size,
+            fontset=self._fontset,
+        )
         if image is None:
             self._preview.setPixmap(QPixmap())
             self._preview.setText("Could not render this equation")
         else:
             self._preview.setText("")
-            self._preview.setPixmap(QPixmap.fromImage(image))
+            # Scale pixmap to logical pixels (devicePixelRatio already set on image)
+            pixmap = QPixmap.fromImage(image)
+            # Display at half physical size so it looks correct at high DPI
+            logical_w = int(image.width() / image.devicePixelRatio())
+            logical_h = int(image.height() / image.devicePixelRatio())
+            self._preview.setPixmap(
+                pixmap.scaled(
+                    logical_w,
+                    logical_h,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
 
     def equation_text(self) -> str:
         return self._input.text().strip()
+
