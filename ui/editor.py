@@ -1,17 +1,20 @@
 """The note editor widget: a lightweight rich-text editor with support
-for headings, lists, checkboxes, links, code spans, and rendered math
+for headings, lists, checkboxes, links, code spans, images, and rendered math
 equations (spec sections 5-6).
 """
 from __future__ import annotations
 
 import base64
 import logging
+from typing import Optional
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QMimeData, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QImage,
+    QImageReader,
+    QPixmap,
     QTextCharFormat,
     QTextCursor,
     QTextImageFormat,
@@ -33,15 +36,11 @@ logger = logging.getLogger(__name__)
 
 
 class NoteEditor(QTextEdit):
-    """Rich-text editor for a single note.
-
-    Kept intentionally close to a plain QTextEdit: formatting is applied
-    directly to the current selection/cursor using Qt's built-in rich
-    text model rather than a custom document format, so the widget stays
-    simple and its HTML output round-trips cleanly through storage.
-    """
+    """Rich-text editor for a single note."""
 
     content_changed = Signal()
+
+    _MAX_IMAGE_WIDTH = 600
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -49,7 +48,7 @@ class NoteEditor(QTextEdit):
         self.setFrameStyle(0)
         self.setTabChangesFocus(False)
         self._equation_foreground = "#ffffff"
-        self._equation_font_size: float = 16.0
+        self._equation_font_size = 16.0
         self._accent_color = "#4c9ffe"
         self._dialog_stylesheet = ""
         self.textChanged.connect(self.content_changed)
@@ -60,16 +59,9 @@ class NoteEditor(QTextEdit):
         return self.toHtml()
 
     def set_html(self, html: str) -> None:
-        # Equation images use custom resource URLs.  Recreate those resources
-        # before setHtml() so persisted equations render immediately after a
-        # note is reopened instead of depending on an in-memory image object.
         self._register_equation_resources(html)
         was_blocked = self.blockSignals(True)
         self.setHtml(html)
-        # Links are saved with an explicit colour baked into their character
-        # format (see insert_link/_refresh_link_colors below). If the note
-        # was last saved under a different theme/accent colour, repaint them
-        # to match the *current* one instead of leaving the stale colour.
         self._refresh_link_colors()
         self.blockSignals(was_blocked)
         self.moveCursor(QTextCursor.MoveOperation.End)
@@ -89,10 +81,6 @@ class NoteEditor(QTextEdit):
         self.set_equation_appearance(self._equation_foreground, font_size)
 
     def set_equation_appearance(self, foreground: str, font_size: float) -> None:
-        """Update the colour and/or size used for equations and re-render
-        every equation already in the document to match (spec section 6 +
-        the appearance-customization follow-up: equations must react to
-        settings changes immediately, not just newly-inserted ones)."""
         self._equation_foreground = foreground or self._equation_foreground
         try:
             self._equation_font_size = max(1.0, float(font_size))
@@ -101,19 +89,12 @@ class NoteEditor(QTextEdit):
         self._refresh_equation_resources()
 
     def set_accent_color(self, color: str) -> None:
-        """Update the accent colour used for hyperlinks and repaint every
-        link already in the document to match (previously this was a fixed
-        colour that never changed with the theme - see _refresh_link_colors)."""
         if not color:
             return
         self._accent_color = color
         self._refresh_link_colors()
 
     def set_dialog_stylesheet(self, stylesheet: str) -> None:
-        """Stash the current theme's stylesheet so dialogs opened from
-        here (the equation editor) can apply it to themselves. Dialogs are
-        their own top-level windows, so they don't automatically inherit
-        a style sheet set on the main window (see ui/theme.py)."""
         self._dialog_stylesheet = stylesheet
 
     def _register_equation_resources(self, html: str) -> None:
@@ -139,8 +120,6 @@ class NoteEditor(QTextEdit):
                 )
 
     def _refresh_equation_resources(self) -> None:
-        # QTextDocument doesn't expose an image-resource iterator, so scan the
-        # serialized HTML for our stable equation resource names instead.
         import re
         names = set(re.findall(r"equation://v1/[A-Za-z0-9_-]+", self.toHtml() or ""))
         fontset = font_family_to_fontset(self.font().family())
@@ -163,10 +142,6 @@ class NoteEditor(QTextEdit):
         self.viewport().update()
 
     def _refresh_link_colors(self) -> None:
-        """Recolour every hyperlink already in the document to the current
-        accent colour.  Runs with signals blocked by the caller (or blocks
-        them itself) so this never looks like a user edit / triggers an
-        autosave on its own."""
         color = QColor(self._accent_color)
         if not color.isValid():
             return
@@ -225,11 +200,6 @@ class NoteEditor(QTextEdit):
     def toggle_code_format(self) -> None:
         fmt = QTextCharFormat()
         current = self.currentCharFormat()
-        # Note: QTextCharFormat.fontFamily()/setFontFamily() (a single
-        # family name) are deprecated in favor of the FontFamilies
-        # (list) API in this Qt version; the deprecated accessors were
-        # observed to crash the process outright, so the list-based API
-        # is used here instead even though only one family is ever set.
         current_families = current.fontFamilies()
         is_code = bool(current_families) and current_families[0] == "Consolas"
         if is_code:
@@ -310,26 +280,24 @@ class NoteEditor(QTextEdit):
 
     # -- images ---------------------------------------------------------------
 
-    # A photo straight off a phone/camera would blow out this narrow column
-    # (and bloat the saved note) if inserted at full resolution.
-    _MAX_IMAGE_WIDTH = 480
-
     def insert_image_from_file(self, path: str) -> bool:
-        """Insert an image file at the cursor. Returns False if the file
-        couldn't be read as an image."""
-        image = QImage(path)
-        if image.isNull():
+        """Insert an image file at the cursor. Returns False if unreadable."""
+        try:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            image = reader.read()
+            if image.isNull():
+                return False
+            return self._insert_image(image)
+        except Exception:
+            logger.exception("Failed to insert image from %s", path)
             return False
-        return self._insert_image(image)
 
     def _insert_image(self, image: QImage) -> bool:
-        # Images are embedded directly as a base64 data: URI rather than
-        # via a named resource (contrast with equations, which regenerate
-        # their image from the LaTeX source on load - see
-        # _register_equation_resources). An arbitrary photo can't be
-        # regenerated from nothing, so the pixel data itself has to be
-        # what's stored; a data: URI keeps the note fully self-contained,
-        # which also makes it trivially exportable/importable as-is.
+        """Embed an image directly as a base64 PNG data: URI."""
+        if image.isNull():
+            return False
+
         if image.width() > self._MAX_IMAGE_WIDTH:
             image = image.scaledToWidth(
                 self._MAX_IMAGE_WIDTH, Qt.TransformationMode.SmoothTransformation
@@ -342,8 +310,49 @@ class NoteEditor(QTextEdit):
         encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
 
         cursor = self.textCursor()
-        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}">')
+        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}"><br>')
+        self.ensureCursorVisible()
+        self.content_changed.emit()
         return True
+
+    # -- clipboard paste and drag & drop for images ----------------------------
+
+    def canInsertFromMimeData(self, source: QMimeData) -> bool:
+        if source.hasImage():
+            return True
+        if source.hasUrls():
+            for url in source.urls():
+                if url.isLocalFile() and self._is_image_path(url.toLocalFile()):
+                    return True
+        return super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if source.hasImage():
+            image_data = source.imageData()
+            if isinstance(image_data, QImage) and not image_data.isNull():
+                if self._insert_image(image_data):
+                    return
+            elif isinstance(image_data, QPixmap) and not image_data.isNull():
+                if self._insert_image(image_data.toImage()):
+                    return
+
+        if source.hasUrls():
+            inserted_any = False
+            for url in source.urls():
+                if url.isLocalFile():
+                    local_path = url.toLocalFile()
+                    if self._is_image_path(local_path):
+                        if self.insert_image_from_file(local_path):
+                            inserted_any = True
+            if inserted_any:
+                return
+
+        super().insertFromMimeData(source)
+
+    @staticmethod
+    def _is_image_path(path: str) -> bool:
+        ext = path.lower().rsplit(".", 1)[-1] if "." in path else ""
+        return ext in ("png", "jpg", "jpeg", "bmp", "gif", "webp")
 
     # -- lists -------------------------------------------------------------
 
@@ -364,11 +373,6 @@ class NoteEditor(QTextEdit):
             current_list.remove(cursor.block())
         else:
             if current_list is not None:
-                # Switching from one list style to a different one: the
-                # block must be detached from its current list before
-                # joining a new one. Leaving a block referenced by two
-                # QTextList objects at once corrupts the document and
-                # can crash later, unrelated-looking operations.
                 current_list.remove(cursor.block())
             list_fmt = QTextListFormat()
             list_fmt.setStyle(style)
@@ -382,13 +386,7 @@ class NoteEditor(QTextEdit):
     # -- equations ----------------------------------------------------------
 
     def insert_equation(self, latex_source: str) -> bool:
-        """Render latex_source (mathtext syntax) and insert it as an
-        inline image at the cursor position.
-
-        Returns False (without modifying the document) if rendering
-        fails, e.g. because of a malformed equation - the editor must
-        never crash on bad input (spec section 15).
-        """
+        """Render latex_source and insert as an inline image at cursor."""
         fontset = font_family_to_fontset(self.font().family())
         image = render_equation_image(
             latex_source,
@@ -410,7 +408,7 @@ class NoteEditor(QTextEdit):
         return True
 
     def open_equation_dialog(self) -> None:
-        """Open the equation insertion dialog (also triggered by Ctrl+Shift+E)."""
+        """Open the equation insertion dialog."""
         fontset = font_family_to_fontset(self.font().family())
         dialog = EquationDialog(
             self,
@@ -423,7 +421,6 @@ class NoteEditor(QTextEdit):
             text = dialog.equation_text()
             if text:
                 self.insert_equation(text)
-
 
     # -- internal -----------------------------------------------------------
 

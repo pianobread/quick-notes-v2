@@ -96,17 +96,6 @@ class QuickNotesApp:
         self._apply_shortcut_bindings()
 
     def _apply_shortcut_bindings(self) -> None:
-        # Only new-note/previous-note are *global* (system-wide) shortcuts,
-        # registered via RegisterHotKey so they work even when Quick Notes
-        # isn't focused - that's the whole point of a "summon from
-        # anywhere" hotkey. The move-window shortcuts are handled locally
-        # instead (see MainWindow._apply_move_shortcuts): they only need
-        # to work while the window is already focused, and going through
-        # RegisterHotKey for them was actually counterproductive - Win+Arrow
-        # combos are frequently already claimed system-wide (by the shell's
-        # own snap handling, PowerToys, etc.), so registration kept failing
-        # with a spurious "already used by another application" warning for
-        # a shortcut that was never meant to be global in the first place.
         if self._shortcut_manager is None:
             return
 
@@ -275,22 +264,9 @@ class QuickNotesApp:
     # -- shortcut behaviors -------------------------------------------------
 
     def handle_toggle_window_shortcut(self) -> None:
-        """Default Ctrl+Alt+P: a pure show/hide toggle for the window.
-
-        This used to navigate to a "previous note" via NoteManager's
-        anchor-tracking logic (compute_previous_note/navigate_to_previous_note/
-        is_showing_previous_note - still present there, just unused now).
-        That meant pressing the shortcut again after hiding could bring
-        back a different, older note instead of the one you were just
-        looking at. This version never switches notes at all: whatever
-        note is open stays open the whole time it's hidden, so showing
-        the window again always brings back that exact same note.
-        """
         if self.window.isVisible():
             self.window.flush_pending_edits()
             if self.note_manager.is_current_note_empty() and self.note_manager.current_note is not None:
-                # Don't leave an empty note behind just because the window
-                # was hidden - matches the cleanup on quit/new note.
                 self.note_manager.delete_note(self.note_manager.current_note.id)
                 self._open_most_recent_or_new()
             self.hide_window()

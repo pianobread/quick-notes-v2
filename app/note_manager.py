@@ -9,7 +9,6 @@ widgets directly, and must be usable/testable independently of the UI).
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import List, Optional
 
 from models.note import Note
@@ -17,15 +16,6 @@ from storage.notes_repository import NotesRepository
 from utils.html_text import html_to_plain_text
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_optional_timestamp(value: object) -> Optional[datetime]:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
 
 
 class NoteManager:
@@ -122,8 +112,7 @@ class NoteManager:
         logger.info("Deleted note id=%s", note_id)
 
     def delete_notes(self, note_ids: List[int]) -> None:
-        """Delete several notes at once - used by the note list's
-        multi-select delete."""
+        """Delete several notes at once - used by the note list's multi-select delete."""
         self._repository.delete_many(note_ids)
         if self._current_note is not None and self._current_note.id in note_ids:
             self._current_note = None
@@ -134,11 +123,7 @@ class NoteManager:
         return self._repository.get_many(note_ids)
 
     def import_notes(self, entries: List[dict]) -> int:
-        """Import notes from parsed export data (see
-        app.application.export_notes for the schema). Malformed entries
-        are skipped rather than aborting the whole batch, so one bad
-        record doesn't block the rest of a real export from importing.
-        Returns the number of notes actually imported."""
+        """Import notes from parsed export data. Returns number of notes imported."""
         imported = 0
         for entry in entries:
             if not isinstance(entry, dict):
@@ -147,8 +132,18 @@ class NoteManager:
             if not isinstance(content_html, str) or not content_html.strip():
                 continue
             plain_text = html_to_plain_text(content_html)
-            created_at = _parse_optional_timestamp(entry.get("created_at"))
-            modified_at = _parse_optional_timestamp(entry.get("modified_at"))
+            created_at = None
+            modified_at = None
+            if isinstance(entry.get("created_at"), str):
+                try:
+                    created_at = datetime.fromisoformat(entry["created_at"])
+                except ValueError:
+                    pass
+            if isinstance(entry.get("modified_at"), str):
+                try:
+                    modified_at = datetime.fromisoformat(entry["modified_at"])
+                except ValueError:
+                    pass
             self._repository.import_note(
                 content_html=content_html,
                 plain_text=plain_text,
@@ -178,15 +173,6 @@ class NoteManager:
         return self._repository.delete_empty_notes()
 
     # -- previous-note navigation ----------------------------------------
-    #
-    # NOTE: not currently used by the UI. The Ctrl+Alt+P shortcut used to
-    # call this (via application.handle_previous_note_shortcut), but that
-    # meant showing the window again after hiding it could bring back a
-    # *different*, older note instead of the one just being worked on -
-    # confusing in practice. The shortcut is now a plain show/hide toggle
-    # (application.handle_toggle_window_shortcut) that never changes which
-    # note is open. This logic is left in place, fully tested, in case
-    # note-cycling is wanted again later as an explicit, separate feature.
 
     def compute_previous_note(self) -> Optional[Note]:
         """Return the note that the previous-note shortcut should show.

@@ -77,9 +77,6 @@ class MainWindow(QWidget):
         self._resolved_bg = settings.background_color
         self._resolved_border = "#3e3e3e"
         self._build_ui()
-        # Local (focus-only), not global - see app/application.py's
-        # _apply_shortcut_bindings for why these are handled here instead
-        # of via the system-wide hotkey manager.
         self._move_shortcuts = self._create_move_shortcuts()
         self.apply_settings(settings)
 
@@ -181,16 +178,7 @@ class MainWindow(QWidget):
             self.note_list.focus_search()
 
     def move_by(self, dx: int, dy: int) -> None:
-        """Move the window by (dx, dy) pixels - the actual mechanics
-        behind the move-window shortcuts (see _create_move_shortcuts),
-        so the window can be repositioned without touching the mouse,
-        e.g. to peek at whatever it's covering.
-
-        Keeps the window from being pushed somewhere you can't get it back
-        from: it can never go above the top of the screen (there's no
-        title bar to drag it back down by), and always leaves a sliver
-        on-screen horizontally/at the bottom.
-        """
+        """Move the window by (dx, dy) pixels."""
         screen = self.screen()
         new_pos = self.pos() + QPoint(dx, dy)
         if screen is not None:
@@ -205,17 +193,7 @@ class MainWindow(QWidget):
         self.move(new_pos)
 
     def _create_move_shortcuts(self) -> dict:
-        """Build the (initially unbound) move-window shortcuts. Real key
-        sequences are assigned in apply_settings() since they're
-        user-configurable.
-
-        These are local QShortcuts, not global hotkeys: WidgetWithChildrenShortcut
-        means each one only fires while this window (or a child widget of
-        it, e.g. the editor) actually has focus - moving the window is
-        only useful while you're looking at it anyway, and staying local
-        means these can't fail to register just because something else on
-        the system already claimed the same combination globally.
-        """
+        """Build local move-window shortcuts active only when focused."""
         directions = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
         shortcuts = {}
         for direction, (dx, dy) in directions.items():
@@ -249,10 +227,7 @@ class MainWindow(QWidget):
         font.setFamily(settings.editor_font)
         font.setPointSize(settings.text_size)
         self.editor.setFont(font)
-        # Equations and links each have their own colour: an explicit
-        # override if the user set one, otherwise they follow the theme
-        # (text colour / accent colour respectively) so switching presets
-        # updates them immediately instead of leaving stale colours behind.
+        
         eq_color = settings.equation_color or fg
         self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
         self.editor.set_accent_color(accent)
@@ -265,23 +240,12 @@ class MainWindow(QWidget):
         self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
 
         stylesheet = build_stylesheet(theme)
-        # Dialogs opened from the editor (equation insert/edit) are their
-        # own top-level windows and don't inherit this stylesheet
-        # automatically - hand it to the editor so it can apply it there
-        # too (see ui/theme.py for why).
         self.editor.set_dialog_stylesheet(stylesheet)
         self.setStyleSheet(stylesheet)
         self.update()
 
     def _apply_background_style(self, style: str, bg_hex: str) -> None:
-        """Apply (or remove) the Windows Acrylic/Mica compositor backdrop.
-
-        This setting used to be stored and shown in Settings but nothing
-        ever called the compositor helpers in utils/win_compositor.py, so
-        choosing "acrylic" or "mica" silently did nothing. A no-op off
-        Windows (win_compositor's functions already guard for that), so
-        this is safe to call unconditionally on every apply_settings().
-        """
+        """Apply (or remove) the Windows Acrylic/Mica compositor backdrop."""
         if sys.platform != "win32":
             return
         try:
@@ -290,7 +254,7 @@ class MainWindow(QWidget):
             logger.debug("Could not resolve a native window handle", exc_info=True)
             return
 
-        remove_compositor_effect(hwnd)  # always start clean before (re)applying
+        remove_compositor_effect(hwnd)
         if style == "acrylic":
             color = QColor(bg_hex)
             if not color.isValid():
@@ -299,8 +263,6 @@ class MainWindow(QWidget):
             apply_acrylic(hwnd, tint)
         elif style == "mica":
             apply_mica(hwnd)
-        # "solid" (or anything unrecognized): leave the compositor effect
-        # removed and rely on the normal translucent-paint background.
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

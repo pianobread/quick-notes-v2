@@ -1,21 +1,7 @@
 """Shared QSS builder + system dark-mode detection.
 
-Why this exists: Qt style sheets only cascade to widgets living inside the
-*same* top-level window. A QDialog created with ``QDialog(parent)`` is
-still its own top-level window - passing ``parent`` only affects stacking
-order and lifetime, not styling - so it does NOT inherit a style sheet set
-on the parent via ``setStyleSheet()``.
-
-Previously only ``MainWindow`` had a stylesheet applied to it, built
-inline inside ``apply_settings()``. Every dialog (Settings, the
-custom-preset editor, the equation dialog) therefore fell back silently
-to the plain default Qt/OS look - usually a plain white-or-gray panel
-with black text - no matter which theme/preset was active. That is the
-"hardcoded black" the settings window showed.
-
-The fix is to build the stylesheet once, here, from a resolved theme
-palette (``app.settings.resolve_theme``), and apply it explicitly to
-every top-level window: MainWindow *and* each dialog it opens.
+Provides unified styling across all top-level windows (MainWindow, SettingsWindow,
+CustomPresetDialog, EquationDialog).
 """
 from __future__ import annotations
 
@@ -26,11 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 
 def detect_dark_system() -> bool:
-    """Best-effort check of whether the OS is currently in dark mode.
-
-    Falls back to assuming dark, matching the app's default preset, if
-    the platform can't tell us (e.g. no QApplication instance yet).
-    """
+    """Best-effort check of whether the OS is currently in dark mode."""
     app = QApplication.instance()
     if app is None:
         return True
@@ -43,11 +25,6 @@ def detect_dark_system() -> bool:
 def build_stylesheet(theme: Dict[str, str]) -> str:
     """Build the QSS used across every Quick Notes window/dialog from a
     resolved theme palette (see ``app.settings.resolve_theme``).
-
-    Used by MainWindow itself, and passed explicitly to every dialog it
-    opens (SettingsWindow, CustomPresetDialog, EquationDialog) so the
-    whole application reflects the chosen theme, not just the main
-    window.
     """
     bg = theme["background_color"]
     fg = theme["text_color"]
@@ -65,6 +42,7 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
         }}
         QDialog {{
             background-color: {bg};
+            border-radius: 8px;
         }}
         QTextEdit {{
             background-color: {bg};
@@ -78,7 +56,7 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
         QGroupBox {{
             color: {fg};
             border: 1px solid {border};
-            border-radius: 6px;
+            border-radius: 8px;
             margin-top: 10px;
             padding-top: 8px;
         }}
@@ -87,20 +65,42 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             left: 8px;
             padding: 0 4px;
         }}
-        QPushButton, QToolButton {{
+        QPushButton {{
+            color: {fg};
+            background-color: {sec_bg};
+            border: 1px solid {border};
+            border-radius: 6px;
+            padding: 4px 10px;
+            min-height: 20px;
+        }}
+        QPushButton:hover {{
+            background-color: {hover_bg};
+            border: 1px solid {accent};
+        }}
+        QPushButton:pressed {{
+            background-color: {checked_bg};
+        }}
+        QPushButton:disabled {{
+            opacity: 0.5;
+            color: #888888;
+            border-color: {border};
+        }}
+        QToolBar QPushButton, QToolBar QToolButton, QToolButton {{
             color: {fg};
             background: transparent;
             border: 1px solid transparent;
-            border-radius: 4px;
+            border-radius: 6px;
+            padding: 2px 4px;
         }}
-        QPushButton:hover, QToolButton:hover {{
+        QToolBar QPushButton:hover, QToolBar QToolButton:hover, QToolButton:hover {{
             background-color: {hover_bg};
-            border-radius: 4px;
+            border: 1px solid transparent;
+            border-radius: 6px;
         }}
         QToolButton:checked, QPushButton:checked {{
             background-color: {checked_bg};
             border: 1px solid {checked_border};
-            border-radius: 4px;
+            border-radius: 6px;
         }}
         QToolButton:checked:hover, QPushButton:checked:hover {{
             background-color: {checked_bg};
@@ -110,47 +110,89 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             color: {fg};
             background-color: {sec_bg};
             border: 1px solid {border};
-            border-radius: 4px;
-            padding: 2px 4px;
+            border-radius: 6px;
+            padding: 4px 8px;
+            min-height: 20px;
+        }}
+        QComboBox:hover {{
+            border: 1px solid {accent};
         }}
         QComboBox:on {{
             border: 1px solid {accent};
-            border-radius: 4px;
+            border-radius: 6px;
         }}
         QComboBox::drop-down {{
             border: none;
             background: transparent;
-            width: 18px;
+            width: 20px;
+            border-top-right-radius: 6px;
+            border-bottom-right-radius: 6px;
         }}
         QComboBox QAbstractItemView {{
-            background-color: {bg};
+            background-color: {sec_bg};
             color: {fg};
             selection-background-color: {selection_bg};
             border: 1px solid {border};
+            border-radius: 6px;
+            padding: 4px;
             outline: none;
+        }}
+        QComboBox QAbstractItemView::item {{
+            border-radius: 4px;
+            padding: 4px 8px;
+            min-height: 20px;
+        }}
+        QComboBox QAbstractItemView::item:hover {{
+            background-color: {hover_bg};
+        }}
+        QComboBox QAbstractItemView::item:selected {{
+            background-color: {selection_bg};
+            color: {fg};
+        }}
+        QMenu {{
+            background-color: {sec_bg};
+            color: {fg};
+            border: 1px solid {border};
+            border-radius: 8px;
+            padding: 4px;
+        }}
+        QMenu::item {{
+            border-radius: 4px;
+            padding: 4px 16px;
+        }}
+        QMenu::item:selected {{
+            background-color: {selection_bg};
+            color: {fg};
         }}
         QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {{
             background-color: {sec_bg};
             color: {fg};
             border: 1px solid {border};
-            border-radius: 4px;
-            padding: 4px;
+            border-radius: 6px;
+            padding: 4px 8px;
+            min-height: 20px;
         }}
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
         QKeySequenceEdit:focus, QComboBox:focus {{
             border: 1px solid {accent};
-            border-radius: 4px;
+            border-radius: 6px;
         }}
         QListWidget {{
             background-color: {bg};
             color: {fg};
             border: 1px solid {border};
+            border-radius: 6px;
+            padding: 2px;
+        }}
+        QListWidget::item {{
             border-radius: 4px;
+            padding: 4px 6px;
+            margin: 1px 0;
         }}
         QListWidget::item:selected {{
             background-color: {selection_bg};
             color: {fg};
-            border-radius: 3px;
+            border-radius: 4px;
         }}
         QListWidget::item:hover {{
             background-color: {hover_bg};
@@ -160,5 +202,47 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
         }}
         QCheckBox {{
             color: {fg};
+        }}
+        QScrollBar:vertical {{
+            background: transparent;
+            width: 8px;
+            margin: 2px 0;
+            border-radius: 4px;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {border};
+            min-height: 24px;
+            border-radius: 4px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: {accent};
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            height: 0px;
+            background: none;
+        }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+            background: none;
+        }}
+        QScrollBar:horizontal {{
+            background: transparent;
+            height: 8px;
+            margin: 0 2px;
+            border-radius: 4px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {border};
+            min-width: 24px;
+            border-radius: 4px;
+        }}
+        QScrollBar::handle:horizontal:hover {{
+            background: {accent};
+        }}
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+            width: 0px;
+            background: none;
+        }}
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+            background: none;
         }}
     """

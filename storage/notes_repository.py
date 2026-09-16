@@ -106,8 +106,6 @@ class NotesRepository:
             f"SELECT * FROM notes WHERE id IN ({placeholders})", tuple(note_ids)
         )
         by_id = {row["id"]: _row_to_note(row) for row in cursor.fetchall()}
-        # Preserve the caller's ordering (e.g. selection order in the
-        # note list) rather than whatever order SQLite happens to return.
         return [by_id[i] for i in note_ids if i in by_id]
 
     def update(self, note_id: int, content_html: str, plain_text: str) -> Note:
@@ -133,9 +131,7 @@ class NotesRepository:
             cursor.execute("DELETE FROM notes WHERE id = ?", (note_id,))
 
     def delete_many(self, note_ids: List[int]) -> int:
-        """Delete several notes atomically in one transaction - used for
-        the note list's multi-select delete. Returns the number actually
-        deleted."""
+        """Delete several notes atomically in one transaction."""
         if not note_ids:
             return 0
         placeholders = ",".join("?" for _ in note_ids)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Dict, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -41,17 +42,13 @@ class SettingsWindow(QDialog):
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Quick Notes Settings")
-        self.setMinimumWidth(460)
-        # This dialog has grown a lot of rows (equation/move-shortcut/
-        # preset controls on top of the original settings) - tall enough
-        # that on a lot of screens it used to render partly off-screen
-        # with no way to reach the OK button. Cap it to a sane fraction of
-        # the available screen and let the content scroll instead.
+        self.setMinimumSize(440, 300)
+
         screen = QApplication.primaryScreen()
-        max_height = 640
+        max_height = 540
         if screen is not None:
-            max_height = max(420, int(screen.availableGeometry().height() * 0.85))
-        self.resize(460, min(640, max_height))
+            max_height = min(540, int(screen.availableGeometry().height() * 0.82))
+        self.resize(480, max_height)
 
         self._base_settings = settings
         # Working copy of custom presets so edits are only committed on OK
@@ -74,6 +71,8 @@ class SettingsWindow(QDialog):
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll_area.setWidget(scroll_content)
         outer_layout.addWidget(scroll_area, 1)
 
@@ -218,13 +217,9 @@ class SettingsWindow(QDialog):
 
         # ── Connections ───────────────────────────────────────────────────
         self._appearance.currentTextChanged.connect(self._on_appearance_changed)
-        # Initialise button states + theme this dialog to match the
-        # current selection (it's its own top-level window, so it needs
-        # this explicitly - see ui/theme.py).
         self._on_appearance_changed(self._appearance.currentText())
 
-        # ── OK / Cancel (pinned outside the scroll area - always reachable,
-        # even if the rest of the content needs to scroll) ─────────────────
+        # ── OK / Cancel (pinned outside the scroll area) ───────────────────
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -236,13 +231,10 @@ class SettingsWindow(QDialog):
         button_layout.addWidget(buttons)
         outer_layout.addWidget(button_bar)
 
-    # ── Theming (this dialog is its own top-level window - see ui/theme.py) ────
+    # ── Theming ───────────────────────────────────────────────────────────────
 
     def _apply_live_theme(self) -> None:
-        """Restyle this dialog to match whatever appearance/colour choices
-        are currently selected, so it previews the theme live instead of
-        only updating after OK is clicked (and never sitting there
-        unthemed/default-grey while you decide)."""
+        """Restyle this dialog to match whatever appearance/colour choices are selected."""
         snapshot = dataclasses.replace(
             self._base_settings,
             appearance_mode=self._appearance.currentText(),
@@ -260,9 +252,6 @@ class SettingsWindow(QDialog):
         return QKeySequenceEdit(QKeySequence(initial) if initial else QKeySequence())
 
     def _wrap_with_clear(self, edit: QKeySequenceEdit) -> QWidget:
-        """QKeySequenceEdit captures every keypress (including Delete/
-        Backspace) as part of the shortcut, so there's no way to type your
-        way to an empty value - a real clear button is needed instead."""
         container = QWidget()
         row = QHBoxLayout(container)
         row.setContentsMargins(0, 0, 0, 0)
@@ -290,13 +279,11 @@ class SettingsWindow(QDialog):
     def _on_appearance_changed(self, mode: str) -> None:
         """Update colour button labels to match the selected preset."""
         is_system = mode == "system"
-        # In system mode, overrides aren't meaningful; grey them out
         self._background_button.setEnabled(not is_system)
         self._text_color_button.setEnabled(not is_system)
-        self._accent_button.setEnabled(True)  # accent override always allowed
+        self._accent_button.setEnabled(True)
         self._clear_overrides_btn.setEnabled(True)
 
-        # Show what colours the preset would produce
         all_custom = self._custom_presets
         palette = resolve_theme_palette(mode, True, all_custom)
         self._background_button.setText(
@@ -363,10 +350,6 @@ class SettingsWindow(QDialog):
         self._del_preset_btn.setEnabled(has_selection)
 
     def _unique_preset_key(self, name: str, exclude: Optional[str] = None) -> str:
-        """Turn a preset name into a dict key that can never collide with a
-        built-in preset name (a custom preset named e.g. "Dark" used to
-        silently shadow the real Dark preset - see resolve_theme_palette)
-        or with another custom preset."""
         base = name.lower().replace(" ", "_") or "preset"
         taken = set(RESERVED_PRESET_KEYS) | (
             set(self._custom_presets.keys()) - ({exclude} if exclude else set())
@@ -414,10 +397,6 @@ class SettingsWindow(QDialog):
             self._refresh_preset_list()
             self._rebuild_appearance_combo()
             if was_selected:
-                # The rename changed the dict key out from under the
-                # currently-selected preset - without this, the combo
-                # can't find "key" anymore and silently falls back to
-                # "system", quietly discarding the user's selection.
                 self._appearance.setCurrentText(new_key)
             self._on_appearance_changed(self._appearance.currentText())
 
@@ -426,7 +405,6 @@ class SettingsWindow(QDialog):
         if row < 0:
             return
         key = list(self._custom_presets.keys())[row]
-        # If the deleted preset is the current mode, fall back to system
         if self._appearance.currentText() == key:
             self._appearance.setCurrentText("system")
         del self._custom_presets[key]

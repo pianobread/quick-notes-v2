@@ -19,29 +19,14 @@ logger = logging.getLogger(__name__)
 class Settings:
     # Global shortcuts (parsed by shortcuts/global_shortcut.py)
     shortcut_new_note: str = "Ctrl+Alt+N"
-    # Field name kept as-is for settings.json backwards compatibility, but
-    # this is now a pure show/hide toggle for the window (see
-    # app.application.handle_toggle_window_shortcut) - it never switches
-    # to a different note anymore.
     shortcut_previous_note: str = "Ctrl+Alt+P"
 
-    # "Move window" shortcuts - lets the window be repositioned without a
-    # mouse (e.g. to peek at whatever is underneath it). These are LOCAL
-    # shortcuts (only active while Quick Notes itself has focus - see
-    # ui/main_window.py's _create_move_shortcuts), not global/system-wide
-    # hotkeys like the two above: Win+Arrow combos are frequently already
-    # claimed system-wide by the shell's own window-snap handling or other
-    # utilities, so registering them globally kept failing with a spurious
-    # "already used by another application" error. An empty string here is
-    # a valid, deliberate "disabled" state rather than falling back to a
-    # default (unlike the two shortcuts above).
-    # "Meta" is Qt's portable name for the Windows/Super key (QKeySequence
-    # doesn't understand the string "Win").
+    # Move-window shortcuts (local, active only when window has focus)
     shortcut_move_up: str = "Meta+Up"
     shortcut_move_down: str = "Meta+Down"
     shortcut_move_left: str = "Meta+Left"
     shortcut_move_right: str = "Meta+Right"
-    window_move_step: int = 40  # pixels moved per key press
+    window_move_step: int = 40
 
     # Window
     window_opacity: float = 0.92
@@ -54,13 +39,11 @@ class Settings:
     background_style: str = "solid"   # "solid" | "acrylic" | "mica"
     text_size: int = 13
     editor_font: str = "Segoe UI"
-    # These override the preset palette ONLY when explicitly set by the user.
-    # Empty string means "use whatever the preset says".
     background_color: str = ""
     text_color: str = ""
     accent_color: str = ""
-    # Equation appearance overrides. Empty color means "match the theme's
-    # text color", same convention as the overrides above.
+
+    # Equation appearance overrides
     equation_font_size: int = 16
     equation_color: str = ""
     custom_presets: Dict[str, Dict[str, str]] = dataclasses.field(default_factory=dict)
@@ -141,8 +124,6 @@ DEFAULT_PRESETS: Dict[str, Dict[str, str]] = {
 DARK_THEME = DEFAULT_PRESETS["dark"]
 LIGHT_THEME = DEFAULT_PRESETS["light"]
 
-# "system" isn't a palette itself (it resolves to dark/light), but it still
-# needs to be reserved since it's a real entry in the appearance dropdown.
 RESERVED_PRESET_KEYS = {"system"} | set(DEFAULT_PRESETS.keys())
 
 
@@ -155,7 +136,6 @@ def get_system_accent_color() -> Optional[str]:
             r"SOFTWARE\Microsoft\Windows\DWM",
         ) as key:
             value, _ = winreg.QueryValueEx(key, "ColorizationColor")
-            # Value is AABBGGRR packed as a 32-bit DWORD
             abgr = int(value) & 0xFFFFFFFF
             r = (abgr) & 0xFF
             g = (abgr >> 8) & 0xFF
@@ -181,11 +161,6 @@ def resolve_theme_palette(
     custom_presets: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, str]:
     mode = (appearance_mode or "system").lower()
-    # Custom presets are merged in *underneath* the built-ins: a custom
-    # preset that happens to reuse a reserved key (e.g. a user names one
-    # "Dark") must never shadow the real built-in preset of that name.
-    # Settings-window preset creation already avoids reserved keys going
-    # forward; this is just a safety net for older saved settings.
     all_presets: Dict[str, Dict[str, str]] = dict(custom_presets) if custom_presets else {}
     all_presets.update(DEFAULT_PRESETS)
 
@@ -199,26 +174,17 @@ def resolve_theme_palette(
 
 
 def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, str]:
-    """Return a fully resolved colour palette for the given settings.
-
-    User-stored colour overrides (background_color / text_color / accent_color)
-    are applied ONLY when they are non-empty (i.e. the user explicitly changed
-    them).  When appearance_mode == "system" and no accent override is stored,
-    we attempt to read the Windows DWM accent colour so the UI matches the OS.
-    """
+    """Return a fully resolved colour palette for the given settings."""
     palette = resolve_theme_palette(
         settings.appearance_mode, is_dark_system, settings.custom_presets
     )
 
-    # --- background override (explicit only) ---
     if settings.background_color:
         palette["background_color"] = settings.background_color
 
-    # --- text override (explicit only) ---
     if settings.text_color:
         palette["text_color"] = settings.text_color
 
-    # --- accent: user override > system DWM colour > preset default ---
     if settings.accent_color:
         accent = settings.accent_color
     elif settings.appearance_mode == "system":
@@ -227,13 +193,11 @@ def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, 
         accent = palette["accent_color"]
 
     palette["accent_color"] = accent
-    # Keep dependent colours consistent with the resolved accent
     palette["checked_bg"] = _make_rgba(accent, 80)
     palette["checked_border"] = accent
     palette["selection_bg"] = _make_rgba(accent, 90)
 
     return palette
-
 
 
 DEFAULTS = Settings()
@@ -275,7 +239,7 @@ class SettingsManager:
             tmp_path.write_text(
                 json.dumps(dataclasses.asdict(settings), indent=2), encoding="utf-8"
             )
-            tmp_path.replace(self._path)  # atomic on the same filesystem
+            tmp_path.replace(self._path)
             self._settings = settings
         except OSError:
             logger.exception("Failed to save settings")

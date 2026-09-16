@@ -99,26 +99,7 @@ def _top_level_fraction(text: str) -> tuple[str, str] | None:
     # This avoids changing URLs and path-like input.
     if any(c in text for c in ":\\") and not any(c in text for c in "^_{}()[]"):
         return None
-    return _strip_wrapping_parens(numerator), _strip_wrapping_parens(denominator)
-
-
-def _strip_wrapping_parens(text: str) -> str:
-    """Strip a single pair of parentheses that wraps the whole string.
-
-    ``(a+b)`` -> ``a+b``, but ``(a+b)(c+d)`` is left alone since the
-    parentheses there don't wrap the *entire* expression.
-    """
-    if len(text) < 2 or text[0] != "(" or text[-1] != ")":
-        return text
-    depth = 0
-    for index, char in enumerate(text):
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0 and index != len(text) - 1:
-                return text  # the opening paren closes before the end
-    return text[1:-1].strip()
+    return numerator, denominator
 
 
 def equation_resource_name(source: str) -> str:
