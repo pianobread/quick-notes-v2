@@ -71,13 +71,35 @@ is one command -- see `resources/native/README.md`.
 (`equations/pdf_export.py`, and `renderer.render_pdf`) is in place; there
 is still no document exporter anywhere in the app to hang it off of.
 
-**The `qtwebview2` JS-bridge API** was cross-checked against its real
-PyPI/GitHub documentation (it's a pre-release package, `0.6.0rc10`,
-matching the version already pinned in the WebView2 prototype's
-`requirements.txt`), but I could not execute it end-to-end here since
-WebView2 requires an actual Windows host. The advanced editor degrades
-to a clear, non-crashing message if `qtwebview2` or the runtime is
-missing, so this is safe to try on a real Windows machine as-is.
+**The `qtwebview2` JS-bridge API** was cross-checked against the installed
+pre-release package (`0.6.0rc10`) and exercised end-to-end on Windows.
+The advanced editor degrades to a clear, non-crashing message if
+`qtwebview2` or the runtime is missing.
+
+## Bugfix log
+
+- **WebView2 reload crash (fixed):** the advanced editor previously
+  called the reused WebView2 widget with `reload(url)` to load a
+  different equation, guessing at the real widget's method signature.
+  `qtwebview2`'s `reload()` actually takes no arguments, and because
+  `qtwebview2` queues calls made before the native view is ready and
+  flushes them later (outside any local `try/except`), the resulting
+  `TypeError` surfaced as an unhandled exception that crashed the app.
+  Fixed in `ui/advanced_equation_dialog.py`: the editor no longer reloads
+  the hidden WebView to change equations. It synchronizes the existing
+  MathLive field directly, avoiding both the bad signature and the hidden
+  native-surface lifecycle issue. The focused tests use a fake
+  `qtwebview2` module to cover this reuse path.
+
+- **WebView2 lifecycle/memory (fixed):** creating a fresh WebView2 plus
+  localhost WSGI server for every dialog caused Python thread/server
+  resources and native WebView allocations to accumulate. The editor now
+  shares one local MathLive HTTP server and executor, keeps one WebView
+  per note editor, and updates the existing MathLive field directly when
+  reopened. This avoids hidden-surface reloads and repeated native
+  WebView creation. Windows testing showed RSS stabilising after the
+  first load across repeated opens, with MathLive and changing LaTeX
+  remaining usable.
 
 ## Try it
 
