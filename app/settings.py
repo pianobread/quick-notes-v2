@@ -46,6 +46,15 @@ class Settings:
     # Equation appearance overrides
     equation_font_size: int = 16
     equation_color: str = ""
+
+    # Advanced (MathLive/WebView2) equation editor lifecycle, implementation
+    # plan section 14: how long the WebView2 instance may sit idle before
+    # it's recycled, and how long Quick Notes itself may sit inactive
+    # (hidden/tray) before the instance is fully released. Both configurable
+    # rather than hard-coded.
+    advanced_equation_idle_timeout_seconds: int = 5 * 60
+    advanced_equation_inactive_release_seconds: int = 1 * 60
+
     custom_presets: Dict[str, Dict[str, str]] = dataclasses.field(default_factory=dict)
 
     def clamped(self) -> "Settings":
@@ -61,6 +70,12 @@ class Settings:
             text_size=min(max(self.text_size, 8), 48),
             window_move_step=min(max(self.window_move_step, 5), 500),
             equation_font_size=min(max(self.equation_font_size, 8), 96),
+            advanced_equation_idle_timeout_seconds=min(
+                max(self.advanced_equation_idle_timeout_seconds, 10), 3600
+            ),
+            advanced_equation_inactive_release_seconds=min(
+                max(self.advanced_equation_inactive_release_seconds, 5), 3600
+            ),
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",

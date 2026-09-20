@@ -1,13 +1,25 @@
 # Quick Notes dependencies.
 #
-# PySide6   - the GUI toolkit (window, editor, dialogs, tray icon).
-# matplotlib - used only for its mathtext engine, to render equations
-#              as images (spec section 6). Imported lazily by the app,
-#              so it does not slow down normal note-taking startup.
+# PySide6      - the GUI toolkit (window, editor, dialogs, tray icon).
+# qtwebview2   - hosts the advanced (MathLive) equation editor inside
+#                WebView2 (Windows only). The basic equation editor and
+#                every other Quick Notes feature works fully without it;
+#                if it isn't installed (or the WebView2 runtime isn't
+#                present), the advanced editor shows a friendly message
+#                and the basic editor remains available.
+#
+# Equation rendering (both the basic and advanced editors) goes through
+# RaTeX, a native DLL loaded via ctypes (see equations/ratex_bridge.py) --
+# there is no separate Python package for it.
+#
+# matplotlib is NOT used for equations any more (RaTeX replaced Matplotlib
+# MathText -- see the equation implementation plan, section 11). It is
+# intentionally kept out of this list; it may return as a dependency if
+# Quick Notes adds chart/plot support in the future.
 #
 # Installed automatically by install.ps1 into a dedicated virtual
 # environment; only needed manually if you are running Quick Notes
 # from source (see README.md).
 
 PySide6>=6.6,<7
-matplotlib>=3.8
+qtwebview2>=0.6.0rc10

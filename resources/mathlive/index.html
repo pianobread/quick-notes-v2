@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quick Notes - Advanced Equation Editor</title>
+<!-- Locally bundled MathLive (see vendor/LICENSE.txt) -- no network access,
+     per the implementation plan's "locally bundled MathLive assets"
+     requirement. -->
+<script src="vendor/mathlive.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #202020; color: #eee;
+    font-family: "Segoe UI", sans-serif;
+  }
+  #wrap {
+    display: flex; flex-direction: column; height: 100%;
+    box-sizing: border-box; padding: 16px; gap: 10px;
+  }
+  math-field {
+    flex: 1 1 auto;
+    font-size: 28px;
+    padding: 18px;
+    background: #2b2b2b;
+    border-radius: 10px;
+    color: #fff;
+    border: 1px solid #3e3e3e;
+  }
+  #status { font-size: 12px; color: #9a9a9a; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <math-field id="mf" virtual-keyboard-mode="onfocus"></math-field>
+  <div id="status">Loading MathLive&hellip;</div>
+</div>
+<script>
+  // MathLive is the *only* thing that ever renders/edits math here; this
+  // page's whole job is to hand a LaTeX string back to Python (implementation
+  // plan section 6). Python drives everything through the qtwebview2 JS
+  // bridge (window.qtwebview.api.*) rather than through URL parameters, so
+  // this works the same whether the page is loaded fresh or reused.
+
+  function currentLatex() {
+    var mf = document.getElementById('mf');
+    return mf ? mf.getValue() : '';
+  }
+
+  function reportChange() {
+    if (window.qtwebview && window.qtwebview.api && window.qtwebview.api.on_change) {
+      window.qtwebview.api.on_change(currentLatex());
+    }
+  }
+
+  async function init() {
+    await customElements.whenDefined('math-field');
+    var mf = document.getElementById('mf');
+    var status = document.getElementById('status');
+
+    try {
+      if (window.qtwebview && window.qtwebview.api && window.qtwebview.api.get_initial_latex) {
+        var initial = await window.qtwebview.api.get_initial_latex();
+        if (initial) {
+          mf.setValue(initial, { silenceNotifications: true });
+        }
+      }
+    } catch (e) {
+      // Bridge not ready yet (or unavailable) -- leave the field empty
+      // rather than block the editor from opening at all.
+    }
+
+    mf.addEventListener('input', reportChange);
+    mf.addEventListener('focus', reportChange);
+    mf.focus();
+    status.textContent = 'Ready';
+    reportChange();
+  }
+
+  window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

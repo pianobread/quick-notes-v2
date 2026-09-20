@@ -173,6 +173,17 @@ class MainWindow(QWidget):
     def load_note_html(self, html: str) -> None:
         self.editor.set_html(html)
 
+    def hideEvent(self, event) -> None:
+        # Drives the advanced equation editor's WebView2 release timeout
+        # (implementation plan section 14) -- fires whenever the window is
+        # hidden for any reason (tray, toggle shortcut, etc.).
+        self.editor.notify_window_hidden()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        self.editor.notify_window_shown()
+        super().showEvent(event)
+
     def clear_editor(self) -> None:
         self.editor.set_html("")
 
@@ -238,6 +249,10 @@ class MainWindow(QWidget):
         eq_color = settings.equation_color or fg
         self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
         self.editor.set_accent_color(accent)
+        self.editor.configure_advanced_equation_lifecycle(
+            settings.advanced_equation_idle_timeout_seconds,
+            settings.advanced_equation_inactive_release_seconds,
+        )
 
         self._apply_background_style(settings.background_style, bg)
 

@@ -22,17 +22,18 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
+from equations import model as equation_model
+from equations.advanced_editor import WebViewLifecycleManager
+from equations.latex import is_representable_as_basic
+from equations.model import EquationResource
+from equations.renderer import EquationRenderError
+from equations.resources import render_equation_image, render_error_placeholder, render_resource_image
 from ui.equation_dialog import EquationDialog
-from ui.equations import (
-    CHECKBOX_CHECKED,
-    CHECKBOX_UNCHECKED,
-    equation_resource_name,
-    equation_source_from_resource,
-    font_family_to_fontset,
-    render_equation_image,
-)
 
 logger = logging.getLogger(__name__)
+
+CHECKBOX_UNCHECKED = "\u2610"  # ☐
+CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
 class NoteEditor(QTextEdit):
@@ -52,6 +53,14 @@ class NoteEditor(QTextEdit):
         self._accent_color = "#4c9ffe"
         self._dialog_stylesheet = ""
         self.textChanged.connect(self.content_changed)
+
+        # Advanced (MathLive/WebView2) equation editor: reused across
+        # edits per implementation plan section 14, rather than recreated
+        # every time it's opened.
+        self._webview_lifecycle = WebViewLifecycleManager(parent=self)
+        self._webview_lifecycle.should_recycle.connect(self._recycle_advanced_dialog)
+        self._webview_lifecycle.should_release.connect(self._recycle_advanced_dialog)
+        self._advanced_dialog = None
 
     # -- persistence helpers --------------------------------------------
 
@@ -98,19 +107,12 @@ class NoteEditor(QTextEdit):
         self._dialog_stylesheet = stylesheet
 
     def _register_equation_resources(self, html: str) -> None:
-        import re
-
-        names = set(re.findall(r"equation://v1/[A-Za-z0-9_-]+", html or ""))
-        fontset = font_family_to_fontset(self.font().family())
+        names = equation_model.find_equation_resource_names(html)
         for resource_name in names:
-            source = equation_source_from_resource(resource_name)
-            if source is None:
-                continue
-            image = render_equation_image(
-                source,
-                font_size=self._equation_font_size,
+            image = render_resource_image(
+                resource_name,
                 foreground=self._equation_foreground,
-                fontset=fontset,
+                font_size=self._equation_font_size,
             )
             if image is not None:
                 self.document().addResource(
@@ -120,18 +122,12 @@ class NoteEditor(QTextEdit):
                 )
 
     def _refresh_equation_resources(self) -> None:
-        import re
-        names = set(re.findall(r"equation://v1/[A-Za-z0-9_-]+", self.toHtml() or ""))
-        fontset = font_family_to_fontset(self.font().family())
+        names = equation_model.find_equation_resource_names(self.toHtml())
         for resource_name in names:
-            source = equation_source_from_resource(resource_name)
-            if source is None:
-                continue
-            image = render_equation_image(
-                source,
-                font_size=self._equation_font_size,
+            image = render_resource_image(
+                resource_name,
                 foreground=self._equation_foreground,
-                fontset=fontset,
+                font_size=self._equation_font_size,
             )
             if image is not None:
                 self.document().addResource(
@@ -140,6 +136,30 @@ class NoteEditor(QTextEdit):
                     image,
                 )
         self.viewport().update()
+
+    # -- advanced (MathLive/WebView2) equation editor lifecycle -------------
+
+    def _recycle_advanced_dialog(self) -> None:
+        """Release the reusable advanced-editor WebView2 instance
+        (implementation plan section 14). It is recreated -- and MathLive
+        reloaded -- the next time the advanced editor is opened."""
+        if self._advanced_dialog is not None:
+            self._advanced_dialog.deleteLater()
+            self._advanced_dialog = None
+
+    def configure_advanced_equation_lifecycle(
+        self, idle_timeout_seconds: int, inactive_release_seconds: int
+    ) -> None:
+        """Apply the configurable WebView2 reuse timeouts from Settings."""
+        self._webview_lifecycle.configure(idle_timeout_seconds, inactive_release_seconds)
+
+    def notify_window_hidden(self) -> None:
+        """Call when the Quick Notes window is hidden (sent to the tray)."""
+        self._webview_lifecycle.notify_app_hidden()
+
+    def notify_window_shown(self) -> None:
+        """Call when the Quick Notes window becomes visible again."""
+        self._webview_lifecycle.notify_app_shown()
 
     def _refresh_link_colors(self) -> None:
         color = QColor(self._accent_color)
@@ -427,42 +447,93 @@ class NoteEditor(QTextEdit):
 
     # -- equations ----------------------------------------------------------
 
-    def insert_equation(self, latex_source: str) -> bool:
-        """Render latex_source and insert as an inline image at cursor."""
-        fontset = font_family_to_fontset(self.font().family())
-        image = render_equation_image(
-            latex_source,
-            font_size=self._equation_font_size,
-            foreground=self._equation_foreground,
-            fontset=fontset,
-        )
+    def insert_equation(self, latex: str, editor: Optional[str] = None) -> bool:
+        """Render latex (real LaTeX -- both editors converge on it) and
+        insert it as an inline image resource at the cursor."""
+        latex = (latex or "").strip()
+        if not latex:
+            return False
+
+        image = self._render_equation_or_placeholder(latex)
         if image is None:
             return False
 
-        cursor = self.textCursor()
-        resource_name = equation_resource_name(latex_source.strip())
+        resource_name = equation_model.encode_equation_uri(latex, editor=editor)
         self.document().addResource(
             self.document().ResourceType.ImageResource,
             QUrl(resource_name),
             image,
         )
-        cursor.insertImage(resource_name)
+        self.textCursor().insertImage(resource_name)
         return True
 
+    def _render_equation_or_placeholder(self, latex: str) -> Optional[QImage]:
+        """Render `latex`, falling back to a clear placeholder instead of
+        raising if RaTeX can't render it (implementation plan section 12)."""
+        try:
+            return render_equation_image(
+                latex, font_size=self._equation_font_size, foreground=self._equation_foreground
+            )
+        except EquationRenderError:
+            logger.warning("Could not render equation %r; showing placeholder", latex)
+            return render_error_placeholder(
+                font_size=self._equation_font_size, foreground=self._equation_foreground
+            )
+
+    def _replace_equation_at_cursor(
+        self, cursor: QTextCursor, latex: str, editor: Optional[str]
+    ) -> None:
+        image = self._render_equation_or_placeholder(latex)
+        if image is None:
+            return
+        resource_name = equation_model.encode_equation_uri(latex, editor=editor)
+        self.document().addResource(
+            self.document().ResourceType.ImageResource,
+            QUrl(resource_name),
+            image,
+        )
+        cursor.setPosition(cursor.position())
+        cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertImage(resource_name)
+        self.content_changed.emit()
+
     def open_equation_dialog(self) -> None:
-        """Open the equation insertion dialog."""
-        fontset = font_family_to_fontset(self.font().family())
+        """Open the basic equation insertion dialog (Ctrl+Shift+E)."""
         dialog = EquationDialog(
             self,
             foreground=self._equation_foreground,
             font_size=self._equation_font_size,
-            fontset=fontset,
         )
         dialog.setStyleSheet(self._dialog_stylesheet)
         if dialog.exec():
-            text = dialog.equation_text()
-            if text:
-                self.insert_equation(text)
+            latex = dialog.equation_text()
+            if latex:
+                self.insert_equation(latex, editor="basic")
+
+    def open_advanced_equation_dialog(self) -> None:
+        """Open the advanced (MathLive/WebView2) equation insertion dialog."""
+        self._open_advanced_dialog(initial_latex="", cursor_to_replace=None)
+
+    def _open_advanced_dialog(
+        self, initial_latex: str, cursor_to_replace: Optional[QTextCursor]
+    ) -> None:
+        from ui.advanced_equation_dialog import AdvancedEquationDialog
+
+        if self._advanced_dialog is None:
+            self._advanced_dialog = AdvancedEquationDialog(self, lifecycle=self._webview_lifecycle)
+        dialog = self._advanced_dialog
+        dialog.set_initial_latex(initial_latex)
+        dialog.setStyleSheet(self._dialog_stylesheet)
+        self._webview_lifecycle.notify_used()
+
+        if dialog.exec():
+            latex = dialog.equation_text()
+            if not latex:
+                return
+            if cursor_to_replace is not None:
+                self._replace_equation_at_cursor(cursor_to_replace, latex, editor="advanced")
+            else:
+                self.insert_equation(latex, editor="advanced")
 
     # -- internal -----------------------------------------------------------
 
@@ -513,41 +584,38 @@ class NoteEditor(QTextEdit):
         fmt = cursor.charFormat()
         if fmt.isImageFormat():
             image_format = QTextImageFormat(fmt)
-            source = equation_source_from_resource(image_format.name())
-            if source is not None:
-                fontset = font_family_to_fontset(self.font().family())
-                dialog = EquationDialog(
-                    self,
-                    initial_text=source,
-                    foreground=self._equation_foreground,
-                    font_size=self._equation_font_size,
-                    fontset=fontset,
-                )
-                dialog.setStyleSheet(self._dialog_stylesheet)
-                if dialog.exec():
-                    new_source = dialog.equation_text()
-                    image = render_equation_image(
-                        new_source,
-                        font_size=self._equation_font_size,
-                        foreground=self._equation_foreground,
-                        fontset=fontset,
-                    )
-                    if image is not None:
-                        resource_name = equation_resource_name(new_source)
-                        self.document().addResource(
-                            self.document().ResourceType.ImageResource,
-                            QUrl(resource_name),
-                            image,
-                        )
-                        cursor.setPosition(cursor.position())
-                        cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
-                        cursor.insertImage(resource_name)
-                        self.content_changed.emit()
+            resource = equation_model.decode_equation_uri(image_format.name())
+            if resource is not None:
+                self._open_equation_editor_for(resource, cursor)
                 return
-            else:
-                self._prompt_resize_image(cursor)
-                return
+            self._prompt_resize_image(cursor)
+            return
         super().mouseDoubleClickEvent(event)
+
+    def _open_equation_editor_for(self, resource: EquationResource, cursor: QTextCursor) -> None:
+        """Reopen an existing equation in whichever editor it was made
+        with -- or, for equations with no recorded editor (older notes),
+        whichever editor can represent it without risking its structure
+        (implementation plan section 15, 16)."""
+        editor_kind = resource.editor
+        if editor_kind is None:
+            editor_kind = "basic" if is_representable_as_basic(resource.latex) else "advanced"
+
+        if editor_kind == "advanced":
+            self._open_advanced_dialog(resource.latex, cursor_to_replace=cursor)
+            return
+
+        dialog = EquationDialog(
+            self,
+            initial_text=resource.latex,
+            foreground=self._equation_foreground,
+            font_size=self._equation_font_size,
+        )
+        dialog.setStyleSheet(self._dialog_stylesheet)
+        if dialog.exec():
+            new_latex = dialog.equation_text()
+            if new_latex:
+                self._replace_equation_at_cursor(cursor, new_latex, editor="basic")
 
     # -- interactive checkboxes -------------------------------------------
 

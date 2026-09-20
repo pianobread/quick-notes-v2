@@ -159,6 +159,29 @@ class SettingsWindow(QDialog):
         )
         form.addRow("Equation color:", self._equation_color_button)
 
+        # ── Advanced equation editor (MathLive/WebView2) lifecycle ────────────
+        self._advanced_eq_idle_timeout = QSpinBox()
+        self._advanced_eq_idle_timeout.setRange(10, 3600)
+        self._advanced_eq_idle_timeout.setSuffix(" s")
+        self._advanced_eq_idle_timeout.setToolTip(
+            "How long the advanced equation editor's WebView2 instance may "
+            "sit unused before it's recycled to free resources."
+        )
+        self._advanced_eq_idle_timeout.setValue(settings.advanced_equation_idle_timeout_seconds)
+        form.addRow("Advanced editor idle timeout:", self._advanced_eq_idle_timeout)
+
+        self._advanced_eq_release_timeout = QSpinBox()
+        self._advanced_eq_release_timeout.setRange(5, 3600)
+        self._advanced_eq_release_timeout.setSuffix(" s")
+        self._advanced_eq_release_timeout.setToolTip(
+            "How long Quick Notes may sit hidden/inactive before the "
+            "advanced equation editor's WebView2 instance is fully released."
+        )
+        self._advanced_eq_release_timeout.setValue(
+            settings.advanced_equation_inactive_release_seconds
+        )
+        form.addRow("Advanced editor release timeout:", self._advanced_eq_release_timeout)
+
         # ── Move-window shortcuts ────────────────────────────────────────────
         move_group = QGroupBox("Move window (while focused)")
         move_layout = QFormLayout(move_group)
@@ -454,6 +477,8 @@ class SettingsWindow(QDialog):
             accent_color=self._accent_color,
             equation_font_size=self._equation_font_size.value(),
             equation_color=self._equation_color,
+            advanced_equation_idle_timeout_seconds=self._advanced_eq_idle_timeout.value(),
+            advanced_equation_inactive_release_seconds=self._advanced_eq_release_timeout.value(),
             corner_radius=self._corner_radius.value(),
             appearance_mode=self._appearance.currentText(),
             background_style=self._bg_style.currentText(),

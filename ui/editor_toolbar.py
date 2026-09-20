@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QFont, QTextListFormat
-from PySide6.QtWidgets import QComboBox, QFileDialog, QInputDialog, QMessageBox, QToolBar, QToolButton
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QToolBar,
+    QToolButton,
+)
 
 from ui.editor import NoteEditor
 
@@ -39,7 +47,7 @@ class EditorToolbar(QToolBar):
 
         self._add_action("🔗", "Insert link", self._prompt_link)
         self._add_action("🖼", "Insert image", self._prompt_image)
-        self._add_action("∑", "Insert equation (Ctrl+Shift+E)", editor.open_equation_dialog)
+        self._add_equation_button()
 
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
@@ -51,6 +59,25 @@ class EditorToolbar(QToolBar):
         button.setToolTip(tooltip)
         button.setCheckable(checkable)
         button.clicked.connect(callback)
+        self.addWidget(button)
+        return button
+
+    def _add_equation_button(self) -> QToolButton:
+        """A split button: clicking it opens the basic equation editor
+        (unchanged default/shortcut, Ctrl+Shift+E); the dropdown also
+        offers the advanced (MathLive) editor (implementation plan
+        section 6)."""
+        button = QToolButton()
+        button.setText("∑")
+        button.setToolTip("Insert equation (Ctrl+Shift+E)")
+        button.clicked.connect(self._editor.open_equation_dialog)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+
+        menu = QMenu(button)
+        menu.addAction("Basic equation (Ctrl+Shift+E)", self._editor.open_equation_dialog)
+        menu.addAction("Advanced equation (MathLive)...", self._editor.open_advanced_equation_dialog)
+        button.setMenu(menu)
+
         self.addWidget(button)
         return button
 
