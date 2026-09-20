@@ -7,8 +7,8 @@ return value only if they want to know whether the effect was applied.
 from __future__ import annotations
 
 import ctypes
-import sys
 import logging
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -44,13 +44,31 @@ if sys.platform == "win32":
 
 
 def apply_acrylic(hwnd: int, tint_rgba: int = 0x80000000) -> bool:
-    """Enable the Acrylic blur-behind effect on *hwnd* (Windows 10+).
+    """Enable the Acrylic blur-behind effect on *hwnd* (Windows 10 / 11).
 
-    *tint_rgba* is an AABBGGRR 32-bit integer. The default is a
-    semi-transparent black tint.  Returns True when the effect was applied.
+    Tries the official Windows 11 22H2+ DWM backdrop API first, then falls
+    back to the Windows 10 composition attribute.
     """
     if sys.platform != "win32":
         return False
+
+    # 1. Try Windows 11 DWM TransientWindow (Acrylic) backdrop
+    try:
+        import ctypes.wintypes as wt
+        dwmapi = ctypes.windll.dwmapi
+        value = ctypes.c_int(_DWMSBT_TRANSIENTWINDOW)
+        hr = dwmapi.DwmSetWindowAttribute(
+            wt.HWND(hwnd),
+            _DWMWA_SYSTEMBACKDROP_TYPE,
+            ctypes.byref(value),
+            ctypes.sizeof(value),
+        )
+        if hr == 0:
+            return True
+    except Exception:
+        pass
+
+    # 2. Fall back to Windows 10 SetWindowCompositionAttribute
     try:
         import ctypes.wintypes as wt
         user32 = ctypes.windll.user32
@@ -70,15 +88,12 @@ def apply_acrylic(hwnd: int, tint_rgba: int = 0x80000000) -> bool:
         )
         return bool(result)
     except Exception:
-        logger.debug("apply_acrylic failed", exc_info=True)
+        logger.debug("apply_acrylic fallback failed", exc_info=True)
         return False
 
 
 def apply_mica(hwnd: int) -> bool:
-    """Enable the Mica backdrop on *hwnd* (Windows 11 22H2+ only).
-
-    Silently returns False on Windows 10 or when the API is unsupported.
-    """
+    """Enable the Mica backdrop on *hwnd* (Windows 11 22H2+ only)."""
     if sys.platform != "win32":
         return False
     try:

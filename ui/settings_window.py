@@ -216,6 +216,7 @@ class SettingsWindow(QDialog):
         form.addRow(preset_group)
 
         # ── Connections ───────────────────────────────────────────────────
+        self._appearance.activated.connect(self._on_appearance_user_selected)
         self._appearance.currentTextChanged.connect(self._on_appearance_changed)
         self._on_appearance_changed(self._appearance.currentText())
 
@@ -276,6 +277,14 @@ class SettingsWindow(QDialog):
             self._appearance.setCurrentIndex(max(idx, 0))
         self._appearance.blockSignals(False)
 
+    def _on_appearance_user_selected(self, index: int) -> None:
+        # User explicitly switched appearance in the dropdown: reset custom overrides
+        self._background_color = ""
+        self._text_color = ""
+        self._accent_color = ""
+        self._equation_color = ""
+        self._on_appearance_changed(self._appearance.currentText())
+
     def _on_appearance_changed(self, mode: str) -> None:
         """Update colour button labels to match the selected preset."""
         is_system = mode == "system"
@@ -287,16 +296,16 @@ class SettingsWindow(QDialog):
         all_custom = self._custom_presets
         palette = resolve_theme_palette(mode, True, all_custom)
         self._background_button.setText(
-            self._background_color or palette["background_color"]
+            self._background_color or f"{palette['background_color']} (preset)"
         )
         self._text_color_button.setText(
-            self._text_color or palette["text_color"]
+            self._text_color or f"{palette['text_color']} (preset)"
         )
         self._accent_button.setText(
-            self._accent_color or palette["accent_color"]
+            self._accent_color or f"{palette['accent_color']} (preset)"
         )
         self._equation_color_button.setText(
-            self._equation_color or palette["text_color"]
+            self._equation_color or f"{palette['text_color']} (preset)"
         )
         self._apply_live_theme()
 
@@ -306,11 +315,14 @@ class SettingsWindow(QDialog):
         button = QPushButton(initial_hex)
 
         def pick_color() -> None:
+            palette = resolve_theme_palette(
+                self._appearance.currentText(), True, self._custom_presets
+            )
             current = {
-                "background": self._background_color or initial_hex,
-                "text": self._text_color or initial_hex,
-                "accent": self._accent_color or initial_hex,
-                "equation": self._equation_color or initial_hex,
+                "background": self._background_color or palette["background_color"],
+                "text": self._text_color or palette["text_color"],
+                "accent": self._accent_color or palette["accent_color"],
+                "equation": self._equation_color or palette["text_color"],
             }[kind]
             color = QColorDialog.getColor(QColor(current), self, title)
             if color.isValid():

@@ -20,7 +20,7 @@ from PySide6.QtGui import (
     QTextImageFormat,
     QTextListFormat,
 )
-from PySide6.QtWidgets import QTextEdit
+from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from ui.equation_dialog import EquationDialog
 from ui.equations import (
@@ -298,7 +298,12 @@ class NoteEditor(QTextEdit):
         if image.isNull():
             return False
 
-        if image.width() > self._MAX_IMAGE_WIDTH:
+        orig_w = image.width()
+        orig_h = image.height()
+
+        target_w = min(orig_w, self._MAX_IMAGE_WIDTH)
+
+        if orig_w > self._MAX_IMAGE_WIDTH:
             image = image.scaledToWidth(
                 self._MAX_IMAGE_WIDTH, Qt.TransformationMode.SmoothTransformation
             )
@@ -310,10 +315,47 @@ class NoteEditor(QTextEdit):
         encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
 
         cursor = self.textCursor()
-        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}"><br>')
+        calc_h = int(target_w * (orig_h / max(orig_w, 1)))
+        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}" width="{target_w}" height="{calc_h}"><br>')
         self.ensureCursorVisible()
         self.content_changed.emit()
         return True
+
+    def _set_image_width(self, cursor: QTextCursor, new_width: int) -> None:
+        fmt = cursor.charFormat()
+        if not fmt.isImageFormat():
+            return
+        img_fmt = fmt.toImageFormat()
+        curr_w = img_fmt.width() if img_fmt.width() > 0 else float(new_width)
+        curr_h = img_fmt.height()
+        img_fmt.setWidth(float(new_width))
+        if curr_h > 0 and curr_w > 0:
+            img_fmt.setHeight(float(new_width) * (curr_h / curr_w))
+
+        edit_cursor = QTextCursor(cursor)
+        edit_cursor.setPosition(cursor.position())
+        edit_cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
+        edit_cursor.setCharFormat(img_fmt)
+        self.content_changed.emit()
+
+    def _prompt_resize_image(self, cursor: QTextCursor) -> None:
+        fmt = cursor.charFormat()
+        if not fmt.isImageFormat():
+            return
+        img_fmt = fmt.toImageFormat()
+        curr_w = int(img_fmt.width()) if img_fmt.width() > 0 else 400
+        new_w, ok = QInputDialog.getInt(
+            self, "Resize Image", "Image width (pixels):", curr_w, 40, 2000, 10
+        )
+        if ok and new_w > 0:
+            self._set_image_width(cursor, new_w)
+
+    def _delete_image(self, cursor: QTextCursor) -> None:
+        edit_cursor = QTextCursor(cursor)
+        edit_cursor.setPosition(cursor.position())
+        edit_cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
+        edit_cursor.removeSelectedText()
+        self.content_changed.emit()
 
     # -- clipboard paste and drag & drop for images ----------------------------
 
@@ -431,10 +473,42 @@ class NoteEditor(QTextEdit):
         cursor.mergeCharFormat(fmt)
         self.mergeCurrentCharFormat(fmt)
 
-    # -- equation editing --------------------------------------------------
+    # -- context menu for images and rich text ------------------------------
+
+    def contextMenuEvent(self, event) -> None:
+        cursor = self.cursorForPosition(event.pos())
+        fmt = cursor.charFormat()
+        if fmt.isImageFormat():
+            image_format = QTextImageFormat(fmt)
+            resource_name = image_format.name()
+            if not resource_name.startswith("equation://"):
+                menu = QMenu(self)
+                curr_w = int(image_format.width()) if image_format.width() > 0 else 400
+
+                resize_menu = menu.addMenu(f"Image Size (Current: {curr_w}px)")
+                for label, w in [
+                    ("Small (150px)", 150),
+                    ("Medium (300px)", 300),
+                    ("Large (500px)", 500),
+                    ("Full Width (650px)", 650),
+                ]:
+                    action = resize_menu.addAction(label)
+                    action.triggered.connect(lambda _, w=w, c=cursor: self._set_image_width(c, w))
+
+                custom_action = resize_menu.addAction("Custom Width...")
+                custom_action.triggered.connect(lambda _, c=cursor: self._prompt_resize_image(c))
+
+                menu.addSeparator()
+                del_action = menu.addAction("Delete Image")
+                del_action.triggered.connect(lambda _, c=cursor: self._delete_image(c))
+                menu.exec(event.globalPos())
+                return
+        super().contextMenuEvent(event)
+
+    # -- double click to edit equation or resize image ---------------------
 
     def mouseDoubleClickEvent(self, event) -> None:
-        """Double-click an equation to edit its original source."""
+        """Double-click an equation to edit its LaTeX source, or image to resize."""
         cursor = self.cursorForPosition(event.position().toPoint())
         fmt = cursor.charFormat()
         if fmt.isImageFormat():
@@ -469,6 +543,9 @@ class NoteEditor(QTextEdit):
                         cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
                         cursor.insertImage(resource_name)
                         self.content_changed.emit()
+                return
+            else:
+                self._prompt_resize_image(cursor)
                 return
         super().mouseDoubleClickEvent(event)
 

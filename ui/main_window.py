@@ -95,26 +95,33 @@ class MainWindow(QWidget):
         self._drag_strip = _DragStrip(self)
         strip_layout = QHBoxLayout(self._drag_strip)
         strip_layout.setContentsMargins(8, 0, 4, 0)
+        strip_layout.setSpacing(2)
 
         self._title_label = QLabel("Quick Notes")
         strip_layout.addWidget(self._title_label)
         strip_layout.addStretch(1)
 
         self._browse_button = QPushButton("\u2630")
+        self._browse_button.setObjectName("titleBrowseBtn")
         self._browse_button.setToolTip("Browse notes")
-        self._browse_button.setFixedSize(24, 22)
+        self._browse_button.setFixedSize(28, 24)
+        self._browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._browse_button.clicked.connect(self._toggle_note_list)
         strip_layout.addWidget(self._browse_button)
 
         self._settings_button = QPushButton("\u2699")
+        self._settings_button.setObjectName("titleSettingsBtn")
         self._settings_button.setToolTip("Settings")
-        self._settings_button.setFixedSize(24, 22)
+        self._settings_button.setFixedSize(28, 24)
+        self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._settings_button.clicked.connect(self.settings_requested)
         strip_layout.addWidget(self._settings_button)
 
         self._hide_button = QPushButton("\u2715")
+        self._hide_button.setObjectName("titleCloseBtn")
         self._hide_button.setToolTip("Hide (Quick Notes keeps running in the tray)")
-        self._hide_button.setFixedSize(24, 22)
+        self._hide_button.setFixedSize(28, 24)
+        self._hide_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hide_button.clicked.connect(self.hide_requested)
         strip_layout.addWidget(self._hide_button)
 
@@ -271,7 +278,16 @@ class MainWindow(QWidget):
         radius = self._settings.corner_radius
         rect = self.rect().adjusted(0, 0, -1, -1)
         path.addRoundedRect(rect, radius, radius)
-        painter.fillPath(path, QColor(self._resolved_bg))
+
+        bg_color = QColor(self._resolved_bg)
+        if self._settings.background_style == "acrylic":
+            bg_color.setAlpha(int(self._settings.window_opacity * 140))
+        elif self._settings.background_style == "mica":
+            bg_color.setAlpha(int(self._settings.window_opacity * 100))
+        else:
+            bg_color.setAlpha(int(self._settings.window_opacity * 255))
+
+        painter.fillPath(path, bg_color)
 
         pen_color = QColor(self._resolved_border)
         pen_color.setAlpha(120)

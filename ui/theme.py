@@ -44,6 +44,10 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             background-color: {bg};
             border-radius: 8px;
         }}
+        QDialog QScrollArea, QDialog QScrollArea > QWidget, QDialog QScrollArea > QWidget > QWidget {{
+            background: transparent;
+            background-color: transparent;
+        }}
         QTextEdit {{
             background-color: {bg};
             color: {fg};
@@ -52,6 +56,7 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
         }}
         QLabel {{
             color: {fg};
+            background: transparent;
         }}
         QGroupBox {{
             color: {fg};
@@ -59,11 +64,13 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             border-radius: 8px;
             margin-top: 10px;
             padding-top: 8px;
+            background-color: transparent;
         }}
         QGroupBox::title {{
             subcontrol-origin: margin;
             left: 8px;
             padding: 0 4px;
+            background: transparent;
         }}
         QPushButton {{
             color: {fg};
@@ -85,12 +92,34 @@ def build_stylesheet(theme: Dict[str, str]) -> str:
             color: #888888;
             border-color: {border};
         }}
+        #titleBrowseBtn, #titleSettingsBtn, #titleCloseBtn {{
+            color: {fg};
+            background: transparent;
+            border: none;
+            border-radius: 4px;
+            padding: 0px;
+            margin: 0px;
+            min-height: 0px;
+            min-width: 0px;
+            font-size: 13px;
+        }}
+        #titleBrowseBtn:hover, #titleSettingsBtn:hover {{
+            background-color: {hover_bg};
+            border: none;
+        }}
+        #titleCloseBtn:hover {{
+            background-color: rgba(232, 17, 35, 0.85);
+            color: #ffffff;
+            border: none;
+        }}
         QToolBar QPushButton, QToolBar QToolButton, QToolButton {{
             color: {fg};
             background: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
             padding: 2px 4px;
+            min-height: 0px;
+            min-width: 0px;
         }}
         QToolBar QPushButton:hover, QToolBar QToolButton:hover, QToolButton:hover {{
             background-color: {hover_bg};
