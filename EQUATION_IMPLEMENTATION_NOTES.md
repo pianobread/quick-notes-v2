@@ -78,6 +78,43 @@ The advanced editor degrades to a clear, non-crashing message if
 
 ## Bugfix log
 
+- **Equations pixelated / too thick, not sizeable like text (fixed):**
+  - *Thick:* `_recolor_svg` injected a `stroke: <colour> !important` rule
+    over every path. RaTeX draws glyphs as filled paths with
+    `stroke="none"`, so this outlined every glyph (1.5-unit line) and made
+    the maths look bold. It now only re-tints paint attributes that are
+    already set.
+  - *Pixelated:* equations were rasterized at 3x and handed to
+    `QTextEdit`, whose built-in image painter draws without smoothing, so
+    the 3x -> 1x reduction was nearest-neighbour. Equations (and pictures)
+    are now painted by `ui/inline_images.py::InlineImageHandler`, which
+    replaces the built-in handler for the editor's document and draws the
+    RaTeX SVG as vectors at the exact size needed. (It must derive from
+    `QPyTextObject`; a plain `QTextObjectInterface` subclass is silently
+    rejected by `registerHandler`.)
+  - *Sizing:* an equation with no `width`/`height` follows
+    **Settings > Equation font size** (now explicitly in points, like text).
+    A+/A-/Ctrl+=/Ctrl+- (selected, or next to the caret) or the right-click
+    menu give it its own size, stored as the `<img>` width/height so it
+    survives save/reload (Qt does not export a font size for an image
+    fragment, so a char-format font size would not persist). Returning to the
+    default size removes the explicit size again.
+  - Equations are vertically centred on the text line (`vertical-align:
+    middle`); older notes are migrated on load.
+- **Extra spaces in equations (fixed):** LaTeX math mode ignores spaces.
+  In the basic editor, of N consecutive spaces the first stays a separator
+  and the other N-1 become `\;`. The MathLive page does the same for
+  consecutive Space key presses.
+- **Pictures pixelated (fixed):** pictures were shrunk to <= 600 px before
+  being stored (and drawn unsmoothed), leaving nothing to work with on
+  High-DPI screens or when enlarged. They are now stored at up to 1800 px
+  across, displayed at <= 600 logical px, and painted with an area-averaged
+  copy at the exact screen size.
+- Hit-testing for double-click / right-click on an inline image now checks
+  the characters on both sides of the caret (`_object_cursor_at`);
+  `QTextCursor.charFormat()` describes the character *before* the caret.
+
+
 - **WebView2 reload crash (fixed):** the advanced editor previously
   called the reused WebView2 widget with `reload(url)` to load a
   different equation, guessing at the real widget's method signature.

@@ -71,6 +71,27 @@
       // rather than block the editor from opening at all.
     }
 
+    // A single space is just a separator and math mode ignores it, but extra
+    // spaces should show up in the result: every consecutive space after the
+    // first inserts a visible space (\;). Any other key or a click starts
+    // counting again.
+    var lastWasSpace = false;
+    mf.addEventListener('keydown', function (ev) {
+      if (ev.key === ' ' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+        if (lastWasSpace) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try { mf.insert('\\;', { format: 'latex' }); } catch (e) {}
+          reportChange();
+        } else {
+          lastWasSpace = true;
+        }
+      } else if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].indexOf(ev.key) === -1) {
+        lastWasSpace = false;
+      }
+    }, true);
+    mf.addEventListener('pointerdown', function () { lastWasSpace = false; });
+
     mf.addEventListener('input', reportChange);
     mf.addEventListener('focus', reportChange);
     mf.focus();

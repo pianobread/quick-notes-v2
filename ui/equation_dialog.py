@@ -78,9 +78,15 @@ class EquationDialog(QDialog):
             return
 
         self._latex = basic_syntax_to_latex(basic_text)
+        # Rasterize at the screen's own pixel density so the preview is
+        # drawn 1:1 -- no scaling, no blur.
+        screen_scale = max(1.0, self.devicePixelRatioF())
         try:
             image = render_equation_image(
-                self._latex, foreground=self._foreground, font_size=self._font_size
+                self._latex,
+                foreground=self._foreground,
+                font_size=self._font_size,
+                dpi=round(96 * screen_scale),
             )
         except EquationRenderError:
             image = None
@@ -90,20 +96,7 @@ class EquationDialog(QDialog):
             self._preview.setText("Could not render this equation")
         else:
             self._preview.setText("")
-            # The image's devicePixelRatio is already set for crisp
-            # rendering; scale the pixmap back down to logical pixels so
-            # it displays at the correct size rather than physical size.
-            pixmap = QPixmap.fromImage(image)
-            logical_w = int(image.width() / image.devicePixelRatio())
-            logical_h = int(image.height() / image.devicePixelRatio())
-            self._preview.setPixmap(
-                pixmap.scaled(
-                    logical_w,
-                    logical_h,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+            self._preview.setPixmap(QPixmap.fromImage(image))
 
     def equation_text(self) -> str:
         """The converted LaTeX (not the raw basic-syntax input) --

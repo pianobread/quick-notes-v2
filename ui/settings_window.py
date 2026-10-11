@@ -152,6 +152,12 @@ class SettingsWindow(QDialog):
         self._equation_font_size = QSpinBox()
         self._equation_font_size.setRange(8, 96)
         self._equation_font_size.setValue(settings.equation_font_size)
+        self._equation_font_size.setSuffix(" pt")
+        self._equation_font_size.setToolTip(
+            "Default size of equations, in points like text. Resize an individual "
+            "equation with Ctrl+= / Ctrl+- (or right-click it); equations you "
+            "haven't resized follow this setting."
+        )
         form.addRow("Equation font size:", self._equation_font_size)
 
         self._equation_color_button = self._make_color_button(

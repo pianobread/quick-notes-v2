@@ -13,6 +13,9 @@ Friendly forms understood in addition to plain LaTeX::
     sqrt(x)           -> \\sqrt{x}
     sqrt[3](x)        -> \\sqrt[3]{x}
 
+Extra spaces are kept, not swallowed: of a run of N spaces the first is just
+a separator and each of the other N-1 becomes a visible ``\\;`` space.
+
 Anything that doesn't match one of these friendly forms -- including full
 LaTeX commands such as ``\\theta`` -- is left completely untouched, so the
 basic editor never prevents someone from typing real LaTeX.
@@ -42,7 +45,19 @@ def basic_syntax_to_latex(text: str) -> str:
     text = _strip_math_delimiters(text)
     text = _convert_sqrt_calls(text)
     text = _convert_top_level_fraction(text)
+    text = _preserve_extra_spaces(text.strip())
     return text.strip()
+
+
+# One typed space is only a separator (LaTeX math mode ignores it, and after
+# a command such as ``\alpha`` it just ends the command name). Every
+# additional space in a run is real spacing the person asked for, so it is
+# turned into ``\;`` (a visible space, ~0.28em) instead of being thrown away.
+_EXTRA_SPACES_RE = re.compile(r" {2,}")
+
+
+def _preserve_extra_spaces(text: str) -> str:
+    return _EXTRA_SPACES_RE.sub(lambda m: " " + r"\;" * (len(m.group(0)) - 1), text)
 
 
 def _strip_math_delimiters(text: str) -> str:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from typing import Optional
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
@@ -34,32 +35,95 @@ _image_cache: "EquationCache[QImage]" = EquationCache(max_entries=512)
 
 _FILL_RE = re.compile(r'fill="(?!none")[^"]*"', re.IGNORECASE)
 _STROKE_RE = re.compile(r'stroke="(?!none")[^"]*"', re.IGNORECASE)
-_SVG_OPEN_TAG_RE = re.compile(r"<svg\b[^>]*>", re.IGNORECASE)
 
 
 def _recolor_svg(svg: str, color: QColor) -> str:
-    """Force every filled/stroked shape in the SVG to ``color``.
+    """Re-tint every filled/stroked shape in the SVG to ``color``.
 
-    RaTeX renders monochrome math glyphs, so it is safe to override colour
-    uniformly. This rewrites explicit fill/stroke attributes *and* injects
-    a `!important` style rule, covering renderers that use either
-    mechanism -- more robust than guessing exactly which attribute RaTeX's
-    SVG backend used, without needing to change the (proven) native bridge.
+    RaTeX draws glyphs as filled paths (``fill=... stroke="none"``) and
+    draws fraction bars / radical overlines as rects or stroked lines. Only
+    paint attributes that are *already* set (and not ``none``) are
+    rewritten, so a glyph is never given an outline of its own -- forcing a
+    stroke onto every path (as an earlier version did through an injected
+    ``stroke: ... !important`` rule) fattens all the glyphs and makes
+    equations look bold and blobby.
     """
     hex_color = color.name(QColor.NameFormat.HexRgb)
     svg = _FILL_RE.sub(f'fill="{hex_color}"', svg)
     svg = _STROKE_RE.sub(f'stroke="{hex_color}"', svg)
-
-    style_rule = (
-        "<style>svg,path,use,rect,circle,ellipse,polygon,polyline,line,text"
-        f"{{fill:{hex_color} !important;stroke:{hex_color} !important;}}</style>"
-    )
-    match = _SVG_OPEN_TAG_RE.search(svg)
-    if match:
-        insert_at = match.end()
-        svg = svg[:insert_at] + style_rule + svg[insert_at:]
     return svg
 
+
+# Equations are laid out once at this em size and then scaled to whatever
+# size the text asks for, so one cached SVG serves every size. It is large
+# so that the padding below (and rounding in the SVG) stay negligible.
+REFERENCE_EM = 100.0
+_REFERENCE_PADDING = 2.0
+
+# Equation sizes are expressed in points, exactly like text sizes.
+POINTS_TO_PIXELS = 96.0 / 72.0
+
+
+@dataclass(frozen=True)
+class VectorEquation:
+    """A parsed, tinted equation ready to be painted at any size.
+
+    ``width``/``height`` are the equation's size, in logical pixels, when
+    its font size is ``REFERENCE_EM`` pixels. Scale them by
+    ``em_px / REFERENCE_EM`` for any other size.
+    """
+
+    renderer: QSvgRenderer
+    width: float
+    height: float
+
+
+_vector_cache: "EquationCache[Optional[VectorEquation]]" = EquationCache(max_entries=512)
+# Keys of equations the engine could not render (see ``equation_vector``).
+_failed_keys: set = set()
+
+
+def equation_vector(latex: str, color: QColor) -> Optional[VectorEquation]:
+    """Return ``latex`` as a resolution-independent drawing, or None if it
+    can't be rendered (empty, bad syntax, engine unavailable).
+
+    Unlike a bitmap this stays perfectly sharp at any text size or screen
+    scale, which is what lets an equation behave like text. Failures are
+    cached too, so a broken equation does not re-enter the engine (and
+    re-log a warning) on every repaint.
+    """
+    latex = (latex or "").strip()
+    if not latex:
+        return None
+    if not color.isValid():
+        color = QColor("#ffffff")
+
+    key = make_cache_key("equation-vector", latex, color.name())
+    if key in _failed_keys:
+        return None
+    cached = _vector_cache.get(key)
+    if cached is not None:
+        return cached
+
+    try:
+        result = renderer.render_svg(
+            latex, font_size=REFERENCE_EM, padding=_REFERENCE_PADDING
+        )
+    except EquationRenderError:
+        _failed_keys.add(key)
+        logger.warning("Could not render equation %r; showing placeholder", latex)
+        return None
+
+    svg_renderer = QSvgRenderer(QByteArray(_recolor_svg(result.svg, color).encode("utf-8")))
+    width, height = result.width, result.height
+    if not svg_renderer.isValid() or width <= 0 or height <= 0:
+        _failed_keys.add(key)
+        logger.warning("RaTeX produced an unusable SVG for %r", latex)
+        return None
+
+    vector = VectorEquation(svg_renderer, float(width), float(height))
+    _vector_cache.set(key, vector)
+    return vector
 
 def render_equation_image(
     latex: str,
@@ -77,10 +141,14 @@ def render_equation_image(
     RaTeX can't render it (bad syntax, engine unavailable, ...) -- callers
     should catch that and fall back to ``render_error_placeholder``.
 
-    ``font_size`` is the desired on-screen equation size (matches the
-    ``equation_font_size`` setting); ``dpi`` controls how much sharper the
-    backing raster is than that logical size (``dpi / 96`` becomes the
-    image's device pixel ratio), exactly like a High-DPI screenshot.
+    ``font_size`` is the equation size in points (matches the
+    ``equation_font_size`` setting and the unit text sizes use); ``dpi``
+    controls how much sharper the backing raster is than that logical size
+    (``dpi / 96`` becomes the image's device pixel ratio), exactly like a
+    High-DPI screenshot.
+
+    The note editor itself no longer uses this -- it paints equations as
+    vectors (``equation_vector``) -- but the equation dialogs' previews do.
     """
     latex = (latex or "").strip()
     if not latex:
@@ -96,18 +164,19 @@ def render_equation_image(
     if cached is not None:
         return cached
 
-    result = renderer.render_svg(latex, font_size=max(1.0, float(font_size)), padding=padding)
+    em_px = max(1.0, float(font_size)) * POINTS_TO_PIXELS
+    result = renderer.render_svg(latex, font_size=em_px, padding=padding)
     colored_svg = _recolor_svg(result.svg, color)
 
     svg_renderer = QSvgRenderer(QByteArray(colored_svg.encode("utf-8")))
     if not svg_renderer.isValid():
         raise EquationRenderError("RaTeX produced an SVG that Qt could not parse.")
 
-    logical_size = svg_renderer.defaultSize()
-    if logical_size.width() <= 0 or logical_size.height() <= 0:
-        # Fall back to the dimensions RaTeX reported directly if Qt
-        # couldn't infer a size from the SVG itself.
-        logical_size = QSize(max(1, round(result.width)), max(1, round(result.height)))
+    # Size from the SVG's viewBox (1 unit == 1 logical pixel). Qt's own
+    # defaultSize() would read RaTeX's "pt" width/height as 1.25 px each.
+    logical_size = QSize(max(1, round(result.width)), max(1, round(result.height)))
+    if result.width <= 0 or result.height <= 0:
+        logical_size = svg_renderer.defaultSize()
 
     pixel_w = max(1, round(logical_size.width() * device_pixel_ratio))
     pixel_h = max(1, round(logical_size.height() * device_pixel_ratio))
@@ -186,3 +255,5 @@ def render_resource_image(
 def clear_cache() -> None:
     """Drop every cached rendering (e.g. useful for tests)."""
     _image_cache.clear()
+    _vector_cache.clear()
+    _failed_keys.clear()

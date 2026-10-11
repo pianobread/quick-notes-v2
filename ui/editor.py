@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPixmap,
     QTextCharFormat,
     QTextCursor,
+    QTextFormat,
     QTextImageFormat,
     QTextListFormat,
 )
@@ -26,9 +27,8 @@ from equations import model as equation_model
 from equations.advanced_editor import WebViewLifecycleManager
 from equations.latex import is_representable_as_basic
 from equations.model import EquationResource
-from equations.renderer import EquationRenderError
-from equations.resources import render_equation_image, render_error_placeholder, render_resource_image
 from ui.equation_dialog import EquationDialog
+from ui.inline_images import InlineImageHandler, is_equation_name
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,14 @@ class NoteEditor(QTextEdit):
 
     content_changed = Signal()
 
+    # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600
+    # ...but are stored with up to this many pixels across, so they stay
+    # sharp on High-DPI screens and when the user enlarges them.
+    _MAX_STORED_IMAGE_WIDTH = 1800
+
+    # How much one A+/A- step changes an equation, in points (same as text).
+    _EQUATION_SIZE_STEP = 2.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -50,6 +57,13 @@ class NoteEditor(QTextEdit):
         self.setTabChangesFocus(False)
         self._equation_foreground = "#ffffff"
         self._equation_font_size = 16.0
+        # Paints pictures and equations (see ui/inline_images.py); replaces
+        # Qt's built-in image painter for this document.
+        self._image_handler = InlineImageHandler(self)
+        self._image_handler.set_defaults(self._equation_foreground, self._equation_font_size)
+        self.document().documentLayout().registerHandler(
+            QTextFormat.ObjectTypes.ImageObject, self._image_handler
+        )
         self._accent_color = "#4c9ffe"
         self._dialog_stylesheet = ""
         self.textChanged.connect(self.content_changed)
@@ -68,9 +82,9 @@ class NoteEditor(QTextEdit):
         return self.toHtml()
 
     def set_html(self, html: str) -> None:
-        self._register_equation_resources(html)
         was_blocked = self.blockSignals(True)
         self.setHtml(html)
+        self._normalize_equation_formats()
         self._refresh_link_colors()
         self.blockSignals(was_blocked)
         self.moveCursor(QTextCursor.MoveOperation.End)
@@ -90,12 +104,21 @@ class NoteEditor(QTextEdit):
         self.set_equation_appearance(self._equation_foreground, font_size)
 
     def set_equation_appearance(self, foreground: str, font_size: float) -> None:
+        """Set the equation colour and the *default* equation size (points).
+
+        Equations that haven't been resized individually follow this
+        default; resized ones keep their own size.
+        """
         self._equation_foreground = foreground or self._equation_foreground
         try:
             self._equation_font_size = max(1.0, float(font_size))
         except (TypeError, ValueError):
             pass
-        self._refresh_equation_resources()
+        self._image_handler.set_defaults(self._equation_foreground, self._equation_font_size)
+        # Re-measure every inline image, then repaint.
+        document = self.document()
+        document.markContentsDirty(0, max(document.characterCount(), 1))
+        self.viewport().update()
 
     def set_accent_color(self, color: str) -> None:
         if not color:
@@ -105,37 +128,6 @@ class NoteEditor(QTextEdit):
 
     def set_dialog_stylesheet(self, stylesheet: str) -> None:
         self._dialog_stylesheet = stylesheet
-
-    def _register_equation_resources(self, html: str) -> None:
-        names = equation_model.find_equation_resource_names(html)
-        for resource_name in names:
-            image = render_resource_image(
-                resource_name,
-                foreground=self._equation_foreground,
-                font_size=self._equation_font_size,
-            )
-            if image is not None:
-                self.document().addResource(
-                    self.document().ResourceType.ImageResource,
-                    QUrl(resource_name),
-                    image,
-                )
-
-    def _refresh_equation_resources(self) -> None:
-        names = equation_model.find_equation_resource_names(self.toHtml())
-        for resource_name in names:
-            image = render_resource_image(
-                resource_name,
-                foreground=self._equation_foreground,
-                font_size=self._equation_font_size,
-            )
-            if image is not None:
-                self.document().addResource(
-                    self.document().ResourceType.ImageResource,
-                    QUrl(resource_name),
-                    image,
-                )
-        self.viewport().update()
 
     # -- advanced (MathLive/WebView2) equation editor lifecycle -------------
 
@@ -254,19 +246,36 @@ class NoteEditor(QTextEdit):
         self.setAlignment(alignment)
 
     def increase_font_size(self, delta: float = 2.0) -> None:
+        self._change_font_size(abs(delta))
+
+    def decrease_font_size(self, delta: float = 2.0) -> None:
+        self._change_font_size(-abs(delta))
+
+    def _change_font_size(self, delta: float) -> None:
+        """A+ / A-: resize the selected text -- and any equations in the
+        selection, each from its own current size -- or, with nothing
+        selected, the word under the cursor or the equation next to it."""
         cursor = self.textCursor()
+
+        if not cursor.hasSelection():
+            word = QTextCursor(cursor)
+            word.select(QTextCursor.SelectionType.WordUnderCursor)
+            has_word = any(ch.isalnum() for ch in word.selectedText())
+            if not has_word:
+                equation = self._equation_next_to(cursor)
+                if equation is not None:
+                    self._resize_equation(equation, delta)
+                    return
+
+        equations = self._equation_cursors_in(cursor) if cursor.hasSelection() else []
+        for equation in equations:
+            self._resize_equation(equation, delta)
+        if equations and not cursor.selectedText().replace("\ufffc", "").strip():
+            return  # only equations were selected: nothing else to resize
+
         current_fmt = cursor.charFormat()
         current_size = current_fmt.fontPointSize() or self.font().pointSize() or 11
         new_size = min(max(current_size + delta, 8), 48)
-        fmt = QTextCharFormat()
-        fmt.setFontPointSize(new_size)
-        self._merge_char_format(fmt)
-
-    def decrease_font_size(self, delta: float = 2.0) -> None:
-        cursor = self.textCursor()
-        current_fmt = cursor.charFormat()
-        current_size = current_fmt.fontPointSize() or self.font().pointSize() or 11
-        new_size = min(max(current_size - delta, 8), 48)
         fmt = QTextCharFormat()
         fmt.setFontPointSize(new_size)
         self._merge_char_format(fmt)
@@ -315,18 +324,28 @@ class NoteEditor(QTextEdit):
             return False
 
     def _insert_image(self, image: QImage) -> bool:
-        """Embed an image directly as a base64 PNG data: URI."""
+        """Embed an image directly as a base64 PNG data: URI.
+
+        The picture keeps (up to) its full resolution; only its *display*
+        size is limited. Downscaling the pixels themselves to the display
+        size, as this used to, left nothing to work with on High-DPI
+        screens or when the image was later enlarged -- the main reason
+        pictures looked pixelated.
+        """
         if image.isNull():
             return False
 
         orig_w = image.width()
         orig_h = image.height()
 
+        # Display size (logical pixels, what the <img> width/height say).
         target_w = min(orig_w, self._MAX_IMAGE_WIDTH)
+        calc_h = max(1, round(target_w * (orig_h / max(orig_w, 1))))
 
-        if orig_w > self._MAX_IMAGE_WIDTH:
+        # Stored pixels: full resolution, capped to keep notes a sane size.
+        if orig_w > self._MAX_STORED_IMAGE_WIDTH:
             image = image.scaledToWidth(
-                self._MAX_IMAGE_WIDTH, Qt.TransformationMode.SmoothTransformation
+                self._MAX_STORED_IMAGE_WIDTH, Qt.TransformationMode.SmoothTransformation
             )
 
         buffer = QBuffer()
@@ -336,27 +355,32 @@ class NoteEditor(QTextEdit):
         encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
 
         cursor = self.textCursor()
-        calc_h = int(target_w * (orig_h / max(orig_w, 1)))
-        cursor.insertHtml(f'<img src="data:image/png;base64,{encoded}" width="{target_w}" height="{calc_h}"><br>')
+        cursor.insertHtml(
+            f'<img src="data:image/png;base64,{encoded}" width="{target_w}" height="{calc_h}"><br>'
+        )
         self.ensureCursorVisible()
         self.content_changed.emit()
         return True
 
     def _set_image_width(self, cursor: QTextCursor, new_width: int) -> None:
+        """Resize the picture selected by ``cursor`` (see _object_cursor_at)
+        to ``new_width`` logical pixels, keeping its proportions."""
         fmt = cursor.charFormat()
         if not fmt.isImageFormat():
             return
         img_fmt = fmt.toImageFormat()
-        curr_w = img_fmt.width() if img_fmt.width() > 0 else float(new_width)
+        curr_w = img_fmt.width()
         curr_h = img_fmt.height()
+        if curr_w <= 0 or curr_h <= 0:
+            natural = self._image_handler.intrinsicSize(
+                self.document(), cursor.selectionStart(), img_fmt
+            )
+            curr_w, curr_h = natural.width(), natural.height()
         img_fmt.setWidth(float(new_width))
         if curr_h > 0 and curr_w > 0:
             img_fmt.setHeight(float(new_width) * (curr_h / curr_w))
 
-        edit_cursor = QTextCursor(cursor)
-        edit_cursor.setPosition(cursor.position())
-        edit_cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
-        edit_cursor.setCharFormat(img_fmt)
+        cursor.setCharFormat(img_fmt)
         self.content_changed.emit()
 
     def _prompt_resize_image(self, cursor: QTextCursor) -> None:
@@ -372,10 +396,7 @@ class NoteEditor(QTextEdit):
             self._set_image_width(cursor, new_w)
 
     def _delete_image(self, cursor: QTextCursor) -> None:
-        edit_cursor = QTextCursor(cursor)
-        edit_cursor.setPosition(cursor.position())
-        edit_cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
-        edit_cursor.removeSelectedText()
+        cursor.removeSelectedText()
         self.content_changed.emit()
 
     # -- clipboard paste and drag & drop for images ----------------------------
@@ -448,54 +469,172 @@ class NoteEditor(QTextEdit):
 
     # -- equations ----------------------------------------------------------
 
+    _OBJECT_CHAR = "\ufffc"
+
+    def _equation_format(self, resource_name: str) -> QTextImageFormat:
+        fmt = QTextImageFormat()
+        fmt.setName(resource_name)
+        # Centre the equation on the line of text rather than sitting its
+        # bottom edge on the baseline (so a tall fraction doesn't push the
+        # line apart, and "x = 1/2" reads naturally).
+        fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
+        return fmt
+
     def insert_equation(self, latex: str, editor: Optional[str] = None) -> bool:
-        """Render latex (real LaTeX -- both editors converge on it) and
-        insert it as an inline image resource at the cursor."""
+        """Insert ``latex`` (real LaTeX -- both editors converge on it) as
+        an inline equation at the cursor.
+
+        It is drawn by the image handler at the default equation size from
+        Settings (until it is resized), and shows a small error marker
+        instead of crashing if RaTeX can't render it."""
         latex = (latex or "").strip()
         if not latex:
             return False
 
-        image = self._render_equation_or_placeholder(latex)
-        if image is None:
-            return False
-
         resource_name = equation_model.encode_equation_uri(latex, editor=editor)
-        self.document().addResource(
-            self.document().ResourceType.ImageResource,
-            QUrl(resource_name),
-            image,
-        )
-        self.textCursor().insertImage(resource_name)
-        return True
+        # Text typed after the equation must not inherit the image's format.
+        text_format = self.currentCharFormat()
+        if text_format.isImageFormat():
+            text_format = QTextCharFormat()
 
-    def _render_equation_or_placeholder(self, latex: str) -> Optional[QImage]:
-        """Render `latex`, falling back to a clear placeholder instead of
-        raising if RaTeX can't render it (implementation plan section 12)."""
-        try:
-            return render_equation_image(
-                latex, font_size=self._equation_font_size, foreground=self._equation_foreground
-            )
-        except EquationRenderError:
-            logger.warning("Could not render equation %r; showing placeholder", latex)
-            return render_error_placeholder(
-                font_size=self._equation_font_size, foreground=self._equation_foreground
-            )
+        cursor = self.textCursor()
+        cursor.insertImage(self._equation_format(resource_name))
+        self.setTextCursor(cursor)
+        self.setCurrentCharFormat(text_format)
+        return True
 
     def _replace_equation_at_cursor(
         self, cursor: QTextCursor, latex: str, editor: Optional[str]
     ) -> None:
-        image = self._render_equation_or_placeholder(latex)
-        if image is None:
-            return
+        """Replace the equation selected by ``cursor`` (see
+        _object_cursor_at), keeping the size it had been given."""
+        old_format = cursor.charFormat()
         resource_name = equation_model.encode_equation_uri(latex, editor=editor)
-        self.document().addResource(
-            self.document().ResourceType.ImageResource,
-            QUrl(resource_name),
-            image,
+        new_format = self._equation_format(resource_name)
+        if old_format.isImageFormat():
+            old_image = old_format.toImageFormat()
+            if self._image_handler.has_explicit_size(old_image):
+                em = self._image_handler.em_points(old_image)
+                new_format = self._image_handler.format_for_em(new_format, em)
+        cursor.insertImage(new_format)
+        self.content_changed.emit()
+
+    def _normalize_equation_formats(self) -> None:
+        """Give equations saved by older versions (which had no vertical
+        alignment) the same centred alignment as new ones."""
+        document = self.document()
+        fixes = []
+        block = document.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                fmt = fragment.charFormat()
+                if (
+                    fragment.isValid()
+                    and fmt.isImageFormat()
+                    and is_equation_name(fmt.toImageFormat().name())
+                    and fmt.verticalAlignment() != QTextCharFormat.VerticalAlignment.AlignMiddle
+                ):
+                    fixes.append((fragment.position(), fragment.length()))
+                it += 1
+            block = block.next()
+        if not fixes:
+            return
+
+        was_enabled = document.isUndoRedoEnabled()
+        document.setUndoRedoEnabled(False)  # a load-time fix isn't an undo step
+        cursor = QTextCursor(document)
+        for position, length in fixes:
+            cursor.setPosition(position)
+            cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
+            cursor.mergeCharFormat(fmt)
+        document.setUndoRedoEnabled(was_enabled)
+
+    # -- finding and resizing inline objects ---------------------------------
+
+    def _object_cursor_at(self, point) -> Optional[QTextCursor]:
+        """A cursor *selecting* the inline image (picture or equation)
+        under ``point`` (viewport coordinates), or None.
+
+        ``cursorForPosition`` puts the caret on whichever side of the image
+        is nearer, and ``charFormat()`` describes the character *before*
+        the caret, so reading the format straight off it picks the wrong
+        character half the time. Check the characters on both sides.
+        """
+        caret = self.cursorForPosition(point)
+        position = caret.position()
+        document = self.document()
+        for start in (position, position - 1):
+            if start < 0 or start >= document.characterCount() - 1:
+                continue
+            if document.characterAt(start) != self._OBJECT_CHAR:
+                continue
+            probe = QTextCursor(document)
+            probe.setPosition(start)
+            probe.setPosition(start + 1, QTextCursor.MoveMode.KeepAnchor)
+            if not probe.charFormat().isImageFormat():
+                continue
+            before = QTextCursor(document)
+            before.setPosition(start)
+            after = QTextCursor(document)
+            after.setPosition(start + 1)
+            left = self.cursorRect(before)
+            right = self.cursorRect(after)
+            if left.y() == right.y() and left.x() - 1 <= point.x() <= right.x() + 1:
+                return probe
+            if left.y() != right.y():
+                # The image wrapped onto its own line; accept it.
+                return probe
+        return None
+
+    def _equation_next_to(self, cursor: QTextCursor) -> Optional[QTextCursor]:
+        """The equation directly before (preferred) or after the caret."""
+        document = self.document()
+        for start in (cursor.position() - 1, cursor.position()):
+            if start < 0 or start >= document.characterCount() - 1:
+                continue
+            if document.characterAt(start) != self._OBJECT_CHAR:
+                continue
+            probe = QTextCursor(document)
+            probe.setPosition(start)
+            probe.setPosition(start + 1, QTextCursor.MoveMode.KeepAnchor)
+            fmt = probe.charFormat()
+            if fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name()):
+                return probe
+        return None
+
+    def _equation_cursors_in(self, selection: QTextCursor) -> list:
+        """One single-character cursor per equation inside ``selection``."""
+        document = self.document()
+        found = []
+        for position in range(selection.selectionStart(), selection.selectionEnd()):
+            if document.characterAt(position) != self._OBJECT_CHAR:
+                continue
+            probe = QTextCursor(document)
+            probe.setPosition(position)
+            probe.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
+            fmt = probe.charFormat()
+            if fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name()):
+                found.append(probe)
+        return found
+
+    def _resize_equation(self, cursor: QTextCursor, delta: float) -> None:
+        """Change one equation's size by ``delta`` points (``cursor``
+        selects it). Reaching the Settings default size clears the explicit
+        size, so the equation goes back to following that default."""
+        fmt = cursor.charFormat().toImageFormat()
+        current = self._image_handler.em_points(fmt)
+        cursor.setCharFormat(self._image_handler.format_for_em(fmt, current + delta))
+        self.content_changed.emit()
+
+    def _reset_equation_size(self, cursor: QTextCursor) -> None:
+        fmt = cursor.charFormat().toImageFormat()
+        cursor.setCharFormat(
+            self._image_handler.format_for_em(fmt, self._image_handler.default_em_points)
         )
-        cursor.setPosition(cursor.position())
-        cursor.setPosition(cursor.position() + 1, QTextCursor.MoveMode.KeepAnchor)
-        cursor.insertImage(resource_name)
         self.content_changed.emit()
 
     def open_equation_dialog(self) -> None:
@@ -557,43 +696,72 @@ class NoteEditor(QTextEdit):
     # -- context menu for images and rich text ------------------------------
 
     def contextMenuEvent(self, event) -> None:
-        cursor = self.cursorForPosition(event.pos())
-        fmt = cursor.charFormat()
-        if fmt.isImageFormat():
-            image_format = QTextImageFormat(fmt)
-            resource_name = image_format.name()
-            if not resource_name.startswith("equation://"):
-                menu = QMenu(self)
-                curr_w = int(image_format.width()) if image_format.width() > 0 else 400
-
-                resize_menu = menu.addMenu(f"Image Size (Current: {curr_w}px)")
-                for label, w in [
-                    ("Small (150px)", 150),
-                    ("Medium (300px)", 300),
-                    ("Large (500px)", 500),
-                    ("Full Width (650px)", 650),
-                ]:
-                    action = resize_menu.addAction(label)
-                    action.triggered.connect(lambda _, w=w, c=cursor: self._set_image_width(c, w))
-
-                custom_action = resize_menu.addAction("Custom Width...")
-                custom_action.triggered.connect(lambda _, c=cursor: self._prompt_resize_image(c))
-
-                menu.addSeparator()
-                del_action = menu.addAction("Delete Image")
-                del_action.triggered.connect(lambda _, c=cursor: self._delete_image(c))
-                menu.exec(event.globalPos())
-                return
+        cursor = self._object_cursor_at(event.pos())
+        if cursor is not None:
+            image_format = cursor.charFormat().toImageFormat()
+            resource = equation_model.decode_equation_uri(image_format.name())
+            menu = QMenu(self)
+            if resource is not None:
+                self._build_equation_menu(menu, cursor, resource)
+            else:
+                self._build_picture_menu(menu, cursor, image_format)
+            menu.exec(event.globalPos())
+            return
         super().contextMenuEvent(event)
+
+    def _build_equation_menu(
+        self, menu: QMenu, cursor: QTextCursor, resource: EquationResource
+    ) -> None:
+        handler = self._image_handler
+        fmt = cursor.charFormat().toImageFormat()
+        size_text = f"{handler.em_points(fmt):g} pt"
+        menu.addAction("Edit Equation...").triggered.connect(
+            lambda _=False, c=cursor, r=resource: self._open_equation_editor_for(r, c)
+        )
+        size_menu = menu.addMenu(f"Equation Size ({size_text})")
+        size_menu.addAction("Larger").triggered.connect(
+            lambda _=False, c=cursor: self._resize_equation(c, self._EQUATION_SIZE_STEP)
+        )
+        size_menu.addAction("Smaller").triggered.connect(
+            lambda _=False, c=cursor: self._resize_equation(c, -self._EQUATION_SIZE_STEP)
+        )
+        reset = size_menu.addAction(f"Default ({handler.default_em_points:g} pt, from Settings)")
+        reset.setEnabled(handler.has_explicit_size(fmt))
+        reset.triggered.connect(lambda _=False, c=cursor: self._reset_equation_size(c))
+        menu.addSeparator()
+        menu.addAction("Delete Equation").triggered.connect(
+            lambda _=False, c=cursor: self._delete_image(c)
+        )
+
+    def _build_picture_menu(
+        self, menu: QMenu, cursor: QTextCursor, image_format: QTextImageFormat
+    ) -> None:
+        curr_w = int(image_format.width()) if image_format.width() > 0 else 400
+
+        resize_menu = menu.addMenu(f"Image Size (Current: {curr_w}px)")
+        for label, w in [
+            ("Small (150px)", 150),
+            ("Medium (300px)", 300),
+            ("Large (500px)", 500),
+            ("Full Width (650px)", 650),
+        ]:
+            action = resize_menu.addAction(label)
+            action.triggered.connect(lambda _=False, w=w, c=cursor: self._set_image_width(c, w))
+
+        custom_action = resize_menu.addAction("Custom Width...")
+        custom_action.triggered.connect(lambda _=False, c=cursor: self._prompt_resize_image(c))
+
+        menu.addSeparator()
+        del_action = menu.addAction("Delete Image")
+        del_action.triggered.connect(lambda _=False, c=cursor: self._delete_image(c))
 
     # -- double click to edit equation or resize image ---------------------
 
     def mouseDoubleClickEvent(self, event) -> None:
         """Double-click an equation to edit its LaTeX source, or image to resize."""
-        cursor = self.cursorForPosition(event.position().toPoint())
-        fmt = cursor.charFormat()
-        if fmt.isImageFormat():
-            image_format = QTextImageFormat(fmt)
+        cursor = self._object_cursor_at(event.position().toPoint())
+        if cursor is not None:
+            image_format = cursor.charFormat().toImageFormat()
             resource = equation_model.decode_equation_uri(image_format.name())
             if resource is not None:
                 self._open_equation_editor_for(resource, cursor)

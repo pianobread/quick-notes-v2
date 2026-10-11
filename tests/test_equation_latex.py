@@ -61,3 +61,24 @@ def test_is_representable_as_basic_false_for_advanced_constructs():
     assert is_representable_as_basic(r"\sum_{i=0}^n i") is False
     assert is_representable_as_basic(r"\int_0^1 x dx") is False
     assert is_representable_as_basic(r"\vec{v}") is False
+
+
+# -- extra spaces are kept ---------------------------------------------------
+
+
+def test_single_space_is_left_alone():
+    assert basic_syntax_to_latex("a b") == "a b"
+
+
+def test_extra_spaces_become_visible_spaces():
+    assert basic_syntax_to_latex("a   b") == r"a \;\;b"
+    assert basic_syntax_to_latex("x  +  y") == r"x \;+ \;y"
+
+
+def test_extra_spaces_after_a_command_keep_the_command_terminator():
+    assert basic_syntax_to_latex(r"\alpha  x") == r"\alpha \;x"
+
+
+def test_extra_spaces_survive_fraction_and_sqrt_conversion():
+    assert basic_syntax_to_latex("a  b / c") == r"\frac{a \;b}{c}"
+    assert basic_syntax_to_latex("sqrt(x  y)") == r"\sqrt{x \;y}"
