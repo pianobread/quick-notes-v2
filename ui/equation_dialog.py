@@ -16,13 +16,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
-    QLineEdit,
     QVBoxLayout,
 )
 
 from equations.basic_editor import convert as basic_syntax_to_latex
 from equations.renderer import EquationRenderError
 from equations.resources import render_equation_image
+from ui.latex_line_edit import LatexLineEdit
 
 
 class EquationDialog(QDialog):
@@ -45,7 +45,7 @@ class EquationDialog(QDialog):
             QLabel(r"Enter a formula (e.g. a/b, sqrt(x), x^2, or full LaTeX like \theta):")
         )
 
-        self._input = QLineEdit(initial_text)
+        self._input = LatexLineEdit(initial_text)
         layout.addWidget(self._input)
 
         self._preview = QLabel("Preview will appear here")
