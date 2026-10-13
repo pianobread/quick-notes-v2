@@ -1,10 +1,7 @@
-"""Infrastructure for the *future* PDF export of equations
-(implementation plan sections 9, 10).
+"""Per-equation PDF building block (implementation plan sections 9, 10).
 
-The full PDF export system is explicitly out of scope for now -- this
-module intentionally does NOT implement document pagination or PDF page
-composition. It only provides the one building block a future PDF
-exporter will need: vector PDF bytes for a single equation plus its
+Document layout and pagination live in the ``pdfexport`` package (Typst);
+this module only provides the one thing it needs from the equation side: vector PDF bytes for a single equation plus its
 dimensions, produced by the exact same RaTeX engine used for on-screen
 rendering (so on-screen and exported equations are guaranteed to match).
 

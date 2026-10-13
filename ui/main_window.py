@@ -58,6 +58,8 @@ class MainWindow(QWidget):
     note_selected = Signal(int)
     delete_requested = Signal(list)
     export_requested = Signal(list)
+    export_pdf_requested = Signal(list, bool)
+    export_current_pdf_requested = Signal()
     import_requested = Signal()
     search_changed = Signal(str)
     settings_requested = Signal()
@@ -134,6 +136,7 @@ class MainWindow(QWidget):
         self.note_list.note_selected.connect(self.note_selected)
         self.note_list.delete_requested.connect(self.delete_requested)
         self.note_list.export_requested.connect(self.export_requested)
+        self.note_list.export_pdf_requested.connect(self.export_pdf_requested)
         self.note_list.import_requested.connect(self.import_requested)
         self.note_list.search_changed.connect(self.search_changed)
         self.note_list.setVisible(False)
@@ -160,6 +163,11 @@ class MainWindow(QWidget):
         grip_row.addStretch(1)
         grip_row.addWidget(QSizeGrip(self))
         outer.addLayout(grip_row)
+
+        # Ctrl+Shift+P: export the note being edited as a PDF.
+        self._export_pdf_shortcut = QShortcut(QKeySequence("Ctrl+Shift+P"), self)
+        self._export_pdf_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._export_pdf_shortcut.activated.connect(self.export_current_pdf_requested)
 
     # -- public API used by the application layer --------------------------
 

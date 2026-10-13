@@ -55,12 +55,19 @@ class Settings:
     advanced_equation_idle_timeout_seconds: int = 5 * 60
     advanced_equation_inactive_release_seconds: int = 1 * 60
 
+    # PDF export (see pdfexport/)
+    pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
+    pdf_font_size: float = 11.0  # body text size on the page, in points
+    pdf_margin_mm: float = 20.0
+    pdf_page_numbers: bool = True
+
     custom_presets: Dict[str, Dict[str, str]] = dataclasses.field(default_factory=dict)
 
     def clamped(self) -> "Settings":
         """Return a copy with all values clamped/validated to safe ranges."""
         valid_modes = {"system", "dark", "light", "sepia", "nord"} | set(self.custom_presets.keys())
         valid_styles = {"solid", "acrylic", "mica"}
+        valid_papers = {"a4", "a5", "us-letter", "us-legal"}
         return dataclasses.replace(
             self,
             window_opacity=min(max(self.window_opacity, 0.35), 1.0),
@@ -70,6 +77,10 @@ class Settings:
             text_size=min(max(self.text_size, 8), 48),
             window_move_step=min(max(self.window_move_step, 5), 500),
             equation_font_size=min(max(self.equation_font_size, 8), 96),
+            pdf_paper=self.pdf_paper if self.pdf_paper in valid_papers else "a4",
+            pdf_font_size=min(max(float(self.pdf_font_size), 7.0), 24.0),
+            pdf_margin_mm=min(max(float(self.pdf_margin_mm), 5.0), 50.0),
+            pdf_page_numbers=bool(self.pdf_page_numbers),
             advanced_equation_idle_timeout_seconds=min(
                 max(self.advanced_equation_idle_timeout_seconds, 10), 3600
             ),

@@ -2,3 +2,5 @@
 # (tests/). Not required to run the app itself, so it is kept out of
 # requirements.txt / the installer's venv.
 pytest>=7.4
+# Reads exported PDFs back in the PDF export tests.
+pypdf>=4.0

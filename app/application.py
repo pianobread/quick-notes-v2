@@ -13,7 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
 
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle
+
+import pdfexport
 
 from app.note_manager import NoteManager
 from app.settings import SettingsManager
@@ -69,6 +73,8 @@ class QuickNotesApp:
         self.window.note_selected.connect(self.open_note)
         self.window.delete_requested.connect(self.delete_notes)
         self.window.export_requested.connect(self.export_notes)
+        self.window.export_pdf_requested.connect(self.export_notes_pdf)
+        self.window.export_current_pdf_requested.connect(self.export_current_note_pdf)
         self.window.import_requested.connect(self.import_notes)
         self.window.search_changed.connect(self.search_notes)
         self.window.settings_requested.connect(self.open_settings)
@@ -225,6 +231,97 @@ class QuickNotesApp:
             f"Exported {len(notes)} note{'s' if len(notes) != 1 else ''} to {path.name}.",
         )
 
+    def export_current_note_pdf(self) -> None:
+        """Ctrl+Shift+P: export what is on screen (including unsaved edits)."""
+        self.window.flush_pending_edits()
+        note = self.note_manager.current_note
+        if note is None or self.note_manager.is_current_note_empty():
+            self._show_transient_error("There is nothing in this note to export.")
+            return
+        self.export_notes_pdf([note.id], False)
+
+    def export_notes_pdf(self, note_ids: List[int], separate: bool = False) -> None:
+        """Export notes as PDF: one combined file, or one file per note
+        (into a chosen folder) when ``separate`` is set."""
+        notes = self.note_manager.get_notes_by_ids(note_ids)
+        if not notes:
+            return
+        if not pdfexport.is_available():
+            self._show_transient_error(
+                "PDF export needs the Typst compiler. Install it with:\n\n"
+                "    pip install typst\n\nthen restart Quick Notes."
+            )
+            return
+
+        options = pdfexport.PdfExportOptions.from_settings(self.settings)
+        separate = separate and len(notes) > 1
+
+        if separate:
+            folder = QFileDialog.getExistingDirectory(self.window, "Export PDFs to folder")
+            if not folder:
+                return
+            targets = []
+            used: set = set()
+            for note in notes:
+                stem = pdfexport.safe_filename(note.display_name)
+                name, n = stem, 2
+                while name.lower() in used or (Path(folder) / f"{name}.pdf").exists():
+                    name, n = f"{stem} ({n})", n + 1
+                used.add(name.lower())
+                targets.append((note, Path(folder) / f"{name}.pdf"))
+        else:
+            default_name = (
+                f"{pdfexport.safe_filename(notes[0].display_name)}.pdf"
+                if len(notes) == 1
+                else "quick_notes.pdf"
+            )
+            path_str, _ = QFileDialog.getSaveFileName(
+                self.window, "Export as PDF", default_name, "PDF document (*.pdf)"
+            )
+            if not path_str:
+                return
+            path = Path(path_str)
+            if path.suffix.lower() != ".pdf":
+                path = path.with_suffix(".pdf")
+            targets = [(notes, path)]
+
+        warnings: List[str] = []
+        written: List[Path] = []
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for payload, path in targets:
+                batch = payload if isinstance(payload, list) else [payload]
+                result = pdfexport.export_notes_to_pdf(batch, path, options)
+                written.append(path)
+                warnings.extend(w for w in result.warnings if w not in warnings)
+        except pdfexport.PdfExportError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_transient_error(f"Could not export PDF:\n\n{exc}")
+            return
+        except Exception as exc:  # noqa: BLE001 - never crash the app over an export
+            QApplication.restoreOverrideCursor()
+            logger.exception("PDF export failed")
+            self._show_transient_error(f"Could not export PDF: {exc}")
+            return
+        QApplication.restoreOverrideCursor()
+
+        box = QMessageBox(self.window)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.setWindowTitle("Quick Notes")
+        box.setIcon(QMessageBox.Icon.Information)
+        if len(written) == 1:
+            box.setText(f"Exported to {written[0].name}.")
+        else:
+            box.setText(f"Exported {len(written)} PDFs to {written[0].parent}.")
+        if warnings:
+            box.setInformativeText("\n".join(warnings[:8]))
+        open_button = box.addButton("Open", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is open_button:
+            target = written[0] if len(written) == 1 else written[0].parent
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
     def import_notes(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
             self.window, "Import Notes", "", "Quick Notes Export (*.json);;All files (*)"
@@ -284,6 +381,7 @@ class QuickNotesApp:
 
     def open_settings(self) -> None:
         dialog = SettingsWindow(self.settings, self.window)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         if dialog.exec():
             new_settings = dialog.result_settings()
             self.settings_manager.save(new_settings)

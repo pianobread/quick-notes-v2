@@ -27,6 +27,8 @@ class NoteListPanel(QWidget):
     new_note_requested = Signal()
     delete_requested = Signal(list)
     export_requested = Signal(list)
+    # (note ids, one separate PDF per note?)
+    export_pdf_requested = Signal(list, bool)
     import_requested = Signal()
     search_changed = Signal(str)
 
@@ -67,8 +69,12 @@ class NoteListPanel(QWidget):
         bottom_row.addWidget(self._delete_button)
 
         self._export_button = QPushButton("Export")
-        self._export_button.setToolTip("Export selected note(s) to JSON")
-        self._export_button.clicked.connect(self._on_export_clicked)
+        self._export_button.setToolTip("Export selected note(s) as JSON or PDF")
+        export_menu = QMenu(self._export_button)
+        export_menu.addAction("As JSON backup\u2026", self._on_export_clicked)
+        export_menu.addAction("As PDF\u2026", lambda: self._on_export_pdf_clicked(False))
+        export_menu.addAction("As separate PDFs\u2026", lambda: self._on_export_pdf_clicked(True))
+        self._export_button.setMenu(export_menu)
         bottom_row.addWidget(self._export_button)
 
         self._import_button = QPushButton("Import")
@@ -136,6 +142,13 @@ class NoteListPanel(QWidget):
         if ids:
             self.export_requested.emit(ids)
 
+    def _on_export_pdf_clicked(self, separate: bool = False) -> None:
+        ids = self._selected_note_ids()
+        if not ids:
+            ids = self._all_note_ids()
+        if ids:
+            self.export_pdf_requested.emit(ids, separate)
+
     def _show_context_menu(self, pos) -> None:
         menu = QMenu(self)
         selected_ids = self._selected_note_ids()
@@ -150,9 +163,17 @@ class NoteListPanel(QWidget):
 
             exp_action = menu.addAction(f"Export Selected ({len(selected_ids)})...")
             exp_action.triggered.connect(self._on_export_clicked)
+
+            pdf_action = menu.addAction(f"Export Selected as PDF ({len(selected_ids)})...")
+            pdf_action.triggered.connect(lambda: self._on_export_pdf_clicked(False))
+            if len(selected_ids) > 1:
+                sep_action = menu.addAction("Export Selected as Separate PDFs...")
+                sep_action.triggered.connect(lambda: self._on_export_pdf_clicked(True))
         else:
             exp_all_action = menu.addAction("Export All Notes...")
             exp_all_action.triggered.connect(self._on_export_clicked)
+            pdf_all_action = menu.addAction("Export All Notes as PDF...")
+            pdf_all_action.triggered.connect(lambda: self._on_export_pdf_clicked(False))
 
         menu.addSeparator()
         imp_action = menu.addAction("Import Notes...")

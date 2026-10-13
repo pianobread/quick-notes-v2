@@ -59,6 +59,7 @@ def _recolor_svg(svg: str, color: QColor) -> str:
 # so that the padding below (and rounding in the SVG) stay negligible.
 REFERENCE_EM = 100.0
 _REFERENCE_PADDING = 2.0
+REFERENCE_PADDING = _REFERENCE_PADDING  # public alias (PDF export sizes equations the same way)
 
 # Equation sizes are expressed in points, exactly like text sizes.
 POINTS_TO_PIXELS = 96.0 / 72.0

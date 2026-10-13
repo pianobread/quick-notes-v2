@@ -8,6 +8,11 @@
 #                present), the advanced editor shows a friendly message
 #                and the basic editor remains available.
 #
+# typst       - the Typst compiler, used by PDF export (pdfexport/) for page
+#                layout. Equations in the PDF are RaTeX's vector output
+#                placed as images. (A `typst` command-line tool on PATH
+#                also works if the package is missing.)
+#
 # Equation rendering (both the basic and advanced editors) goes through
 # RaTeX, a native DLL loaded via ctypes (see equations/ratex_bridge.py) --
 # there is no separate Python package for it.
@@ -22,4 +27,5 @@
 # from source (see README.md).
 
 PySide6>=6.6,<7
+typst>=0.14
 qtwebview2>=0.6.0rc10

@@ -67,9 +67,8 @@ proven interface without being able to fully validate the change:
 If you have a Windows machine with a current Rust toolchain, rebuilding
 is one command -- see `resources/native/README.md`.
 
-**No PDF export system was built.** Per the plan, only the infrastructure
-(`equations/pdf_export.py`, and `renderer.render_pdf`) is in place; there
-is still no document exporter anywhere in the app to hang it off of.
+**PDF export** now exists: see `PDF_EXPORT_NOTES.md` (`pdfexport/` package).
+`equations/pdf_export.py` and `renderer.render_pdf` feed it.
 
 **The `qtwebview2` JS-bridge API** was cross-checked against the installed
 pre-release package (`0.6.0rc10`) and exercised end-to-end on Windows.

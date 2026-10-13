@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -34,6 +35,7 @@ from app.settings import (
     resolve_theme,
     resolve_theme_palette,
 )
+from pdfexport.options import PAPER_LABELS
 from ui.custom_preset_dialog import CustomPresetDialog
 from ui.theme import build_stylesheet, detect_dark_system
 
@@ -187,6 +189,34 @@ class SettingsWindow(QDialog):
             settings.advanced_equation_inactive_release_seconds
         )
         form.addRow("Advanced editor release timeout:", self._advanced_eq_release_timeout)
+
+        # ── PDF export ───────────────────────────────────────────────────────
+        self._pdf_paper = QComboBox()
+        for key, label in PAPER_LABELS.items():
+            self._pdf_paper.addItem(label, key)
+        self._pdf_paper.setCurrentIndex(max(0, self._pdf_paper.findData(settings.pdf_paper)))
+        form.addRow("PDF paper size:", self._pdf_paper)
+
+        self._pdf_font_size = QDoubleSpinBox()
+        self._pdf_font_size.setRange(7.0, 24.0)
+        self._pdf_font_size.setSingleStep(0.5)
+        self._pdf_font_size.setSuffix(" pt")
+        self._pdf_font_size.setValue(settings.pdf_font_size)
+        self._pdf_font_size.setToolTip(
+            "Size of normal text in exported PDFs. Headings, resized text, "
+            "equations and pictures scale along with it."
+        )
+        form.addRow("PDF text size:", self._pdf_font_size)
+
+        self._pdf_margin = QSpinBox()
+        self._pdf_margin.setRange(5, 50)
+        self._pdf_margin.setSuffix(" mm")
+        self._pdf_margin.setValue(int(round(settings.pdf_margin_mm)))
+        form.addRow("PDF page margin:", self._pdf_margin)
+
+        self._pdf_page_numbers = QCheckBox("Show page numbers")
+        self._pdf_page_numbers.setChecked(settings.pdf_page_numbers)
+        form.addRow("", self._pdf_page_numbers)
 
         # ── Move-window shortcuts ────────────────────────────────────────────
         move_group = QGroupBox("Move window (while focused)")
@@ -485,6 +515,10 @@ class SettingsWindow(QDialog):
             equation_color=self._equation_color,
             advanced_equation_idle_timeout_seconds=self._advanced_eq_idle_timeout.value(),
             advanced_equation_inactive_release_seconds=self._advanced_eq_release_timeout.value(),
+            pdf_paper=self._pdf_paper.currentData() or "a4",
+            pdf_font_size=self._pdf_font_size.value(),
+            pdf_margin_mm=float(self._pdf_margin.value()),
+            pdf_page_numbers=self._pdf_page_numbers.isChecked(),
             corner_radius=self._corner_radius.value(),
             appearance_mode=self._appearance.currentText(),
             background_style=self._bg_style.currentText(),
