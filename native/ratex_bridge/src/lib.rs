@@ -3,6 +3,9 @@ use std::os::raw::{c_char, c_int};
 
 use ratex_layout::{layout, to_display_list, LayoutOptions};
 use ratex_parser::parse;
+
+mod layout_json;
+pub use layout_json::layout_json;
 use ratex_svg::{render_to_svg, SvgOptions};
 use ratex_pdf::{render_to_pdf, PdfOptions};
 use ratex_types::color::Color;
@@ -174,4 +177,46 @@ pub unsafe extern "C" fn ratex_free_buffer(ptr: *mut u8, len: usize) {
 
     let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
     drop(Box::from_raw(slice));
+}
+
+/// Layout tree as JSON (see `layout_json.rs` for the schema).
+///
+/// Same arguments and ownership rules as `ratex_render_svg`: the returned
+/// UTF-8 buffer must be released with `ratex_free_buffer`; on failure the
+/// return value is 1 and `ratex_last_error` describes the problem.
+#[no_mangle]
+pub unsafe extern "C" fn ratex_layout_json(
+    latex: *const c_char,
+    display_mode: c_int,
+    font_size: f64,
+    padding: f64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> c_int {
+    clear_error();
+
+    let latex = match input_string(latex) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(&e);
+            return 1;
+        }
+    };
+
+    let font_size = if font_size > 0.0 { font_size } else { 40.0 };
+    let padding = if padding >= 0.0 { padding } else { 10.0 };
+
+    // A panic must never unwind across the C ABI.
+    let result = std::panic::catch_unwind(|| layout_json(&latex, display_mode != 0, font_size, padding));
+    match result {
+        Ok(Ok(json)) => write_bytes(json.into_bytes(), out_ptr, out_len),
+        Ok(Err(e)) => {
+            set_error(&e);
+            1
+        }
+        Err(_) => {
+            set_error("RaTeX layout panicked");
+            1
+        }
+    }
 }

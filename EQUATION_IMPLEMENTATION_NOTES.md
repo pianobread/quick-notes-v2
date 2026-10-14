@@ -1,7 +1,7 @@
 # Equation system rewrite -- implementation notes
 
 This implements the equation architecture plan: a basic editor and an
-advanced (MathLive) editor that both converge on LaTeX, rendered on-screen
+advanced (visual, structural) editor that both converge on LaTeX, rendered on-screen
 by a single shared native RaTeX engine, with the PDF path kept ready (but
 not wired into a document exporter, since none exists yet).
 
@@ -11,31 +11,33 @@ not wired into a document exporter, since none exists yet).
   basic-syntax conversion (`latex.py`), the resident native bridge
   (`ratex_bridge.py`), the public renderer API (`renderer.py`), the
   render cache (`cache.py`), Qt integration (`resources.py`), the basic
-  editor's logic (`basic_editor.py`), the advanced editor's WebView2
-  lifecycle policy + basic/advanced conversion check (`advanced_editor.py`),
+  editor's logic (`basic_editor.py`), the advanced -> basic
+  conversion check (`advanced_editor.py`), the advanced editor itself
+  (`wysiwyg/`, see below),
   and PDF-export infrastructure (`pdf_export.py`). See its `__init__.py`
   for a one-line map of each module to the plan's section numbers.
-- `native/ratex_bridge/` -- the Rust bridge source, copied over unchanged
-  from the proven proof of concept (see below for why it wasn't modified).
-- `resources/native/quick_notes_ratex_bridge.dll` -- the prebuilt DLL from
-  the same POC.
-- `resources/mathlive/` -- the advanced editor's page, with MathLive
-  0.110.0 vendored locally (offline, no CDN).
+- `native/ratex_bridge/` -- the Rust bridge source. It started as the
+  proven proof-of-concept bridge and now also exports `ratex_layout_json`
+  (the positioned box tree with source ranges) by linking a small patch of
+  `ratex-parser` / `ratex-layout` 0.1.14 (`ratex-fork.patch`, applied by
+  `vendor_ratex.py`; build with `build_windows.ps1`). SVG/PDF output is
+  unchanged (byte-identical on 4,293 test equations).
+- `resources/native/quick_notes_ratex_bridge.dll` -- the prebuilt DLL.
+  **It must be rebuilt from the forked bridge** for the visual advanced
+  editor to work (see "Advanced editor replaced" below).
 - `ui/equation_dialog.py` -- rewritten basic editor: the input field holds
   simplified syntax, but what gets rendered *and stored* is always the
   converted LaTeX (the old version inconsistently stored the raw text).
-- `ui/advanced_equation_dialog.py` -- new: MathLive inside WebView2 via
-  the `qtwebview2` package, using its documented JS bridge
-  (`window.qtwebview.api.*`) in both directions rather than evaluating
-  arbitrary JavaScript to read a value back.
+- `ui/advanced_equation_dialog.py` -- the advanced editor dialog: hosts
+  `equations.wysiwyg.WysiwygEquationEditor` (in-place structural editing, no
+  web view). See "Advanced editor replaced".
 - `ui/editor.py`, `ui/editor_toolbar.py`, `ui/main_window.py` -- wired up
   to the new package: resource decode/render/cache, a split toolbar
   button (basic vs. advanced), double-click reopens whichever editor an
-  equation was made with (or a safe guess for older equations), and the
-  window's show/hide events drive the WebView2 idle/release timers.
-- `app/settings.py`, `ui/settings_window.py` -- two new configurable
-  timeouts for the advanced editor's WebView2 lifecycle (defaults: 5 min
-  idle, 1 min inactive-release, per the plan).
+  equation was made with (or a safe guess for older equations).
+- `app/settings.py`, `ui/settings_window.py` -- the two WebView2 lifecycle
+  timeouts that used to live here were removed with the WebView2 editor;
+  old settings files that still contain them load fine (unknown keys are ignored).
 - `tests/test_equation_*.py` -- new suite covering every module above,
   using an injectable fake bridge (`tests/equation_fakes.py`) so it runs
   without the Windows DLL. **106 tests pass** in this Linux sandbox
@@ -70,10 +72,29 @@ is one command -- see `resources/native/README.md`.
 **PDF export** now exists: see `PDF_EXPORT_NOTES.md` (`pdfexport/` package).
 `equations/pdf_export.py` and `renderer.render_pdf` feed it.
 
-**The `qtwebview2` JS-bridge API** was cross-checked against the installed
-pre-release package (`0.6.0rc10`) and exercised end-to-end on Windows.
-The advanced editor degrades to a clear, non-crashing message if
-`qtwebview2` or the runtime is missing.
+## Advanced editor replaced (MathLive/WebView2 -> native)
+
+The MathLive-in-WebView2 editor is gone (`resources/mathlive/`, the
+`qtwebview2` dependency, the WebView lifecycle manager and its two
+settings). The advanced editor is now `equations/wysiwyg/` (README there):
+
+- the equation is drawn with the same cached vector pipeline as in the note
+  (`equation_vector`), the caret/selection are drawn from RaTeX's layout
+  tree, and `/`, `^`, `_`, `sqrt`, `\alpha`+Tab, `\;` for extra spaces,
+  arrows, Up/Down, Backspace/Delete on structures, undo/redo, copy/paste work
+  on LaTeX ranges;
+- invalid LaTeX never crashes: the last valid render stays, a red hint shows,
+  and OK is disabled until the LaTeX is valid again;
+- the dialog also has a LaTeX source line, kept in sync both ways;
+- **if the loaded DLL has no `ratex_layout_json`** (a DLL built before the
+  fork) the dialog shows a notice and a plain LaTeX field, so equations can
+  still be entered; rebuild the DLL with `native\ratex_bridge\build_windows.ps1`;
+- stored equations keep their `editor="advanced"` marker, so existing notes
+  reopen in this editor exactly as before (the LaTeX is unchanged);
+- known limitations: macro output is opaque to the editor, `\frac12`'s
+  boundary is ambiguous, display style only, RaTeX drops a matrix row that
+  ends in an empty cell (worked around in the editor). Details in
+  `native/ratex_bridge/README.md`.
 
 ## Bugfix log
 
@@ -102,7 +123,7 @@ The advanced editor degrades to a clear, non-crashing message if
     middle`); older notes are migrated on load.
 - **Extra spaces in equations (fixed):** LaTeX math mode ignores spaces.
   In the basic editor, of N consecutive spaces the first stays a separator
-  and the other N-1 become `\;`. The MathLive page does the same for
+  and the other N-1 become `\;`. The visual editor does the same for
   consecutive Space key presses.
 - **Pictures pixelated (fixed):** pictures were shrunk to <= 600 px before
   being stored (and drawn unsmoothed), leaving nothing to work with on
@@ -114,7 +135,7 @@ The advanced editor degrades to a clear, non-crashing message if
   `QTextCursor.charFormat()` describes the character *before* the caret.
 
 
-- **WebView2 reload crash (fixed):** the advanced editor previously
+- **(historical, editor since removed) WebView2 reload crash (fixed):** the advanced editor previously
   called the reused WebView2 widget with `reload(url)` to load a
   different equation, guessing at the real widget's method signature.
   `qtwebview2`'s `reload()` actually takes no arguments, and because
@@ -127,7 +148,7 @@ The advanced editor degrades to a clear, non-crashing message if
   native-surface lifecycle issue. The focused tests use a fake
   `qtwebview2` module to cover this reuse path.
 
-- **WebView2 lifecycle/memory (fixed):** creating a fresh WebView2 plus
+- **(historical, editor since removed) WebView2 lifecycle/memory (fixed):** creating a fresh WebView2 plus
   localhost WSGI server for every dialog caused Python thread/server
   resources and native WebView allocations to accumulate. The editor now
   shares one local MathLive HTTP server and executor, keeps one WebView

@@ -1,13 +1,6 @@
 # Quick Notes dependencies.
 #
 # PySide6      - the GUI toolkit (window, editor, dialogs, tray icon).
-# qtwebview2   - hosts the advanced (MathLive) equation editor inside
-#                WebView2 (Windows only). The basic equation editor and
-#                every other Quick Notes feature works fully without it;
-#                if it isn't installed (or the WebView2 runtime isn't
-#                present), the advanced editor shows a friendly message
-#                and the basic editor remains available.
-#
 # typst       - the Typst compiler, used by PDF export (pdfexport/) for page
 #                layout. Equations in the PDF are RaTeX's vector output
 #                placed as images. (A `typst` command-line tool on PATH
@@ -28,4 +21,3 @@
 
 PySide6>=6.6,<7
 typst>=0.14
-qtwebview2>=0.6.0rc10

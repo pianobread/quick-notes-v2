@@ -3,3 +3,6 @@
 .pytest_cache/
 *__pycache__/
 *.tar.gz
+# RaTeX fork: vendored crates are produced by native/ratex_bridge/vendor_ratex.py; build output
+native/ratex_bridge/vendor/
+native/ratex_bridge/target/

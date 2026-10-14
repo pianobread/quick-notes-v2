@@ -1,0 +1,9 @@
+# The fork patch and the vendored crates must keep LF line endings byte for byte,
+# otherwise `git apply` / the SHA-256 check in vendor_ratex.py break on Windows.
+*.patch -text
+native/ratex_bridge/vendor/** -text
+native/ratex_bridge/tools/corpus.txt -text
+# The bridge sources keep the CRLF endings of the existing project files.
+native/ratex_bridge/src/lib.rs text eol=crlf
+native/ratex_bridge/Cargo.toml text eol=crlf
+*.ps1 text eol=crlf

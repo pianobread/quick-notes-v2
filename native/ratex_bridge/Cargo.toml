@@ -1,10 +1,10 @@
 [package]
 name = "quick-notes-ratex-bridge"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ratex-parser = "0.1.14"
@@ -12,3 +12,12 @@ ratex-layout = "0.1.14"
 ratex-svg = { version = "0.1.14", features = ["standalone", "embed-fonts"] }
 ratex-pdf = { version = "0.1.14", features = ["embed-fonts"] }
 ratex-types = "0.1.14"
+serde_json = "1"
+
+# Use the forked (vendored) crates everywhere in the dependency graph, so
+# ratex-svg / ratex-pdf also link against the patched ratex-layout.
+# Only the two crates that carry the patch are vendored; the other seven
+# ratex-* crates still come from crates.io at 0.1.14.
+[patch.crates-io]
+ratex-parser = { path = "vendor/ratex-parser" }
+ratex-layout = { path = "vendor/ratex-layout" }

@@ -1,0 +1,2073 @@
+diff -ruN a/ratex-layout/src/engine.rs b/ratex-layout/src/engine.rs
+--- a/ratex-layout/src/engine.rs	2026-10-12 02:01:00.638453236 +0300
++++ b/ratex-layout/src/engine.rs	2026-10-12 02:01:00.656151940 +0300
+@@ -10,7 +10,8 @@
+ 
+ use crate::hbox::make_hbox;
+ use crate::layout_box::{
+-    BoxContent, LayoutBox, PlacedBox, ProofRule, RunGlyph, VBoxChild, VBoxChildKind,
++    BoxContent, BoxMeta, LayoutBox, PlacedBox, ProofRule, RunGlyph, SourceRange, SrcTag,
++    VBoxChild, VBoxChildKind,
+ };
+ use crate::layout_options::LayoutOptions;
+ 
+@@ -203,11 +204,38 @@
+         depth: d,
+         content: BoxContent::VBox(vchildren),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+-/// Lay out a single ParseNode.
++/// Record that `lbox` was produced by a source range / parse-node pair
++/// (outermost tag first). Purely informational; see `BoxMeta`. Fork addition.
++fn tag_box_range(mut lbox: LayoutBox, start: usize, end: usize, node: &'static str) -> LayoutBox {
++    let tag = SrcTag {
++        range: SourceRange { start, end },
++        node,
++    };
++    if lbox.meta.tags.first() != Some(&tag) {
++        lbox.meta.tags.insert(0, tag);
++    }
++    lbox
++}
++
++/// Tag `lbox` with the source range of `node`, if the parser recorded one.
++fn tag_box(lbox: LayoutBox, node: &ParseNode) -> LayoutBox {
++    match node.loc() {
++        Some(l) => tag_box_range(lbox, l.start, l.end, node.type_name()),
++        None => lbox,
++    }
++}
++
++/// Lay out a single ParseNode (and remember where it came from).
+ fn layout_node(node: &ParseNode, options: &LayoutOptions) -> LayoutBox {
++    tag_box(layout_node_inner(node, options), node)
++}
++
++/// Lay out a single ParseNode.
++fn layout_node_inner(node: &ParseNode, options: &LayoutOptions) -> LayoutBox {
+     match node {
+         ParseNode::MathOrd { text, mode, .. } => layout_symbol(text, *mode, options),
+         ParseNode::TextOrd { text, mode, .. } => layout_symbol(text, *mode, options),
+@@ -284,6 +312,7 @@
+                         inner: Box::new(frac),
+                     },
+                     color: options.color,
++                    meta: BoxMeta::default(),
+                 }
+             } else {
+                 let right_nds = if *continued {
+@@ -351,6 +380,7 @@
+                         child_scale: ratio,
+                     },
+                     color: options.color,
++                    meta: BoxMeta::default(),
+                 }
+             }
+         }
+@@ -389,8 +419,12 @@
+         ),
+ 
+         ParseNode::LeftRight {
+-            body, left, right, ..
+-        } => layout_left_right(body, left, right, options),
++            body,
++            left,
++            right,
++            inner_loc,
++            ..
++        } => layout_left_right(body, left, right, inner_loc.as_ref(), options),
+ 
+         ParseNode::DelimSizing { size, delim, .. } => layout_delim_sizing(*size, delim, options),
+ 
+@@ -493,6 +527,7 @@
+                 depth: inner.depth,
+                 content: BoxContent::Empty,
+                 color: Color::BLACK,
++                meta: BoxMeta::default(),
+             }
+         }
+ 
+@@ -504,6 +539,7 @@
+                 depth: inner.depth,
+                 content: BoxContent::Empty,
+                 color: Color::BLACK,
++                meta: BoxMeta::default(),
+             }
+         }
+ 
+@@ -535,6 +571,7 @@
+                         depth: 0.0,
+                         content: BoxContent::Empty,
+                         color: options.color,
++                        meta: BoxMeta::default(),
+                     }
+                 }
+             }
+@@ -586,6 +623,7 @@
+                 depth: d,
+                 content: BoxContent::HBox(children),
+                 color: options.color,
++                meta: BoxMeta::default(),
+             }
+         }
+ 
+@@ -636,6 +674,7 @@
+                 depth,
+                 content: inner.content,
+                 color: inner.color,
++                meta: BoxMeta::default(),
+             }
+         }
+ 
+@@ -755,6 +794,7 @@
+             depth,
+             content: BoxContent::Glyph { font_id, char_code },
+             color: options.color,
++            meta: BoxMeta::default(),
+         };
+     }
+ 
+@@ -803,6 +843,7 @@
+         depth,
+         content: BoxContent::Glyph { font_id, char_code },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -863,6 +904,7 @@
+             char_code: source_codepoint,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     let scaled = LayoutBox {
+         width: scaled_width,
+@@ -873,6 +915,7 @@
+             child_scale: glyph_scale,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     let centered = LayoutBox {
+         width: scaled_width,
+@@ -883,6 +926,7 @@
+             shift: raise,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     let mut result = make_hbox(vec![
+@@ -1084,6 +1128,7 @@
+             denom_scale: denom_ratio,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -1276,6 +1321,7 @@
+             sub_h_kern,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -1373,6 +1419,7 @@
+             inner_height: tex_height,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -1457,6 +1504,7 @@
+                     shift: raise,
+                 },
+                 color: options.color,
++                meta: BoxMeta::default(),
+             };
+         }
+     }
+@@ -1498,6 +1546,7 @@
+             depth,
+             content: BoxContent::Glyph { font_id, char_code },
+             color: options.color,
++            meta: BoxMeta::default(),
+         };
+ 
+         // \oiint and \oiiint: overlay an ellipse on the integral (∬/∭) like \oint’s circle.
+@@ -1514,6 +1563,7 @@
+                     fill: false,
+                 },
+                 color: options.color,
++                meta: BoxMeta::default(),
+             };
+             let with_overlay = make_hbox(vec![base, LayoutBox::new_kern(-w), overlay_box]);
+             return (with_overlay, italic);
+@@ -1549,6 +1599,7 @@
+                 char_code,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         });
+     }
+     make_hbox(children)
+@@ -1611,6 +1662,7 @@
+     } else {
+         build_op_base(name, symbol, body, options)
+     };
++    let base_box = tag_box(base_box, base_node);
+     // baseShift only applies to symbol operators (KaTeX: base instanceof SymbolNode)
+     let base_shift = if symbol && !suppress_base_shift {
+         compute_op_base_shift(&base_box, options)
+@@ -1748,6 +1800,7 @@
+             sub_scale: sub_ratio,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -1773,6 +1826,7 @@
+                         char_code,
+                     },
+                     color: options.color,
++                    meta: BoxMeta::default(),
+                 });
+             }
+             _ => {
+@@ -1981,6 +2035,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     let clearance = body.height + 3.0 * options.metrics().default_rule_thickness;
+ 
+@@ -1997,6 +2052,7 @@
+             under_gap_em: 0.0,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2036,6 +2092,7 @@
+             under_gap_em: if is_below { spec.gap } else { 0.0 },
+         },
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2074,6 +2131,7 @@
+             depth: h,
+             content: BoxContent::SvgPath { commands, fill },
+             color: options.color,
++            meta: BoxMeta::default(),
+         };
+         if label != "\\vec" {
+             let body_box = padded_to_width(body_box, w);
+@@ -2109,6 +2167,7 @@
+                 under_gap_em: 0.0,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         };
+     }
+ 
+@@ -2135,6 +2194,7 @@
+                 fill: fill_arrow,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     } else {
+         // Try text mode first for text accents (\c, \', \`, etc.), fall back to math
+@@ -2163,6 +2223,7 @@
+                 char_code: accent_code,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     };
+ 
+@@ -2308,6 +2369,7 @@
+             under_gap_em: 0.0,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2475,6 +2537,7 @@
+     body: &[ParseNode],
+     left_delim: &str,
+     right_delim: &str,
++    inner_loc: Option<&ratex_parser::parse_node::SourceLocation>,
+     options: &LayoutOptions,
+ ) -> LayoutBox {
+     let (inner, total_height) = if body_contains_middle(body, options.style) {
+@@ -2498,6 +2561,10 @@
+         (inner, total_height)
+     };
+ 
++    let inner = match inner_loc {
++        Some(l) => tag_box_range(inner, l.start, l.end, "leftright-inner"),
++        None => inner,
++    };
+     let inner_height = inner.height;
+     let inner_depth = inner.depth;
+ 
+@@ -2518,6 +2585,7 @@
+             inner: Box::new(inner),
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2719,6 +2787,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2741,6 +2810,7 @@
+             char_code,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2754,6 +2824,7 @@
+             raise: -0.31,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2781,6 +2852,7 @@
+             fill: false,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     LayoutBox {
+@@ -2811,6 +2883,7 @@
+             ],
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2833,6 +2906,7 @@
+             char_code: 'm' as u32,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     let m_box = LayoutBox {
+         width: m_width * m_scale,
+@@ -2843,6 +2917,7 @@
+             child_scale: m_scale,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     LayoutBox {
+@@ -2873,6 +2948,7 @@
+             ],
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2904,6 +2980,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -2970,6 +3047,7 @@
+             char_code,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3027,6 +3105,7 @@
+             char_code,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3225,6 +3304,10 @@
+                 other => std::slice::from_ref(other),
+             };
+             let cell_box = layout_expression(cell_nodes, &cell_options, true);
++            let cell_box = match cell.loc() {
++                Some(l) => tag_box_range(cell_box, l.start, l.end, "array-cell"),
++                None => cell_box,
++            };
+             row_boxes.push(cell_box);
+         }
+ 
+@@ -3369,6 +3452,7 @@
+             tags_left,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3414,6 +3498,7 @@
+                 child_scale: ratio,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     }
+ }
+@@ -3471,6 +3556,7 @@
+                     child_scale: scale,
+                 },
+                 color: body_options.color,
++                meta: BoxMeta::default(),
+             };
+         }
+     }
+@@ -3489,6 +3575,7 @@
+                 border_color: Color::BLACK,
+             },
+             color: body_options.color,
++            meta: BoxMeta::default(),
+         };
+     }
+ 
+@@ -3590,6 +3677,7 @@
+                 char_code: code,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         });
+     }
+     let mut hbox = make_hbox(children);
+@@ -3620,10 +3708,11 @@
+         .into_iter()
+         .enumerate()
+         .map(|(index, child)| {
+-            let BoxContent::Glyph { font_id, char_code } = child.content else {
++            let BoxContent::Glyph { font_id, char_code } = child.content.clone() else {
+                 unreachable!("glyph_run_box only accepts glyph boxes");
+             };
+             let glyph = RunGlyph {
++                src: child.meta.tags.first().map(|t| t.range),
+                 x,
+                 font_id,
+                 char_code,
+@@ -3642,6 +3731,7 @@
+         depth,
+         content: BoxContent::GlyphRun { glyphs },
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3693,10 +3783,10 @@
+     for node in body {
+         match node {
+             ParseNode::TextOrd { text, mode, .. } | ParseNode::MathOrd { text, mode, .. } => {
+-                children.push(layout_symbol(text, *mode, options));
++                children.push(tag_box(layout_symbol(text, *mode, options), node));
+             }
+             ParseNode::SpacingNode { text, .. } => {
+-                children.push(layout_spacing_command(text, options));
++                children.push(tag_box(layout_spacing_command(text, options), node));
+             }
+             _ => {
+                 children.push(layout_node(node, options));
+@@ -3741,6 +3831,7 @@
+         depth: d,
+         content: hbox.content,
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3803,6 +3894,7 @@
+             border_color: border,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3823,6 +3915,7 @@
+             shift,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -3928,6 +4021,7 @@
+             fill: false,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     // For multi-char the body is inset by h_pad from the line-box's left edge.
+@@ -3939,6 +4033,7 @@
+         depth: d,
+         content: BoxContent::HBox(vec![line_box, body_shifted]),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4018,11 +4113,13 @@
+                     fill: true,
+                 },
+                 color: options.color,
++                meta: BoxMeta::default(),
+             },
+             LayoutBox::new_kern(-width),
+             body_shifted,
+         ]),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4056,6 +4153,7 @@
+             body: Box::new(inner),
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4141,6 +4239,7 @@
+                     depth: m.depth,
+                     content: BoxContent::Glyph { font_id, char_code },
+                     color: options.color,
++                    meta: BoxMeta::default(),
+                 }
+             } else {
+                 // Glyph not in requested font — fall back to default math rendering
+@@ -4200,6 +4299,7 @@
+             offset: rule.line_center_offset,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4218,6 +4318,7 @@
+             offset: rule.line_center_offset,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4257,6 +4358,7 @@
+             offset,
+         },
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4386,6 +4488,7 @@
+                 .collect(),
+         },
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4623,6 +4726,7 @@
+             fill: brace_fill,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     compose_stretchy(
+@@ -4692,6 +4796,7 @@
+             fill: fill_arrow,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     // KaTeX positions xarrows centered on the math axis, with a 0.111em (2mu) gap
+@@ -4745,6 +4850,7 @@
+             sub_scale: sub_ratio,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4811,6 +4917,7 @@
+             fill: false,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     // Center the content inside the circle
+@@ -4831,6 +4938,7 @@
+         depth,
+         content: BoxContent::HBox(children),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -4929,6 +5037,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     let ring = LayoutBox {
+@@ -4940,6 +5049,7 @@
+             fill: false,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+ 
+     // Connecting bar centred on the same axis as the circles.
+@@ -4965,6 +5075,7 @@
+         depth: d,
+         content: BoxContent::HBox(children),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -5337,6 +5448,7 @@
+         depth: d,
+         content: BoxContent::HBox(children),
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -5355,6 +5467,7 @@
+             LayoutBox::new_kern(-SHIFT),
+         ]),
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -5426,6 +5539,7 @@
+             shift,
+         },
+         color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -5449,6 +5563,7 @@
+                 child_scale: sup_ratio,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     }
+ }
+@@ -5478,6 +5593,7 @@
+                 char_code,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     };
+ 
+@@ -5517,6 +5633,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     // Size1's stacked-arrow pieces have a right side-bearing that does not
+     // participate in the DOM centering box. Compensate so the visible shaft,
+@@ -5547,6 +5664,7 @@
+         depth,
+         content: BoxContent::VBox(children),
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -5566,6 +5684,7 @@
+                 fill: true,
+             },
+             color: options.color,
++            meta: BoxMeta::default(),
+         }
+     } else {
+         make_stretchy_delim(
+@@ -5726,6 +5845,7 @@
+                     fill: fill_arrow,
+                 },
+                 color: options.color,
++                meta: BoxMeta::default(),
+             };
+ 
+             // Total height/depth for OpLimits (mirrors layout_xarrow / KaTeX arrow.ts)
+@@ -5785,6 +5905,7 @@
+                     sub_scale: sub_ratio,
+                 },
+                 color: options.color,
++                meta: BoxMeta::default(),
+             };
+ 
+             // KaTeX HTML: column width is max(cell widths); each cell stays intrinsic width and is
+@@ -5896,6 +6017,7 @@
+                 depth: box_d,
+                 content: BoxContent::HBox(children),
+                 color: options.color,
++                meta: BoxMeta::default(),
+             }
+         }
+ 
+@@ -6112,6 +6234,7 @@
+             tags_left: false,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -6166,6 +6289,7 @@
+             rules: laid.rules,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -6657,6 +6781,7 @@
+             depth,
+             content: BoxContent::Empty,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+@@ -6851,6 +6976,7 @@
+             depth,
+             content: BoxContent::Empty,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+@@ -6964,6 +7090,7 @@
+             depth: 0.55,
+             content: BoxContent::Empty,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         };
+ 
+         let result = layout_op_limits_inner(&base, Some(&script), None, 0.0, 0.0, true, &options);
+diff -ruN a/ratex-layout/src/hbox.rs b/ratex-layout/src/hbox.rs
+--- a/ratex-layout/src/hbox.rs	2026-10-12 02:01:00.638731807 +0300
++++ b/ratex-layout/src/hbox.rs	2026-10-12 02:01:00.657260233 +0300
+@@ -1,4 +1,4 @@
+-use crate::layout_box::{BoxContent, LayoutBox};
++use crate::layout_box::{BoxContent, BoxMeta, LayoutBox};
+ 
+ /// Lay out boxes horizontally: x accumulates, take max height/depth.
+ ///
+@@ -22,6 +22,7 @@
+         depth,
+         content: BoxContent::HBox(children),
+         color: ratex_types::color::Color::BLACK,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -45,6 +46,7 @@
+             depth: 0.0,
+             content: BoxContent::Empty,
+             color: ratex_types::color::Color::BLACK,
++            meta: BoxMeta::default(),
+         };
+         let hbox = make_hbox(vec![child]);
+         assert!((hbox.width - 0.5).abs() < 1e-10);
+@@ -59,6 +61,7 @@
+             depth: 0.0,
+             content: BoxContent::Empty,
+             color: ratex_types::color::Color::BLACK,
++            meta: BoxMeta::default(),
+         };
+         let b = LayoutBox {
+             width: 0.6,
+@@ -66,6 +69,7 @@
+             depth: 0.1,
+             content: BoxContent::Empty,
+             color: ratex_types::color::Color::BLACK,
++            meta: BoxMeta::default(),
+         };
+         let hbox = make_hbox(vec![a, b]);
+         assert!((hbox.width - 1.1).abs() < 1e-10);
+diff -ruN a/ratex-layout/src/layout_box.rs b/ratex-layout/src/layout_box.rs
+--- a/ratex-layout/src/layout_box.rs	2026-10-12 02:01:00.638987650 +0300
++++ b/ratex-layout/src/layout_box.rs	2026-10-12 02:01:00.656767333 +0300
+@@ -16,6 +16,36 @@
+     pub depth: f64,
+     pub content: BoxContent,
+     pub color: Color,
++    /// Fork addition: provenance of this box in the LaTeX source. Purely
++    /// informational -- never read by layout or rendering code.
++    pub meta: BoxMeta,
++}
++
++/// Byte range into the string that was handed to the parser (see
++/// `ratex_parser::parse_with_offset` for the base offset). Fork addition.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct SourceRange {
++    pub start: usize,
++    pub end: usize,
++}
++
++/// "This box (or the sub-box it is identical to) was produced by the parse
++/// node `node` covering `range`."
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct SrcTag {
++    pub range: SourceRange,
++    /// `ParseNode::type_name()` of the node, or a layout-defined pseudo node
++    /// such as `"leftright-inner"` / `"array-cell"`.
++    pub node: &'static str,
++}
++
++/// Source provenance of a box. `tags` is ordered **outermost first**: when a
++/// parse node's layout returns the very same box as one of its children
++/// (e.g. `{x}` -> `x`), both tags end up on the one box, outer node first.
++/// Fork addition.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub struct BoxMeta {
++    pub tags: Vec<SrcTag>,
+ }
+ 
+ /// What a LayoutBox contains.
+@@ -225,6 +255,8 @@
+ 
+ #[derive(Debug, Clone)]
+ pub struct RunGlyph {
++    /// Fork addition: source range of the glyph's parse node (informational).
++    pub src: Option<SourceRange>,
+     pub x: f64,
+     pub font_id: ratex_font::FontId,
+     pub char_code: u32,
+@@ -260,6 +292,7 @@
+             depth: 0.0,
+             content: BoxContent::Empty,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+@@ -270,6 +303,7 @@
+             depth: 0.0,
+             content: BoxContent::Kern,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+@@ -280,6 +314,7 @@
+             depth,
+             content: BoxContent::Rule { thickness, raise },
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+diff -ruN a/ratex-layout/src/layout_tree.rs b/ratex-layout/src/layout_tree.rs
+--- a/ratex-layout/src/layout_tree.rs	1970-01-01 03:00:00.000000000 +0300
++++ b/ratex-layout/src/layout_tree.rs	2026-10-12 02:01:00.657815639 +0300
+@@ -0,0 +1,232 @@
++//! Fork addition: a semantic, positioned view of a [`LayoutBox`] tree.
++//!
++//! [`build_layout_tree`] walks the box tree produced by
++//! [`crate::layout`] and pairs every box with the position that
++//! [`crate::to_display_list_with_placements`] gave it, so the rectangles
++//! describe exactly the pixels that the SVG / PDF renderers draw. Each node
++//! carries its structural kind (row, fraction, radical, ...), the role it
++//! plays inside its parent (numerator, radicand, superscript, ...) and the
++//! source range(s) recorded on the box (see [`crate::layout_box::BoxMeta`]).
++//!
++//! All coordinates are in **em of the root font size**, y pointing down,
++//! origin at the top-left of the display list (the same frame as
++//! `DisplayList`). Source ranges are byte offsets into the string handed to
++//! the parser (add the offset from `ratex_parser::parse_with_offset`).
++
++use std::collections::HashMap;
++
++use crate::layout_box::{BoxContent, LayoutBox, SrcTag, VBoxChildKind};
++use crate::to_display::PlacedDisplayList;
++
++/// One positioned box.
++#[derive(Debug, Clone)]
++pub struct TreeNode {
++    /// Structural kind derived from `BoxContent` (see module docs of the
++    /// bridge for the list): `row`, `vbox`, `glyph`, `glyph-run`, `rule`,
++    /// `kern`, `fraction`, `supsub`, `radical`, `oplimits`, `accent`,
++    /// `leftright`, `array`, `cell`, `path`, `framed`, `raisebox`, `scaled`,
++    /// `angl`, `overline`, `underline`, `prooftree`, `empty`.
++    pub kind: &'static str,
++    /// Role inside the parent: `numerator`, `denominator`, `radicand`,
++    /// `index`, `base`, `superscript`, `subscript`, `inner`, `left-delim`,
++    /// `right-delim`, `accent`, `cell`, `body`, or `None` for a plain list
++    /// item.
++    pub role: Option<&'static str>,
++    /// Source tags, outermost first (see `BoxMeta`).
++    pub tags: Vec<SrcTag>,
++    /// Left edge, em.
++    pub x: f64,
++    /// Baseline y, em (y down).
++    pub baseline: f64,
++    /// Width, em (already multiplied by the cumulative scale).
++    pub width: f64,
++    /// Height above the baseline, em (scaled).
++    pub height: f64,
++    /// Depth below the baseline, em (scaled).
++    pub depth: f64,
++    /// Cumulative size multiplier of this box (1.0 at root, ~0.7 in scripts).
++    pub scale: f64,
++    /// Character for `glyph` nodes.
++    pub ch: Option<char>,
++    /// `(char, absolute x, source range)` for `glyph-run` nodes.
++    pub glyphs: Vec<(char, f64, Option<crate::layout_box::SourceRange>)>,
++    /// `(row, col)` for `cell` nodes.
++    pub cell: Option<(usize, usize)>,
++    /// Y of the fraction bar (em) and its thickness, for `fraction` nodes.
++    pub bar: Option<(f64, f64)>,
++    pub children: Vec<TreeNode>,
++}
++
++struct Ctx {
++    pos: HashMap<usize, (f64, f64, f64)>,
++}
++
++/// Build the positioned tree for `root`. `placed` must come from
++/// `to_display_list_with_placements(root)` for the *same* `root` value.
++/// Returns `None` if the root itself has no recorded placement.
++pub fn build_layout_tree(root: &LayoutBox, placed: &PlacedDisplayList) -> Option<TreeNode> {
++    let mut pos = HashMap::with_capacity(placed.placements.len());
++    for p in &placed.placements {
++        pos.insert(p.id, (p.x + placed.shift_x, p.y + placed.shift_y, p.scale));
++    }
++    let ctx = Ctx { pos };
++    build(&ctx, root, None, None)
++}
++
++fn build(
++    ctx: &Ctx,
++    b: &LayoutBox,
++    role: Option<&'static str>,
++    cell: Option<(usize, usize)>,
++) -> Option<TreeNode> {
++    let id = b as *const LayoutBox as usize;
++    let (x, y, scale) = *ctx.pos.get(&id)?;
++    let mut node = TreeNode {
++        kind: "empty",
++        role,
++        tags: b.meta.tags.clone(),
++        x,
++        baseline: y,
++        width: b.width * scale,
++        height: b.height * scale,
++        depth: b.depth * scale,
++        scale,
++        ch: None,
++        glyphs: Vec::new(),
++        cell,
++        bar: None,
++        children: Vec::new(),
++    };
++
++    let add = |node: &mut TreeNode, child: &LayoutBox, role: Option<&'static str>| {
++        if let Some(c) = build(ctx, child, role, None) {
++            node.children.push(c);
++        }
++    };
++
++    match &b.content {
++        BoxContent::HBox(children) => {
++            node.kind = "row";
++            for c in children {
++                add(&mut node, c, None);
++            }
++        }
++        BoxContent::VBox(children) => {
++            node.kind = "vbox";
++            for c in children {
++                if let VBoxChildKind::Box(bx) = &c.kind {
++                    add(&mut node, bx, None);
++                }
++            }
++        }
++        BoxContent::Glyph { char_code, .. } => {
++            node.kind = "glyph";
++            node.ch = char::from_u32(*char_code);
++        }
++        BoxContent::GlyphRun { glyphs } => {
++            node.kind = "glyph-run";
++            node.glyphs = glyphs
++                .iter()
++                .filter_map(|g| char::from_u32(g.char_code).map(|c| (c, x + g.x * scale, g.src)))
++                .collect();
++        }
++        BoxContent::Rule { .. } => node.kind = "rule",
++        BoxContent::Kern => node.kind = "kern",
++        BoxContent::Empty => node.kind = "empty",
++        BoxContent::Fraction {
++            numer,
++            denom,
++            bar_thickness,
++            ..
++        } => {
++            node.kind = "fraction";
++            if *bar_thickness > 0.0 {
++                let axis = ratex_font::get_global_metrics(0).axis_height;
++                node.bar = Some((y - axis * scale, bar_thickness * scale));
++            }
++            add(&mut node, numer, Some("numerator"));
++            add(&mut node, denom, Some("denominator"));
++        }
++        BoxContent::SupSub { base, sup, sub, .. } => {
++            node.kind = "supsub";
++            add(&mut node, base, Some("base"));
++            if let Some(s) = sup {
++                add(&mut node, s, Some("superscript"));
++            }
++            if let Some(s) = sub {
++                add(&mut node, s, Some("subscript"));
++            }
++        }
++        BoxContent::OpLimits { base, sup, sub, .. } => {
++            node.kind = "oplimits";
++            add(&mut node, base, Some("base"));
++            if let Some(s) = sup {
++                add(&mut node, s, Some("superscript"));
++            }
++            if let Some(s) = sub {
++                add(&mut node, s, Some("subscript"));
++            }
++        }
++        BoxContent::Radical { body, index, .. } => {
++            node.kind = "radical";
++            if let Some(i) = index {
++                add(&mut node, i, Some("index"));
++            }
++            add(&mut node, body, Some("radicand"));
++        }
++        BoxContent::Accent { base, accent, .. } => {
++            node.kind = "accent";
++            add(&mut node, base, Some("base"));
++            add(&mut node, accent, Some("accent"));
++        }
++        BoxContent::LeftRight { left, right, inner } => {
++            node.kind = "leftright";
++            add(&mut node, left, Some("left-delim"));
++            add(&mut node, inner, Some("inner"));
++            add(&mut node, right, Some("right-delim"));
++        }
++        BoxContent::Array { cells, .. } => {
++            node.kind = "array";
++            for (r, row) in cells.iter().enumerate() {
++                for (c, cell_box) in row.iter().enumerate() {
++                    if let Some(mut n) = build(ctx, cell_box, Some("cell"), Some((r, c))) {
++                        n.kind = if n.kind == "row" { "cell" } else { n.kind };
++                        node.children.push(n);
++                    }
++                }
++            }
++        }
++        BoxContent::SvgPath { .. } => node.kind = "path",
++        BoxContent::Framed { body, .. } => {
++            node.kind = "framed";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::RaiseBox { body, .. } => {
++            node.kind = "raisebox";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::Scaled { body, .. } => {
++            node.kind = "scaled";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::Angl { body, .. } => {
++            node.kind = "angl";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::Overline { body, .. } => {
++            node.kind = "overline";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::Underline { body, .. } => {
++            node.kind = "underline";
++            add(&mut node, body, Some("body"));
++        }
++        BoxContent::ProofTree { children, .. } => {
++            node.kind = "prooftree";
++            for pb in children {
++                add(&mut node, &pb.box_, None);
++            }
++        }
++    }
++    Some(node)
++}
+diff -ruN a/ratex-layout/src/lib.rs b/ratex-layout/src/lib.rs
+--- a/ratex-layout/src/lib.rs	2026-10-12 02:01:00.639178465 +0300
++++ b/ratex-layout/src/lib.rs	2026-10-12 02:01:00.657150519 +0300
+@@ -2,6 +2,7 @@
+ pub mod hbox;
+ pub mod katex_svg;
+ pub mod layout_box;
++pub mod layout_tree;
+ pub mod layout_options;
+ pub mod spacing;
+ pub mod stacked_delim;
+@@ -12,4 +13,4 @@
+ pub use engine::layout;
+ pub use layout_box::LayoutBox;
+ pub use layout_options::LayoutOptions;
+-pub use to_display::to_display_list;
++pub use to_display::{to_display_list, to_display_list_with_placements, PlacedDisplayList, Placement};
+diff -ruN a/ratex-layout/src/stacked_delim.rs b/ratex-layout/src/stacked_delim.rs
+--- a/ratex-layout/src/stacked_delim.rs	2026-10-12 02:01:00.639356803 +0300
++++ b/ratex-layout/src/stacked_delim.rs	2026-10-12 02:01:00.656395908 +0300
+@@ -5,7 +5,7 @@
+ use ratex_types::path_command::PathCommand;
+ 
+ use crate::katex_svg::parse_svg_path_data;
+-use crate::layout_box::{BoxContent, LayoutBox, VBoxChild, VBoxChildKind};
++use crate::layout_box::{BoxContent, BoxMeta, LayoutBox, VBoxChild, VBoxChildKind};
+ use crate::layout_options::LayoutOptions;
+ use crate::vbox::make_vbox;
+ 
+@@ -77,6 +77,7 @@
+             char_code,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -110,6 +111,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -127,6 +129,7 @@
+             shift,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -307,6 +310,7 @@
+             fill: true,
+         },
+         color: options.color,
++        meta: BoxMeta::default(),
+     };
+     Some(axis_center_stacked_vbox(inner, options))
+ }
+diff -ruN a/ratex-layout/src/to_display.rs b/ratex-layout/src/to_display.rs
+--- a/ratex-layout/src/to_display.rs	2026-10-12 02:01:00.639547769 +0300
++++ b/ratex-layout/src/to_display.rs	2026-10-12 02:01:00.656992655 +0300
+@@ -17,18 +17,75 @@
+ /// - The origin (0, 0) is at the top-left of the bounding box
+ /// - The baseline is at y = height
+ pub fn to_display_list(root: &LayoutBox) -> DisplayList {
++    build_display_list(root, None).0
++}
++
++/// Where `emit_box` put one box: the baseline-left corner (`x`, `y`, in em,
++/// y down, **before** the root-level shift reported in
++/// [`PlacedDisplayList`]) and the cumulative size multiplier. `id` is the
++/// address of the `LayoutBox` inside the tree that was passed in, so it is
++/// only meaningful while that tree is alive and unmoved. Fork addition.
++#[derive(Debug, Clone, Copy)]
++pub struct Placement {
++    pub id: usize,
++    pub x: f64,
++    pub y: f64,
++    pub scale: f64,
++}
++
++/// A display list together with the placement of every box in the tree.
++/// Add `shift_x` / `shift_y` to every placement so that it lives in the same
++/// coordinate frame as the display list items. Fork addition.
++#[derive(Debug, Clone)]
++pub struct PlacedDisplayList {
++    pub list: DisplayList,
++    pub placements: Vec<Placement>,
++    pub shift_x: f64,
++    pub shift_y: f64,
++}
++
++/// Same output as [`to_display_list`], plus box placements. Fork addition.
++pub fn to_display_list_with_placements(root: &LayoutBox) -> PlacedDisplayList {
++    let mut placements = Vec::new();
++    let (list, shift_x, shift_y) = build_display_list(root, Some(&mut placements));
++    PlacedDisplayList {
++        list,
++        placements,
++        shift_x,
++        shift_y,
++    }
++}
++
++fn build_display_list(
++    root: &LayoutBox,
++    placements: Option<&mut Vec<Placement>>,
++) -> (DisplayList, f64, f64) {
+     let mut items = Vec::new();
+     let baseline_y = root.height;
++    let mut shift_x_total = 0.0_f64;
++    let mut shift_y_total = 0.0_f64;
+     let mut font_str_cache: HashMap<ratex_font::FontId, String> = HashMap::new();
+-    emit_box(root, 0.0, baseline_y, 1.0, &mut items, &mut font_str_cache);
++    emit_box(
++        root,
++        0.0,
++        baseline_y,
++        1.0,
++        &mut items,
++        &mut font_str_cache,
++        placements,
++    );
+ 
+     if items.is_empty() {
+-        return DisplayList {
+-            items,
+-            width: root.width,
+-            height: root.height,
+-            depth: root.depth,
+-        };
++        return (
++            DisplayList {
++                items,
++                width: root.width,
++                height: root.height,
++                depth: root.depth,
++            },
++            0.0,
++            0.0,
++        );
+     }
+ 
+     // Compute visual bounding box from actual display items.
+@@ -53,6 +110,7 @@
+             for item in &mut items {
+                 shift_item_y(item, extra);
+             }
++            shift_y_total += extra;
+         }
+         let nominal_bottom = height + depth;
+         let shifted_max_y = if min_y < -0.001 { max_y - min_y } else { max_y };
+@@ -71,6 +129,7 @@
+             for item in &mut items {
+                 shift_item_x(item, extra);
+             }
++            shift_x_total += extra;
+         }
+         let shifted_max_x = if min_x < -0.001 { max_x - min_x } else { max_x };
+         if shifted_max_x > width + 0.001 {
+@@ -88,6 +147,7 @@
+         for item in &mut items {
+             shift_item_y(item, extra);
+         }
++            shift_y_total += extra;
+         let new_bottom = height + depth;
+         let adjusted_max_y = max_y + extra;
+         if adjusted_max_y > new_bottom + 0.001 {
+@@ -102,12 +162,16 @@
+         depth = max_y - height;
+     }
+ 
+-    DisplayList {
+-        items,
+-        width,
+-        height,
+-        depth,
+-    }
++    (
++        DisplayList {
++            items,
++            width,
++            height,
++            depth,
++        },
++        shift_x_total,
++        shift_y_total,
++    )
+ }
+ 
+ /// Iteratively emit DisplayItems for a LayoutBox at the given position.
+@@ -121,6 +185,7 @@
+     root_scale: f64,
+     items: &mut Vec<DisplayItem>,
+     font_str_cache: &mut HashMap<ratex_font::FontId, String>,
++    mut placements: Option<&mut Vec<Placement>>,
+ ) {
+     enum EmitAction<'a> {
+         Box {
+@@ -146,6 +211,14 @@
+             }
+             continue;
+         };
++        if let Some(rec) = placements.as_deref_mut() {
++            rec.push(Placement {
++                id: lbox as *const LayoutBox as usize,
++                x,
++                y,
++                scale,
++            });
++        }
+ 
+         match &lbox.content {
+             BoxContent::HBox(children) => {
+diff -ruN a/ratex-layout/src/vbox.rs b/ratex-layout/src/vbox.rs
+--- a/ratex-layout/src/vbox.rs	2026-10-12 02:01:00.639653207 +0300
++++ b/ratex-layout/src/vbox.rs	2026-10-12 02:01:00.656590210 +0300
+@@ -1,4 +1,4 @@
+-use crate::layout_box::{BoxContent, LayoutBox, VBoxChild, VBoxChildKind};
++use crate::layout_box::{BoxContent, BoxMeta, LayoutBox, VBoxChild, VBoxChildKind};
+ 
+ /// Lay out boxes vertically: stack top-to-bottom.
+ ///
+@@ -37,6 +37,7 @@
+         depth,
+         content: BoxContent::VBox(children),
+         color: ratex_types::color::Color::BLACK,
++        meta: BoxMeta::default(),
+     }
+ }
+ 
+@@ -65,6 +66,7 @@
+             depth: d,
+             content: BoxContent::Empty,
+             color: Color::BLACK,
++            meta: BoxMeta::default(),
+         }
+     }
+ 
+diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
+--- a/ratex-parser/src/environments.rs	2026-10-12 02:01:00.629822983 +0300
++++ b/ratex-parser/src/environments.rs	2026-10-12 02:01:00.644177225 +0300
+@@ -229,9 +229,16 @@
+ 
+     hlines_before_row.push(get_hlines(parser)?);
+ 
++    // Fork addition: source range covered by the cells (for the editor).
++    let mut array_start: Option<usize> = None;
++    let mut array_end: usize;
+     loop {
+         let break_token = if config.single_row { "\\end" } else { "\\\\" };
++        let cell_start = parser.last_end;
+         let cell_body = parser.parse_expression(false, Some(break_token))?;
++        let cell_end = parser.fetch()?.loc.start.max(cell_start);
++        array_start.get_or_insert(cell_start);
++        array_end = cell_end;
+         parser.gullet.end_group();
+         parser.gullet.begin_group();
+ 
+@@ -239,15 +246,18 @@
+             mode: parser.mode,
+             body: cell_body,
+             semisimple: None,
+-            loc: None,
++            loc: Some(ratex_lexer::token::SourceLocation {
++                start: cell_start,
++                end: cell_end,
++            }),
+         };
+ 
+         if let Some(s) = style {
+             cell = ParseNode::Styling {
+                 mode: parser.mode,
+                 style: s,
++                loc: cell.loc().cloned(),
+                 body: vec![cell],
+-                loc: None,
+             };
+         }
+ 
+@@ -404,7 +414,10 @@
+         tags,
+         leqno: config.leqno,
+         is_cd: None,
+-        loc: None,
++        loc: array_start.map(|start| ratex_lexer::token::SourceLocation {
++            start,
++            end: array_end.max(start),
++        }),
+     })
+ }
+ 
+@@ -551,6 +564,7 @@
+         match delimiters {
+             Some((left, right)) => Ok(ParseNode::LeftRight {
+                 mode: ctx.mode,
++                inner_loc: res.loc().cloned(),
+                 body: vec![res],
+                 left: left.to_string(),
+                 right: right.to_string(),
+@@ -611,12 +625,14 @@
+             ("\\{", ".")
+         };
+ 
++        let inner_loc = res.loc().cloned();
+         Ok(ParseNode::LeftRight {
+             mode: ctx.mode,
+             body: vec![res],
+             left: left.to_string(),
+             right: right.to_string(),
+             right_color: None,
++            inner_loc,
+             loc: None,
+         })
+     }
+diff -ruN a/ratex-parser/src/functions/left_right.rs b/ratex-parser/src/functions/left_right.rs
+--- a/ratex-parser/src/functions/left_right.rs	2026-10-12 02:01:00.632513841 +0300
++++ b/ratex-parser/src/functions/left_right.rs	2026-10-12 02:01:00.647246808 +0300
+@@ -58,6 +58,8 @@
+ ) -> ParseResult<ParseNode> {
+     let delim = get_delim_text(&args[0])?;
+ 
++    // Fork addition: remember where the content after `\left<delim>` starts.
++    let inner_start = ctx.parser.last_end;
+     ctx.parser.leftright_depth += 1;
+     let body = ctx.parser.parse_expression(false, None);
+     ctx.parser.leftright_depth -= 1;
+@@ -65,6 +67,7 @@
+ 
+     // Expect \right, but don't consume it yet
+     ctx.parser.expect("\\right", false)?;
++    let inner_end = ctx.parser.fetch()?.loc.start;
+     // Parse \right as a function, which returns a leftright-right node
+     let right_node = ctx.parser.parse_function(None, None)?;
+ 
+@@ -81,6 +84,10 @@
+         left: delim,
+         right,
+         right_color,
++        inner_loc: Some(ratex_lexer::token::SourceLocation {
++            start: inner_start,
++            end: inner_end.max(inner_start),
++        }),
+         loc: None,
+     })
+ }
+diff -ruN a/ratex-parser/src/lib.rs b/ratex-parser/src/lib.rs
+--- a/ratex-parser/src/lib.rs	2026-10-12 02:01:00.635123752 +0300
++++ b/ratex-parser/src/lib.rs	2026-10-12 02:01:00.652406135 +0300
+@@ -13,4 +13,4 @@
+ 
+ pub use error::{ParseError, ParseResult};
+ pub use parse_node::{Mode, ParseNode};
+-pub use parser::{parse, Parser};
++pub use parser::{parse, parse_with_offset, Parser};
+diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander.rs
+--- a/ratex-parser/src/macro_expander.rs	2026-10-12 02:01:00.635217088 +0300
++++ b/ratex-parser/src/macro_expander.rs	2026-10-12 02:01:00.652516075 +0300
+@@ -62,6 +62,10 @@
+     max_expand: usize,
+     depth_budget: DepthBudget,
+     expand_tokens_depth: usize,
++    /// Fork addition: largest end offset of any macro argument consumed so
++    /// far (`consume_arg` strips the argument's braces, so the closing `}`
++    /// would otherwise never count as "consumed" for source ranges).
++    pub consumed_arg_end: usize,
+ }
+ 
+ /// Scoped macro namespace supporting group nesting.
+@@ -124,6 +128,14 @@
+     }
+ }
+ 
++thread_local! {
++    /// Fork addition: source range of the function-macro call that is being
++    /// expanded right now (set by `expand_once`). Tokens synthesised from a
++    /// string by `lex_string_to_stack_tokens` carry offsets into that tiny
++    /// string, so they are re-stamped with this call site.
++    static CALL_SITE: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
++}
++
+ /// Tokenize a macro expansion string into stack order (same as [`MacroDefinition::Text`] bodies).
+ fn lex_string_to_stack_tokens(text: &str) -> Vec<Token> {
+     let mut body_lexer = Lexer::new(text);
+@@ -135,6 +147,11 @@
+         }
+         tokens.push(tok);
+     }
++    if let Some((s, e)) = CALL_SITE.with(|c| c.get()) {
++        for t in tokens.iter_mut() {
++            t.loc = SourceLocation { start: s, end: e };
++        }
++    }
+     tokens.reverse();
+     tokens
+ }
+@@ -245,6 +262,7 @@
+             max_expand: 1000,
+             depth_budget,
+             expand_tokens_depth: 0,
++            consumed_arg_end: 0,
+         };
+         me.load_builtins();
+         me
+@@ -1165,7 +1183,18 @@
+         // Check for function-based macro first — always expandable
+         if let Some(MacroDefinition::Function(handler)) = self.macros.get(name).cloned() {
+             self.count_expansion(1)?;
+-            let tokens = handler(self)?;
++            let prev_site = CALL_SITE.with(|c| c.replace(Some((top_token.loc.start, top_token.loc.end))));
++            let tokens = handler(self);
++            CALL_SITE.with(|c| c.set(prev_site));
++            let mut tokens = tokens?;
++            // Widen the call-site stamp to cover the arguments the handler consumed.
++            let call = (top_token.loc.start, top_token.loc.end);
++            let wide_end = self.consumed_arg_end.max(call.1);
++            for t in tokens.iter_mut() {
++                if (t.loc.start, t.loc.end) == call {
++                    t.loc.end = wide_end;
++                }
++            }
+             self.stack.extend(tokens);
+             return Ok(true);
+         }
+@@ -1189,8 +1218,25 @@
+             Some(exp) => {
+                 self.count_expansion(1)?;
+                 let mut tokens = exp.tokens;
+-                if exp.num_args > 0 {
+-                    let args = self.consume_args(exp.num_args)?;
++                let args = if exp.num_args > 0 {
++                    Some(self.consume_args(exp.num_args)?)
++                } else {
++                    None
++                };
++                // Fork addition: tokens that come from a macro *body* carry
++                // offsets into the macro definition, not into the user's
++                // source. Re-stamp them with the call site (name plus the
++                // arguments) so that source ranges stay meaningful.
++                // Argument tokens substituted below keep their own, real,
++                // locations.
++                let call_loc = SourceLocation {
++                    start: top_token.loc.start,
++                    end: top_token.loc.end.max(self.consumed_arg_end),
++                };
++                for t in tokens.iter_mut() {
++                    t.loc = call_loc.clone();
++                }
++                if let Some(args) = args {
+                     tokens = self.substitute_args(tokens, &args);
+                 }
+                 self.stack.extend(tokens);
+@@ -1369,6 +1415,9 @@
+         let mut args = Vec::with_capacity(num_args);
+         for _ in 0..num_args {
+             let arg = self.consume_arg(None)?;
++            // (only macro arguments, not function arguments scanned eagerly by
++            // `scan_argument`, count towards `consumed_arg_end`)
++            self.consumed_arg_end = self.consumed_arg_end.max(arg.end.loc.end);
+             args.push(arg.tokens);
+         }
+         Ok(args)
+diff -ruN a/ratex-parser/src/parse_node.rs b/ratex-parser/src/parse_node.rs
+--- a/ratex-parser/src/parse_node.rs	2026-10-12 02:01:00.636972423 +0300
++++ b/ratex-parser/src/parse_node.rs	2026-10-12 02:01:00.654913011 +0300
+@@ -1,4 +1,4 @@
+-use ratex_lexer::token::SourceLocation;
++pub use ratex_lexer::token::SourceLocation;
+ use serde::{Deserialize, Serialize};
+ 
+ /// Mode of the parser: math or text. Matches KaTeX's Mode type.
+@@ -349,6 +349,11 @@
+         #[serde(rename = "rightColor")]
+         #[serde(skip_serializing_if = "Option::is_none")]
+         right_color: Option<String>,
++        /// Fork addition: source range of the content between the left and
++        /// right delimiters (for `\left( .. \right)`) or of the wrapped
++        /// array (matrix / cases environments).
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        inner_loc: Option<SourceLocation>,
+         #[serde(skip_serializing_if = "Option::is_none")]
+         loc: Option<SourceLocation>,
+     },
+@@ -745,6 +750,147 @@
+ // ── Helper methods ──────────────────────────────────────────────────────────
+ 
+ impl ParseNode {
++    /// Source range (byte offsets into the string handed to the parser) of
++    /// this node, if the parser recorded one. Added by the Quick Notes fork.
++    pub fn loc(&self) -> Option<&SourceLocation> {
++        match self {
++            Self::Atom { loc, .. }
++            | Self::MathOrd { loc, .. }
++            | Self::TextOrd { loc, .. }
++            | Self::OpToken { loc, .. }
++            | Self::AccentToken { loc, .. }
++            | Self::SpacingNode { loc, .. }
++            | Self::OrdGroup { loc, .. }
++            | Self::SupSub { loc, .. }
++            | Self::GenFrac { loc, .. }
++            | Self::Sqrt { loc, .. }
++            | Self::Accent { loc, .. }
++            | Self::AccentUnder { loc, .. }
++            | Self::Op { loc, .. }
++            | Self::OperatorName { loc, .. }
++            | Self::Font { loc, .. }
++            | Self::Text { loc, .. }
++            | Self::Color { loc, .. }
++            | Self::ColorToken { loc, .. }
++            | Self::Size { loc, .. }
++            | Self::Styling { loc, .. }
++            | Self::Sizing { loc, .. }
++            | Self::DelimSizing { loc, .. }
++            | Self::LeftRight { loc, .. }
++            | Self::LeftRightRight { loc, .. }
++            | Self::Middle { loc, .. }
++            | Self::Overline { loc, .. }
++            | Self::Underline { loc, .. }
++            | Self::Rule { loc, .. }
++            | Self::Kern { loc, .. }
++            | Self::Phantom { loc, .. }
++            | Self::VPhantom { loc, .. }
++            | Self::Smash { loc, .. }
++            | Self::MClass { loc, .. }
++            | Self::Array { loc, .. }
++            | Self::Environment { loc, .. }
++            | Self::Cr { loc, .. }
++            | Self::Infix { loc, .. }
++            | Self::Internal { loc, .. }
++            | Self::Verb { loc, .. }
++            | Self::Href { loc, .. }
++            | Self::Url { loc, .. }
++            | Self::Raw { loc, .. }
++            | Self::HBox { loc, .. }
++            | Self::HorizBrace { loc, .. }
++            | Self::Enclose { loc, .. }
++            | Self::Lap { loc, .. }
++            | Self::MathChoice { loc, .. }
++            | Self::RaiseBox { loc, .. }
++            | Self::VCenter { loc, .. }
++            | Self::XArrow { loc, .. }
++            | Self::Pmb { loc, .. }
++            | Self::Tag { loc, .. }
++            | Self::NoNumber { loc, .. }
++            | Self::Html { loc, .. }
++            | Self::HtmlMathMl { loc, .. }
++            | Self::IncludeGraphics { loc, .. }
++            | Self::CdLabel { loc, .. }
++            | Self::CdLabelParent { loc, .. }
++            | Self::CdArrow { loc, .. }
++            | Self::ProofTree { loc, .. } => loc.as_ref(),
++        }
++    }
++
++    /// Mutable access to the node's source-range slot (fork addition).
++    pub fn loc_mut(&mut self) -> &mut Option<SourceLocation> {
++        match self {
++            Self::Atom { loc, .. }
++            | Self::MathOrd { loc, .. }
++            | Self::TextOrd { loc, .. }
++            | Self::OpToken { loc, .. }
++            | Self::AccentToken { loc, .. }
++            | Self::SpacingNode { loc, .. }
++            | Self::OrdGroup { loc, .. }
++            | Self::SupSub { loc, .. }
++            | Self::GenFrac { loc, .. }
++            | Self::Sqrt { loc, .. }
++            | Self::Accent { loc, .. }
++            | Self::AccentUnder { loc, .. }
++            | Self::Op { loc, .. }
++            | Self::OperatorName { loc, .. }
++            | Self::Font { loc, .. }
++            | Self::Text { loc, .. }
++            | Self::Color { loc, .. }
++            | Self::ColorToken { loc, .. }
++            | Self::Size { loc, .. }
++            | Self::Styling { loc, .. }
++            | Self::Sizing { loc, .. }
++            | Self::DelimSizing { loc, .. }
++            | Self::LeftRight { loc, .. }
++            | Self::LeftRightRight { loc, .. }
++            | Self::Middle { loc, .. }
++            | Self::Overline { loc, .. }
++            | Self::Underline { loc, .. }
++            | Self::Rule { loc, .. }
++            | Self::Kern { loc, .. }
++            | Self::Phantom { loc, .. }
++            | Self::VPhantom { loc, .. }
++            | Self::Smash { loc, .. }
++            | Self::MClass { loc, .. }
++            | Self::Array { loc, .. }
++            | Self::Environment { loc, .. }
++            | Self::Cr { loc, .. }
++            | Self::Infix { loc, .. }
++            | Self::Internal { loc, .. }
++            | Self::Verb { loc, .. }
++            | Self::Href { loc, .. }
++            | Self::Url { loc, .. }
++            | Self::Raw { loc, .. }
++            | Self::HBox { loc, .. }
++            | Self::HorizBrace { loc, .. }
++            | Self::Enclose { loc, .. }
++            | Self::Lap { loc, .. }
++            | Self::MathChoice { loc, .. }
++            | Self::RaiseBox { loc, .. }
++            | Self::VCenter { loc, .. }
++            | Self::XArrow { loc, .. }
++            | Self::Pmb { loc, .. }
++            | Self::Tag { loc, .. }
++            | Self::NoNumber { loc, .. }
++            | Self::Html { loc, .. }
++            | Self::HtmlMathMl { loc, .. }
++            | Self::IncludeGraphics { loc, .. }
++            | Self::CdLabel { loc, .. }
++            | Self::CdLabelParent { loc, .. }
++            | Self::CdArrow { loc, .. }
++            | Self::ProofTree { loc, .. } => loc,
++        }
++    }
++
++    /// Set the source range unless the node already has one (fork addition).
++    pub fn set_loc_if_none(&mut self, start: usize, end: usize) {
++        let slot = self.loc_mut();
++        if slot.is_none() && start <= end {
++            *slot = Some(SourceLocation { start, end });
++        }
++    }
++
+     pub fn mode(&self) -> Mode {
+         match self {
+             Self::Atom { mode, .. }
+diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
+--- a/ratex-parser/src/parser.rs	2026-10-12 02:01:00.637089616 +0300
++++ b/ratex-parser/src/parser.rs	2026-10-12 02:01:00.654392504 +0300
+@@ -30,6 +30,9 @@
+     depth_budget: DepthBudget,
+     next_token: Option<Token>,
+     pub equation_counter: usize,
++    /// Fork addition: end offset (bytes) of the most recently *consumed*
++    /// token. Used to give every parsed node a source range.
++    pub last_end: usize,
+ }
+ 
+ impl<'a> Parser<'a> {
+@@ -42,6 +45,7 @@
+             depth_budget,
+             next_token: None,
+             equation_counter: 0,
++            last_end: 0,
+         }
+     }
+ 
+@@ -57,6 +61,12 @@
+ 
+     /// Discard the current lookahead token.
+     pub fn consume(&mut self) {
++        if let Some(tok) = &self.next_token {
++            self.last_end = self
++                .last_end
++                .max(tok.loc.end)
++                .max(self.gullet.consumed_arg_end);
++        }
+         self.next_token = None;
+     }
+ 
+@@ -205,53 +215,52 @@
+             let numer_body: Vec<ParseNode> = body[..idx].to_vec();
+             let denom_body: Vec<ParseNode> = body[idx + 1..].to_vec();
+ 
+-            let numer = if numer_body.len() == 1 {
+-                if let ParseNode::OrdGroup { .. } = &numer_body[0] {
+-                    numer_body.into_iter().next().unwrap()
+-                } else {
+-                    ParseNode::OrdGroup {
+-                        mode: self.mode,
+-                        body: numer_body,
+-                        semisimple: None,
+-                        loc: None,
+-                    }
+-                }
+-            } else {
+-                ParseNode::OrdGroup {
+-                    mode: self.mode,
+-                    body: numer_body,
+-                    semisimple: None,
+-                    loc: None,
++            // Fork addition: source ranges for the synthesized numerator /
++            // denominator groups and for the resulting fraction.
++            let span = |nodes: &[ParseNode]| -> Option<SourceLocation> {
++                let s = nodes.iter().find_map(|n| n.loc().map(|l| l.start))?;
++                let e = nodes.iter().rev().find_map(|n| n.loc().map(|l| l.end))?;
++                Some(SourceLocation { start: s, end: e.max(s) })
++            };
++            let numer_loc = span(&numer_body);
++            let denom_loc = span(&denom_body);
++            let infix_loc = body[idx].loc().cloned();
++            let whole_loc = {
++                let start = numer_loc.as_ref().or(infix_loc.as_ref()).map(|l| l.start);
++                let end = denom_loc.as_ref().or(infix_loc.as_ref()).map(|l| l.end);
++                match (start, end) {
++                    (Some(s), Some(e)) => Some(SourceLocation { start: s, end: e.max(s) }),
++                    _ => None,
+                 }
+             };
+ 
+-            let denom = if denom_body.len() == 1 {
+-                if let ParseNode::OrdGroup { .. } = &denom_body[0] {
+-                    denom_body.into_iter().next().unwrap()
+-                } else {
+-                    ParseNode::OrdGroup {
+-                        mode: self.mode,
+-                        body: denom_body,
+-                        semisimple: None,
+-                        loc: None,
++            let mode = self.mode;
++            let make_group = |nodes: Vec<ParseNode>, loc: Option<SourceLocation>| -> ParseNode {
++                if nodes.len() == 1 {
++                    if let ParseNode::OrdGroup { .. } = &nodes[0] {
++                        return nodes.into_iter().next().unwrap();
+                     }
+                 }
+-            } else {
+                 ParseNode::OrdGroup {
+-                    mode: self.mode,
+-                    body: denom_body,
++                    mode,
++                    body: nodes,
+                     semisimple: None,
+-                    loc: None,
++                    loc,
+                 }
+             };
++            let numer = make_group(numer_body, numer_loc);
++            let denom = make_group(denom_body, denom_loc);
+ 
+-            let node = if fname == "\\\\abovefrac" {
++            let mut node = if fname == "\\\\abovefrac" {
+                 // \above passes the infix node (with bar size) as the middle argument
+                 let infix_node = body[idx].clone();
+                 self.call_function(&fname, vec![numer, infix_node, denom], vec![], None, None)?
+             } else {
+                 self.call_function(&fname, vec![numer, denom], vec![], None, None)?
+             };
++            if let Some(l) = whole_loc {
++                node.set_loc_if_none(l.start, l.end);
++            }
+             Ok(vec![node])
+         } else {
+             Ok(body)
+@@ -312,6 +321,7 @@
+         &mut self,
+         break_on_token_text: Option<&str>,
+     ) -> ParseResult<Option<ParseNode>> {
++        let atom_start = self.fetch()?.loc.start;
+         let mut base = self.parse_group("atom", break_on_token_text)?;
+ 
+         if let Some(ref b) = base {
+@@ -319,6 +329,10 @@
+                 return Ok(base);
+             }
+         }
++        let base_end = self.last_end;
++        if let Some(b) = base.as_mut() {
++            b.set_loc_if_none(atom_start, base_end);
++        }
+ 
+         if self.mode == Mode::Text {
+             return Ok(base);
+@@ -369,14 +383,16 @@
+                 if superscript.is_some() {
+                     return Err(ParseError::new("Double superscript", Some(&lex)));
+                 }
+-                let prime = ParseNode::TextOrd {
++                let mut prime = ParseNode::TextOrd {
+                     mode: self.mode,
+                     text: "\\prime".to_string(),
+-                    loc: None,
++                    loc: Some(lex.loc.clone()),
+                 };
++                let primes_start = lex.loc.start;
+                 let mut primes = vec![prime.clone()];
+                 self.consume();
+                 while self.fetch()?.text == "'" {
++                    *prime.loc_mut() = Some(self.fetch()?.loc);
+                     primes.push(prime.clone());
+                     self.consume();
+                 }
+@@ -387,7 +403,10 @@
+                     mode: self.mode,
+                     body: primes,
+                     semisimple: None,
+-                    loc: None,
++                    loc: Some(SourceLocation {
++                        start: primes_start,
++                        end: self.last_end.max(primes_start),
++                    }),
+                 });
+             } else if let Some((mapped, is_sub)) = lex
+                 .text
+@@ -402,7 +421,8 @@
+                     return Err(ParseError::new("Double superscript", Some(&lex)));
+                 }
+                 // Collect consecutive Unicode sup/sub chars of the same kind
+-                let mut subsup_tokens = vec![Token::new(mapped, 0, 0)];
++                let subsup_start = lex.loc.start;
++                let mut subsup_tokens = vec![Token::new(mapped, lex.loc.start, lex.loc.end)];
+                 self.consume();
+                 loop {
+                     let tok = self.fetch()?;
+@@ -413,7 +433,7 @@
+                         .and_then(crate::unicode_sup_sub::unicode_sub_sup)
+                     {
+                         Some((m, sub)) if sub == is_sub => {
+-                            subsup_tokens.insert(0, Token::new(m, 0, 0));
++                            subsup_tokens.insert(0, Token::new(m, tok.loc.start, tok.loc.end));
+                             self.consume();
+                         }
+                         _ => break,
+@@ -424,7 +444,10 @@
+                     mode: Mode::Math,
+                     body,
+                     semisimple: None,
+-                    loc: None,
++                    loc: Some(SourceLocation {
++                        start: subsup_start,
++                        end: self.last_end.max(subsup_start),
++                    }),
+                 };
+                 if is_sub {
+                     subscript = Some(group);
+@@ -442,7 +465,10 @@
+                 base: base.map(Box::new),
+                 sup: superscript.map(Box::new),
+                 sub: subscript.map(Box::new),
+-                loc: None,
++                loc: Some(SourceLocation {
++                    start: atom_start,
++                    end: self.last_end.max(atom_start),
++                }),
+             }))
+         } else {
+             Ok(base)
+@@ -455,7 +481,13 @@
+         self.consume();
+         self.consume_spaces()?;
+ 
++        let group_start = self.fetch()?.loc.start;
+         let group = self.parse_group(name, None)?;
++        let group_end = self.last_end;
++        let group = group.map(|mut g| {
++            g.set_loc_if_none(group_start, group_end);
++            g
++        });
+         match group {
+             Some(g) if g.type_name() != "internal" => Ok(g),
+             Some(_) => {
+@@ -622,14 +654,19 @@
+ 
+         let (args, opt_args) = self.parse_arguments(&func, func_data)?;
+ 
+-        self.call_function(
++        let fn_start = token.loc.start;
++        let mut node = self.call_function(
+             &func,
+             args,
+             opt_args,
+             Some(token),
+             break_on_token_text.map(|s| s.to_string()).as_deref(),
+-        )
+-        .map(Some)
++        )?;
++        // Fork addition: most function handlers build their node with
++        // `loc: None`; record the range from the command to the last token
++        // the handler consumed (including its arguments / `\right`).
++        node.set_loc_if_none(fn_start, self.last_end);
++        Ok(Some(node))
+     }
+ 
+     /// Call a function handler.
+@@ -749,8 +786,8 @@
+                     Some(g) => Ok(Some(ParseNode::Styling {
+                         mode: g.mode(),
+                         style: crate::parse_node::StyleStr::Text,
++                        loc: g.loc().cloned(),
+                         body: vec![g],
+-                        loc: None,
+                     })),
+                     None => Ok(None),
+                 }
+@@ -1237,7 +1274,8 @@
+     pub fn subparse(&mut self, tokens: Vec<Token>) -> ParseResult<Vec<ParseNode>> {
+         let old_token = self.next_token.take();
+ 
+-        self.gullet.push_token(Token::new("}", 0, 0));
++        let here = self.last_end;
++        self.gullet.push_token(Token::new("}", here, here));
+         self.gullet.push_tokens(tokens);
+         let parse = self.parse_expression(false, None)?;
+         self.expect("}", true)?;
+@@ -1371,6 +1409,18 @@
+     Parser::new(strip_outer_math_delimiters(input)).parse()
+ }
+ 
++/// Like [`parse`], but also returns the byte offset of the string that was
++/// actually parsed inside `input` (leading whitespace and outer `$` / `$$`
++/// are stripped before parsing). Every `loc` in the returned AST is a byte
++/// range relative to the *stripped* string, so add this offset to get a
++/// range in `input`. Fork addition.
++pub fn parse_with_offset(input: &str) -> ParseResult<(Vec<ParseNode>, usize)> {
++    let stripped = strip_outer_math_delimiters(input);
++    let offset = stripped.as_ptr() as usize - input.as_ptr() as usize;
++    let nodes = Parser::new(stripped).parse()?;
++    Ok((nodes, offset))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

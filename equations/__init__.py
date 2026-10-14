@@ -1,4 +1,4 @@
-"""Equation subsystem: a basic editor and an advanced (MathLive) editor
+"""Equation subsystem: a basic editor and an advanced (visual) editor
 that both converge on LaTeX, rendered by a single shared RaTeX engine.
 
 This is the architecture described in the Quick Notes equation
@@ -16,7 +16,8 @@ Modules:
     resources        LaTeX -> QImage for the note editor, with caching (section 7, 8)
     cache            small in-memory LRU cache used by resources.py (section 8)
     basic_editor     conversion/validation used by the basic editor UI (section 5)
-    advanced_editor  WebView2 reuse policy + advanced<->basic check (section 6, 14, 15)
+    advanced_editor  advanced<->basic conversion check (section 15)
+    wysiwyg          the advanced editor: structural in-place editing on RaTeX's layout tree
     pdf_export       infrastructure for the *future* PDF exporter (section 9, 10)
 
 Nothing in this package imports from ``ui`` -- it has no idea a QTextEdit

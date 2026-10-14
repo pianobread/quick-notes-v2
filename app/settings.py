@@ -47,14 +47,6 @@ class Settings:
     equation_font_size: int = 16
     equation_color: str = ""
 
-    # Advanced (MathLive/WebView2) equation editor lifecycle, implementation
-    # plan section 14: how long the WebView2 instance may sit idle before
-    # it's recycled, and how long Quick Notes itself may sit inactive
-    # (hidden/tray) before the instance is fully released. Both configurable
-    # rather than hard-coded.
-    advanced_equation_idle_timeout_seconds: int = 5 * 60
-    advanced_equation_inactive_release_seconds: int = 1 * 60
-
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
     pdf_font_size: float = 11.0  # body text size on the page, in points
@@ -81,12 +73,6 @@ class Settings:
             pdf_font_size=min(max(float(self.pdf_font_size), 7.0), 24.0),
             pdf_margin_mm=min(max(float(self.pdf_margin_mm), 5.0), 50.0),
             pdf_page_numbers=bool(self.pdf_page_numbers),
-            advanced_equation_idle_timeout_seconds=min(
-                max(self.advanced_equation_idle_timeout_seconds, 10), 3600
-            ),
-            advanced_equation_inactive_release_seconds=min(
-                max(self.advanced_equation_inactive_release_seconds, 5), 3600
-            ),
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",

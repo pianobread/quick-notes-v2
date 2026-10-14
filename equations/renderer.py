@@ -89,6 +89,19 @@ def is_available() -> bool:
         return False
 
 
+def layout_available() -> bool:
+    """Whether the loaded bridge can produce layout trees (``render_layout``).
+
+    False when the engine is unavailable or the DLL predates the forked build
+    (no ``ratex_layout_json`` export); the visual equation editor then falls
+    back to a plain LaTeX field.
+    """
+    try:
+        return bool(getattr(_get_bridge(), "supports_layout_json", False))
+    except Exception:  # noqa: BLE001 - "anything went wrong" means "not available"
+        return False
+
+
 def _parse_dimensions(svg: str) -> Tuple[float, float]:
     tag_match = _SVG_TAG_RE.search(svg)
     tag = tag_match.group(0) if tag_match else svg
@@ -135,6 +148,33 @@ def render_svg(
     svg = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
     width, height = _parse_dimensions(svg)
     return SvgRenderResult(svg=svg, width=width, height=height)
+
+
+def render_layout(
+    latex: str,
+    *,
+    display_mode: bool = True,
+    font_size: float = 40.0,
+    padding: float = 10.0,
+) -> str:
+    """The positioned box tree of ``latex`` as a JSON string.
+
+    Same coordinate frame as ``render_svg`` with the same ``font_size`` /
+    ``padding`` (``px = em * font_size + padding``), so overlays line up with
+    the rendered SVG exactly. Unlike ``render_svg`` an empty string is allowed
+    (it yields an empty tree). Raises ``EquationRenderError`` on bad LaTeX or
+    when the bridge cannot provide layouts (old DLL).
+    """
+    latex = latex or ""
+    try:
+        bridge = _get_bridge()
+        raw = bridge.layout_json(
+            latex, display_mode=display_mode, font_size=font_size, padding=padding
+        )
+    except Exception as exc:  # noqa: BLE001 - re-raised as our own error type
+        logger.debug("RaTeX layout failed for %r: %s", latex, exc)  # expected while typing
+        raise EquationRenderError(str(exc)) from exc
+    return raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
 
 
 def render_pdf(

@@ -65,7 +65,7 @@ class EditorToolbar(QToolBar):
     def _add_equation_button(self) -> QToolButton:
         """A split button: clicking it opens the basic equation editor
         (unchanged default/shortcut, Ctrl+Shift+E); the dropdown also
-        offers the advanced (MathLive) editor (implementation plan
+        offers the advanced (visual, structural) editor (implementation plan
         section 6)."""
         button = QToolButton()
         button.setText("∑")
@@ -75,7 +75,7 @@ class EditorToolbar(QToolBar):
 
         menu = QMenu(button)
         menu.addAction("Basic equation (Ctrl+Shift+E)", self._editor.open_equation_dialog)
-        menu.addAction("Advanced equation (MathLive)...", self._editor.open_advanced_equation_dialog)
+        menu.addAction("Advanced equation (visual)...", self._editor.open_advanced_equation_dialog)
         button.setMenu(menu)
 
         self.addWidget(button)

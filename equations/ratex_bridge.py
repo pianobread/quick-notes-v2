@@ -14,6 +14,11 @@ change it::
     ratex_render_pdf(latex, display_mode, font_size, padding, &out_ptr, &out_len) -> 0 | 1
     ratex_last_error() -> const char*
     ratex_free_buffer(ptr, len)
+
+The forked bridge adds one more function with the same shape (used by the
+WYSIWYG equation editor, ``equations/wysiwyg``)::
+
+    ratex_layout_json(latex, display_mode, font_size, padding, &out_ptr, &out_len) -> 0 | 1
 """
 from __future__ import annotations
 
@@ -66,7 +71,11 @@ class RaTeXBridge:
         self._lib = self._load()
 
     def _load(self):
-        if sys.platform != "win32":
+        # The bundled bridge is a Windows DLL. A bridge built for another
+        # platform (a .so / .dylib, e.g. for running the tests against the
+        # real engine on Linux) can still be loaded explicitly through the
+        # QUICK_NOTES_RATEX_DLL environment variable.
+        if sys.platform != "win32" and not os.environ.get(_DLL_ENV_OVERRIDE):
             raise RaTeXUnavailableError(
                 "The RaTeX native bridge is a Windows DLL; it is not "
                 f"available on this platform ({sys.platform})."
@@ -101,6 +110,19 @@ class RaTeXBridge:
             POINTER(c_size_t),
         ]
         lib.ratex_render_pdf.restype = c_int
+
+        # Added by the fork; an older DLL simply does not have it.
+        self._has_layout_json = hasattr(lib, "ratex_layout_json")
+        if self._has_layout_json:
+            lib.ratex_layout_json.argtypes = [
+                c_char_p,
+                c_int,
+                c_double,
+                c_double,
+                POINTER(POINTER(c_ubyte)),
+                POINTER(c_size_t),
+            ]
+            lib.ratex_layout_json.restype = c_int
 
         lib.ratex_last_error.argtypes = []
         lib.ratex_last_error.restype = c_char_p
@@ -156,3 +178,25 @@ class RaTeXBridge:
         padding: float = 10.0,
     ) -> bytes:
         return self._call(self._lib.ratex_render_pdf, latex, display_mode, font_size, padding)
+
+    @property
+    def supports_layout_json(self) -> bool:
+        """Whether the loaded DLL exports ``ratex_layout_json`` (forked bridge)."""
+        return bool(getattr(self, "_has_layout_json", False))
+
+    def layout_json(
+        self,
+        latex: str,
+        *,
+        display_mode: bool = True,
+        font_size: float = 40.0,
+        padding: float = 10.0,
+    ) -> bytes:
+        """The positioned box tree of ``latex`` as UTF-8 JSON (see
+        ``native/ratex_bridge/src/layout_json.rs`` for the schema)."""
+        if not self.supports_layout_json:
+            raise RaTeXUnavailableError(
+                "This RaTeX bridge DLL does not export ratex_layout_json; "
+                "rebuild it from the forked crates (native/ratex_bridge)."
+            )
+        return self._call(self._lib.ratex_layout_json, latex, display_mode, font_size, padding)

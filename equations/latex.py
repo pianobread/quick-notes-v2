@@ -3,7 +3,7 @@
 The basic equation editor's whole job is to provide a convenient,
 forgiving syntax and convert it into real LaTeX -- it never renders
 mathematics itself. The resulting LaTeX is handed to RaTeX exactly like
-everything else the advanced (MathLive) editor produces.
+everything else the advanced (visual) editor produces.
 
 Friendly forms understood in addition to plain LaTeX::
 
@@ -26,7 +26,7 @@ import re
 from typing import Optional, Tuple
 
 # Constructs that only really make sense coming out of the advanced
-# (MathLive) editor. Used by `is_representable_as_basic` (plan section 15)
+# (visual) editor. Used by `is_representable_as_basic` (plan section 15)
 # to decide whether an advanced equation could safely be reopened in the
 # basic editor without risking mangling its structure.
 _ADVANCED_ONLY_RE = re.compile(

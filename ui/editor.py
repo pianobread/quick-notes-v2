@@ -24,7 +24,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
-from equations.advanced_editor import WebViewLifecycleManager
 from equations.latex import is_representable_as_basic
 from equations.model import EquationResource
 from ui.equation_dialog import EquationDialog
@@ -67,14 +66,6 @@ class NoteEditor(QTextEdit):
         self._accent_color = "#4c9ffe"
         self._dialog_stylesheet = ""
         self.textChanged.connect(self.content_changed)
-
-        # Advanced (MathLive/WebView2) equation editor, reused while the
-        # note editor remains alive to avoid repeated native WebView costs.
-        self._webview_lifecycle = WebViewLifecycleManager(parent=self)
-        self._webview_lifecycle.should_recycle.connect(self._recycle_advanced_dialog)
-        self._webview_lifecycle.should_release.connect(self._recycle_advanced_dialog)
-        self._advanced_dialog = None
-        self._advanced_cursor_to_replace = None
 
     # -- persistence helpers --------------------------------------------
 
@@ -128,31 +119,6 @@ class NoteEditor(QTextEdit):
 
     def set_dialog_stylesheet(self, stylesheet: str) -> None:
         self._dialog_stylesheet = stylesheet
-
-    # -- advanced (MathLive/WebView2) equation editor lifecycle -------------
-
-    def _recycle_advanced_dialog(self) -> None:
-        """Release the reusable advanced-editor WebView2 instance
-        (implementation plan section 14). It is recreated -- and MathLive
-        reloaded -- the next time the advanced editor is opened."""
-        if self._advanced_dialog is not None:
-            self._advanced_dialog.dispose_webview()
-            self._advanced_dialog.deleteLater()
-            self._advanced_dialog = None
-
-    def configure_advanced_equation_lifecycle(
-        self, idle_timeout_seconds: int, inactive_release_seconds: int
-    ) -> None:
-        """Apply the configurable WebView2 reuse timeouts from Settings."""
-        self._webview_lifecycle.configure(idle_timeout_seconds, inactive_release_seconds)
-
-    def notify_window_hidden(self) -> None:
-        """Call when the Quick Notes window is hidden (sent to the tray)."""
-        self._webview_lifecycle.notify_app_hidden()
-
-    def notify_window_shown(self) -> None:
-        """Call when the Quick Notes window becomes visible again."""
-        self._webview_lifecycle.notify_app_shown()
 
     def _refresh_link_colors(self) -> None:
         color = QColor(self._accent_color)
@@ -651,7 +617,7 @@ class NoteEditor(QTextEdit):
                 self.insert_equation(latex, editor="basic")
 
     def open_advanced_equation_dialog(self) -> None:
-        """Open the advanced (MathLive/WebView2) equation insertion dialog."""
+        """Open the advanced (structural, visual) equation insertion dialog."""
         self._open_advanced_dialog(initial_latex="", cursor_to_replace=None)
 
     def _open_advanced_dialog(
@@ -659,30 +625,22 @@ class NoteEditor(QTextEdit):
     ) -> None:
         from ui.advanced_equation_dialog import AdvancedEquationDialog
 
-        if self._advanced_dialog is None:
-            self._advanced_dialog = AdvancedEquationDialog(
-                self, lifecycle=self._webview_lifecycle
-            )
-            self._advanced_dialog.finished.connect(self._advanced_dialog_finished)
-        dialog = self._advanced_dialog
-        dialog.set_initial_latex(initial_latex)
+        dialog = AdvancedEquationDialog(
+            self,
+            initial_latex=initial_latex,
+            foreground=self._equation_foreground,
+            font_size=self._equation_font_size,
+        )
         dialog.setStyleSheet(self._dialog_stylesheet)
-        self._advanced_cursor_to_replace = cursor_to_replace
-        self._webview_lifecycle.notify_used()
-        dialog.open()
-
-    def _advanced_dialog_finished(self, result: int) -> None:
-        dialog = self._advanced_dialog
-        if dialog is None:
+        if not dialog.exec():
             return
-        cursor_to_replace = self._advanced_cursor_to_replace
-        self._advanced_cursor_to_replace = None
-        if result and dialog.equation_text():
-            latex = dialog.equation_text()
-            if cursor_to_replace is not None:
-                self._replace_equation_at_cursor(cursor_to_replace, latex, editor="advanced")
-            else:
-                self.insert_equation(latex, editor="advanced")
+        latex = dialog.equation_text()
+        if not latex:
+            return
+        if cursor_to_replace is not None:
+            self._replace_equation_at_cursor(cursor_to_replace, latex, editor="advanced")
+        else:
+            self.insert_equation(latex, editor="advanced")
 
     # -- internal -----------------------------------------------------------
 

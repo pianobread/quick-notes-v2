@@ -1,0 +1,6 @@
+# The fork was built and tested with exactly this toolchain (rustc 1.97.0,
+# 2d8144b78 2026-07-07). The ratex-* dependency tree declares an MSRV of
+# 1.85.1 (system-fonts / hashbox), which was NOT tested.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"

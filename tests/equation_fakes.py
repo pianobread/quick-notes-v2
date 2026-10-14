@@ -48,6 +48,28 @@ class FakeRaTeXBridge:
             raise RuntimeError(f"parse error near \\badcommand in {latex!r}")
         return b"%PDF-1.4 fake-ratex-pdf\n" + latex.encode("utf-8")
 
+    def layout_json(
+        self,
+        latex: str,
+        *,
+        display_mode: bool = True,
+        font_size: float = 40.0,
+        padding: float = 10.0,
+    ) -> bytes:
+        """Box tree JSON (schema v1) from the pure-Python ``FakeLayout``.
+
+        Same failure contract as the real bridge: malformed LaTeX raises.
+        """
+        if "\\badcommand" in latex:
+            raise RuntimeError(f"parse error near \\badcommand in {latex!r}")
+        from equations.wysiwyg.fake_layout import FakeLayout
+
+        return FakeLayout(display_mode).layout_json(
+            latex, display_mode=display_mode, font_size=font_size, padding=padding
+        )
+
+    supports_layout_json = True
+
 
 class UnavailableFakeBridge:
     """Simulates the native bridge being unavailable (e.g. non-Windows)."""
