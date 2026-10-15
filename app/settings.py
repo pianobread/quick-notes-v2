@@ -10,7 +10,7 @@ import dataclasses
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,10 @@ class Settings:
     # Equation appearance overrides
     equation_font_size: int = 16
     equation_color: str = ""
+    # Equation editor: symbol-list favourites (None = the defaults), last mode, list visible
+    equation_favorites: Optional[List[Dict[str, str]]] = None
+    equation_last_mode: str = "visual"       # "visual" | "text"
+    equation_palette_open: bool = True
 
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
@@ -73,6 +77,9 @@ class Settings:
             pdf_font_size=min(max(float(self.pdf_font_size), 7.0), 24.0),
             pdf_margin_mm=min(max(float(self.pdf_margin_mm), 5.0), 50.0),
             pdf_page_numbers=bool(self.pdf_page_numbers),
+            equation_favorites=_clean_favorites(self.equation_favorites),
+            equation_last_mode=self.equation_last_mode if self.equation_last_mode in ("visual", "text") else "visual",
+            equation_palette_open=bool(self.equation_palette_open),
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",
@@ -80,6 +87,20 @@ class Settings:
             if self.background_style in valid_styles
             else "solid",
         )
+
+
+def _clean_favorites(raw: Any) -> Optional[List[Dict[str, str]]]:
+    """Keep only well-formed ``{"id": str}`` / ``{"sep": str}`` items (unknown ids are
+    dropped later, when the editor loads them)."""
+    if not isinstance(raw, list):
+        return None
+    out: List[Dict[str, str]] = []
+    for item in raw:
+        if isinstance(item, dict) and isinstance(item.get("sep"), str):
+            out.append({"sep": item["sep"][:60]})
+        elif isinstance(item, dict) and isinstance(item.get("id"), str):
+            out.append({"id": item["id"]})
+    return out
 
 
 DEFAULT_PRESETS: Dict[str, Dict[str, str]] = {

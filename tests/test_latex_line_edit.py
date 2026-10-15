@@ -283,8 +283,9 @@ def test_dialog_uses_the_field_and_popup_keys_do_not_close_it(qt_app):
 
     renderer.set_bridge_factory(FakeRaTeXBridge)
     try:
-        dialog = EquationDialog()
-        field = dialog._input
+        dialog = EquationDialog(mode="text")
+        field = dialog.text_field
+        dialog.set_mode("text")
         assert isinstance(field, LatexLineEdit)
         dialog.show()
         field.setFocus()

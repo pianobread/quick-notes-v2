@@ -20,14 +20,20 @@ from .structure import Item, Position, Slot, Structure
 
 OPERATOR_CHARS = set("+-−=<>≤≥≠≈≡±∓×÷·∙∗⋅,;:∈∉⊂⊃⊆⊇→←⇒⇔∧∨")
 OPERATOR_COMMANDS = set(symbols.BINARY_OR_RELATION) | {"mid", "colon"}
+#: completion names that are not LaTeX commands: they only stand for a template
+PSEUDO_COMMANDS = {"cbrt", "nroot"}
+#: words that become a root when typed without a backslash
+ROOT_WORDS = {"sqrt": r"\sqrt{}", "cbrt": r"\sqrt[3]{}"}
 OPENERS = {"(": ")", "[": "]"}
 CLOSERS = {")": "(", "]": "["}
-_PENDING_RE = re.compile(r"\\([A-Za-z]*)$")
+_PENDING_RE = re.compile(r"(?<!\\)\\([A-Za-z]*)$")
 
 # commands that become a structure with empty slots when completed
 STRUCTURE_TEMPLATES = {
     "frac": (r"\frac{}{}", len(r"\frac{")),
     "sqrt": (r"\sqrt{}", len(r"\sqrt{")),
+    "cbrt": (r"\sqrt[3]{}", len(r"\sqrt[3]{")),
+    "nroot": (r"\sqrt[]{}", len(r"\sqrt[")),
     "left": (r"\left(\right)", len(r"\left(")),
     "text": (r"\text{}", len(r"\text{")),
     "mathbf": (r"\mathbf{}", len(r"\mathbf{")),
@@ -197,6 +203,11 @@ def make_script(text: str, caret: int, st: Optional[Structure], op: str) -> Resu
     role = "superscript" if op == "^" else "subscript"
     pos = st.locate(caret)
     slot, idx = pos.slot, pos.idx
+    owner = slot.owner
+    if (owner is not None and owner.struct in ("supsub", "oplimits") and slot.role == "base"
+            and idx >= len(slot.items)):
+        # the caret sits between a base and its existing script(s): same as after the item
+        slot, idx = owner.parent, owner.parent.items.index(owner) + 1
     if idx > 0:
         prev = slot.items[idx - 1]
         if prev.struct in ("supsub", "oplimits"):
@@ -219,15 +230,22 @@ def _ws_len(text: str, at: int) -> int:
     return n
 
 
-def make_sqrt(text: str, caret: int) -> Optional[Edit]:
-    """Typing the word ``sqrt`` (not preceded by a letter or backslash)."""
-    if not text[:caret].endswith("sqrt"):
-        return None
-    start = caret - 4
-    if start > 0 and (text[start - 1].isalpha() or text[start - 1] == "\\"):
-        return None
-    new = text[:start] + "\\sqrt{}" + text[caret:]
-    return Edit(new, start + len("\\sqrt{"))
+def make_root_word(text: str, caret: int) -> Optional[Edit]:
+    """Typing the word ``sqrt`` / ``cbrt`` (not preceded by a letter or backslash)."""
+    for word, tpl in ROOT_WORDS.items():
+        if not text[:caret].endswith(word):
+            continue
+        start = caret - len(word)
+        if start > 0 and (text[start - 1].isalpha() or text[start - 1] == "\\"):
+            continue
+        inside = len(tpl) - 1 if "[3]" not in tpl else len(r"\sqrt[3]{")
+        if tpl == r"\sqrt{}":
+            inside = len(r"\sqrt{")
+        return Edit(text[:start] + tpl + text[caret:], start + inside)
+    return None
+
+
+make_sqrt = make_root_word      # older name
 
 
 def type_char(text: str, caret: int, ch: str, st: Optional[Structure]) -> Result:
@@ -235,7 +253,7 @@ def type_char(text: str, caret: int, ch: str, st: Optional[Structure]) -> Result
     if ch == " ":
         pend = pending_command(text, caret)
         if pend is not None and pend[0]:
-            if symbols.is_valid_command(pend[0]):
+            if symbols.is_valid_command(pend[0]) and pend[0] not in PSEUDO_COMMANDS:
                 return insert_plain(text, caret, " ")          # terminates the command
             cands = symbols.completions(pend[0], 1)
             if cands:
@@ -256,7 +274,7 @@ def type_char(text: str, caret: int, ch: str, st: Optional[Structure]) -> Result
             return e
         e = insert_plain(text, caret, ch)
         if ch == "t":
-            sq = make_sqrt(e.text, e.caret)
+            sq = make_root_word(e.text, e.caret)
             if sq is not None:
                 return sq
         return e
@@ -290,7 +308,14 @@ def _unwrap(st: Structure, owner: Item, slot: Slot) -> Edit:
         op = _script_op_start(text, slot)
         end = (slot.node.src or slot.content)[1]
         content = _slot_content_text(st, slot)
-        return Edit(text[:op] + content + text[end:], op)
+        cut = op
+        scripts = [s for s in owner.slots if s.role != "base"]
+        base = next((s for s in owner.slots if s.role == "base"), None)
+        if (len(scripts) == 1 and base is not None and not base.items
+                and not _slot_content_text(st, base).strip() and text[:op].endswith("{}")
+                and op - 2 >= owner.start):
+            cut = op - 2                  # `{}^{2}`: the empty base goes with its only script
+        return Edit(text[:cut] + content + text[end:], cut)
     if owner.struct == "radical":
         keep = [s for s in owner.slots if s.role == "radicand"] or owner.slots
     else:
@@ -331,6 +356,7 @@ def _remove_leaf(st: Structure, slot: Slot, it: Item, caret: int) -> Edit:
     # array cells / delimiters / plain groups legitimately have no braces of their own
     braceless = (slot.owner is not None
                  and slot.owner.struct not in ("array", "leftright", "group", "wrapper")
+                 and slot.role != "index"                       # ``[..]`` delimits a root index
                  and len(slot.items) == 1
                  and not (slot.content[0] > 0 and text[slot.content[0] - 1] == "{"))
     if braceless:
@@ -346,19 +372,28 @@ def backspace(text: str, caret: int, st: Optional[Structure]) -> Result:
         return Edit(text[:caret - 1] + text[caret:], caret - 1)
     pos = st.locate(caret)
     slot, idx = pos.slot, pos.idx
-    while idx > 0:
-        prev = slot.items[idx - 1]
-        if prev.is_struct and prev.slots:
-            if _all_empty(st, prev):
-                return _delete_item_range(text, prev.start, max(caret, prev.end))
-            inner = prev.slots[-1]
-            if inner.content[1] != caret:
-                return Move(inner.content[1])                 # step into the structure
-            # Brace-less script (``x^2``): the end of the argument *is* the
-            # caret, so there is nothing to step over -- edit inside instead.
-            slot, idx = inner, len(inner.items)
+    while True:
+        while idx > 0:
+            prev = slot.items[idx - 1]
+            if prev.is_struct and prev.slots:
+                if _all_empty(st, prev):
+                    return _delete_item_range(text, prev.start, max(caret, prev.end))
+                inner = prev.slots[-1]
+                if inner.content[1] != caret:
+                    return Move(inner.content[1])                 # step into the structure
+                # Brace-less script (``x^2``): the end of the argument *is* the
+                # caret, so there is nothing to step over -- edit inside instead.
+                slot, idx = inner, len(inner.items)
+                continue
+            return _remove_leaf(st, slot, prev, caret)
+        owner = slot.owner
+        if (owner is not None and owner.struct in ("supsub", "oplimits") and slot.role == "base"
+                and not slot.items):
+            # an empty base: Backspace acts on whatever precedes the whole script item
+            slot, idx = owner.parent, owner.parent.items.index(owner)
+            caret = owner.start
             continue
-        return _remove_leaf(st, slot, prev, caret)
+        break
     # at the start of a slot
     owner = slot.owner
     if owner is None:
@@ -375,6 +410,8 @@ def backspace(text: str, caret: int, st: Optional[Structure]) -> Result:
             return Move(owner.slots[i - 1].content[1])
         return Move(owner.start)
     if owner.struct == "radical" and slot.role == "index":
+        if not slot.items and not _slot_content_text(st, slot).strip():
+            return remove_root_index(st, owner)
         return Move(owner.start)
     if owner.struct in ("supsub", "oplimits"):
         return _unwrap(st, owner, slot)
@@ -415,3 +452,46 @@ def wrap_numerator(text: str, start: int, end: int) -> Edit:
     sel = text[start:end]
     new = text[:start] + "\\frac{" + sel + "}{}" + text[end:]
     return Edit(new, start + len("\\frac{") + len(sel) + len("}{"))
+
+
+# --------------------------------------------------------------------------
+# roots
+# --------------------------------------------------------------------------
+
+def remove_root_index(st: Structure, owner: Item) -> Edit:
+    """``\\sqrt[3]{x}`` -> ``\\sqrt{x}`` (caret at the start of the radicand)."""
+    text = st.text
+    index = next(s for s in owner.slots if s.role == "index")
+    rad = next(s for s in owner.slots if s.role == "radicand")
+    lo = (index.node.src or index.content)[0]
+    hi = (index.node.src or index.content)[1]
+    new = text[:lo] + text[hi:]
+    return Edit(new, rad.content[0] - (hi - lo))
+
+
+def add_root_index(st: Structure, owner: Item) -> Edit:
+    """``\\sqrt{x}`` -> ``\\sqrt[]{x}`` with the caret inside the new index."""
+    text = st.text
+    rad = next(s for s in owner.slots if s.role == "radicand")
+    at = (rad.node.src or rad.content)[0]
+    return Edit(text[:at] + "[]" + text[at:], at + 1)
+
+
+# --------------------------------------------------------------------------
+# new lines
+# --------------------------------------------------------------------------
+
+def make_newline(text: str, caret: int, st: Optional[Structure]) -> Edit:
+    """Enter: start a new line. Inside a nested slot the break goes after the
+    outermost structure so a fraction or a root is never torn apart."""
+    at = caret
+    if st is not None:
+        pos = st.locate(caret)
+        slot = pos.slot
+        item = None
+        while slot.owner is not None:
+            item = slot.owner
+            slot = item.parent
+        if item is not None:
+            at = item.end
+    return Edit(text[:at] + "\\\\" + text[at:], at + 2)

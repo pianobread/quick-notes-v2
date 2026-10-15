@@ -24,7 +24,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
-from equations.latex import is_representable_as_basic
 from equations.model import EquationResource
 from ui.equation_dialog import EquationDialog
 from ui.inline_images import InlineImageHandler, is_equation_name
@@ -39,6 +38,7 @@ class NoteEditor(QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
+    equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open: ...}
 
     # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600
@@ -65,6 +65,8 @@ class NoteEditor(QTextEdit):
         )
         self._accent_color = "#4c9ffe"
         self._dialog_stylesheet = ""
+        self._equation_theme: dict = {}
+        self._equation_prefs: dict = {}
         self.textChanged.connect(self.content_changed)
 
     # -- persistence helpers --------------------------------------------
@@ -604,32 +606,36 @@ class NoteEditor(QTextEdit):
         self.content_changed.emit()
 
     def open_equation_dialog(self) -> None:
-        """Open the basic equation insertion dialog (Ctrl+Shift+E)."""
+        """Open the equation editor for a new equation (Ctrl+Shift+E)."""
+        self._open_equation_dialog(initial_latex="", cursor_to_replace=None, mode=None)
+
+    def set_equation_theme(self, theme: dict) -> None:
+        """Colours the equation editor dialog uses so its fields match the app."""
+        self._equation_theme = dict(theme)
+
+    def set_equation_prefs(self, favorites, last_mode: str, palette_open: bool) -> None:
+        """Saved symbol-list favourites, last used mode and list visibility."""
+        self._equation_prefs = {"favorites": favorites, "last_mode": last_mode,
+                                "palette_open": palette_open}
+
+    def _on_equation_prefs(self, prefs: dict) -> None:
+        self._equation_prefs.update(prefs)
+        self.equation_prefs_changed.emit(dict(prefs))
+
+    def _open_equation_dialog(
+        self, initial_latex: str, cursor_to_replace: Optional[QTextCursor], mode: Optional[str]
+    ) -> None:
+        prefs = self._equation_prefs
         dialog = EquationDialog(
             self,
+            initial_text=initial_latex,
             foreground=self._equation_foreground,
             font_size=self._equation_font_size,
-        )
-        dialog.setStyleSheet(self._dialog_stylesheet)
-        if dialog.exec():
-            latex = dialog.equation_text()
-            if latex:
-                self.insert_equation(latex, editor="basic")
-
-    def open_advanced_equation_dialog(self) -> None:
-        """Open the advanced (structural, visual) equation insertion dialog."""
-        self._open_advanced_dialog(initial_latex="", cursor_to_replace=None)
-
-    def _open_advanced_dialog(
-        self, initial_latex: str, cursor_to_replace: Optional[QTextCursor]
-    ) -> None:
-        from ui.advanced_equation_dialog import AdvancedEquationDialog
-
-        dialog = AdvancedEquationDialog(
-            self,
-            initial_latex=initial_latex,
-            foreground=self._equation_foreground,
-            font_size=self._equation_font_size,
+            mode=mode or prefs.get("last_mode") or "visual",
+            theme=self._equation_theme,
+            favorite_items=prefs.get("favorites"),
+            palette_open=bool(prefs.get("palette_open", True)),
+            prefs_changed=self._on_equation_prefs,
         )
         dialog.setStyleSheet(self._dialog_stylesheet)
         if not dialog.exec():
@@ -638,9 +644,9 @@ class NoteEditor(QTextEdit):
         if not latex:
             return
         if cursor_to_replace is not None:
-            self._replace_equation_at_cursor(cursor_to_replace, latex, editor="advanced")
+            self._replace_equation_at_cursor(cursor_to_replace, latex, editor=dialog.editor_kind)
         else:
-            self.insert_equation(latex, editor="advanced")
+            self.insert_equation(latex, editor=dialog.editor_kind)
 
     # -- internal -----------------------------------------------------------
 
@@ -729,29 +735,10 @@ class NoteEditor(QTextEdit):
         super().mouseDoubleClickEvent(event)
 
     def _open_equation_editor_for(self, resource: EquationResource, cursor: QTextCursor) -> None:
-        """Reopen an existing equation in whichever editor it was made
-        with -- or, for equations with no recorded editor (older notes),
-        whichever editor can represent it without risking its structure
-        (implementation plan section 15, 16)."""
-        editor_kind = resource.editor
-        if editor_kind is None:
-            editor_kind = "basic" if is_representable_as_basic(resource.latex) else "advanced"
-
-        if editor_kind == "advanced":
-            self._open_advanced_dialog(resource.latex, cursor_to_replace=cursor)
-            return
-
-        dialog = EquationDialog(
-            self,
-            initial_text=resource.latex,
-            foreground=self._equation_foreground,
-            font_size=self._equation_font_size,
-        )
-        dialog.setStyleSheet(self._dialog_stylesheet)
-        if dialog.exec():
-            new_latex = dialog.equation_text()
-            if new_latex:
-                self._replace_equation_at_cursor(cursor, new_latex, editor="basic")
+        """Reopen an existing equation in the mode it was made with (equations from
+        older notes with no recorded mode open in the visual mode)."""
+        mode = {"basic": "text", "advanced": "visual"}.get(resource.editor or "", "visual")
+        self._open_equation_dialog(resource.latex, cursor_to_replace=cursor, mode=mode)
 
     # -- interactive checkboxes -------------------------------------------
 

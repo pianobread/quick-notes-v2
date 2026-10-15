@@ -24,10 +24,10 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple, Union
 
-from . import editing, symbols
+from . import editing, matrix, symbols
 from .editing import Edit, Move
 from .layout import LayoutDoc, parse_layout, remap_ranges
-from .structure import Position, Selection, Structure, build_structure
+from .structure import Position, Selection, Structure, build_structure, scan_line_breaks
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,41 @@ def _empty_cell_offsets(text: str, st: Structure) -> set:
     return out
 
 
+def _empty_line_offsets(text: str) -> set:
+    """Start offsets of empty lines (``a\\\\\\\\b``, a trailing ``\\\\``): the engine drops them."""
+    breaks = scan_line_breaks(text, 0, len(text))
+    if not breaks:
+        return set()
+    starts = [0] + [b[1] for b in breaks]
+    ends = [b[0] for b in breaks] + [len(text)]
+    return {a for a, b in zip(starts, ends) if not text[a:b].strip()}
+
+
+def _apply_edits(text: str, edits: List[Tuple[int, int, str]]) -> str:
+    pieces, last = [], 0
+    for a, b, repl in edits:
+        pieces.append(text[last:a])
+        pieces.append(repl)
+        last = b
+    pieces.append(text[last:])
+    return "".join(pieces)
+
+
+def _make_back(edits: List[Tuple[int, int, str]]):
+    """Map an offset of the render text back to the model text (monotonic)."""
+    def back(r: int) -> int:
+        shift = 0
+        for a, b, repl in edits:
+            start = a + shift
+            if r <= start:
+                break
+            if r < start + len(repl):
+                return a
+            shift += len(repl) - (b - a)
+        return r - shift
+    return back
+
+
 def _scan_array(text: str, start: int, end: int, out: set) -> None:
     depth, cell_start, i = 0, start, start
     while i <= end:
@@ -122,6 +157,7 @@ class EditorModel:
         self.listeners: List[Callable[[], None]] = []
         self.error: Optional[str] = None
         self.stale = False
+        self.pending = False           # a command still being typed is shown as plain text
         # last good state
         self.doc: Optional[LayoutDoc] = None
         self.structure: Optional[Structure] = None
@@ -137,40 +173,46 @@ class EditorModel:
         return parse_layout(self._provider(text))
 
     def _compute(self, text: str) -> Tuple[str, LayoutDoc, Structure]:
+        self.pending = False
+        try:
+            return self._compute_edits(text, [])
+        except Exception:  # noqa: BLE001 - maybe a command that is still being typed
+            sub = self._pending_edit(text)
+            if sub is None:
+                raise
+            result = self._compute_edits(text, [sub])
+            self.pending = True
+            return result
+
+    def _pending_edit(self, text: str) -> Optional[Tuple[int, int, str]]:
+        """``\\alp|`` is not valid LaTeX yet; show it as visible text instead of failing."""
+        pend = editing.pending_command(text, self.caret)
+        if pend is None:
+            return None
+        name, start = pend
+        repl = "\\text{\\textbackslash " + name + "}" if name else "\\text{\\textbackslash}"
+        return (start, start + 1 + len(name), repl)
+
+    def _compute_edits(self, text: str, pre: List[Tuple[int, int, str]]) -> Tuple[str, LayoutDoc, Structure]:
         if not text.strip():
             render = PLACEHOLDER
-            inserts = [0]
+            edits = [(0, 0, PLACEHOLDER)]
             raw_doc = self._layout(render)
         else:
-            raw_doc = self._layout(text)
+            raw_doc = self._layout(_apply_edits(text, pre))
+            if pre:
+                raw_doc = remap_ranges(raw_doc, _make_back(pre), text)
             probe = build_structure(raw_doc, text)
             inserts = sorted({s.content[0] for s in probe.slots
                               if not s.items and s.placeholder is None}
-                             | _empty_cell_offsets(text, probe))
-            if not inserts:
+                             | _empty_cell_offsets(text, probe)
+                             | _empty_line_offsets(text))
+            edits = sorted(pre + [(p, p, PLACEHOLDER) for p in inserts], key=lambda e: (e[0], e[1]))
+            if not inserts and not pre:
                 return text, raw_doc, probe
-            pieces, last = [], 0
-            for p in inserts:
-                pieces.append(text[last:p])
-                pieces.append(PLACEHOLDER)
-                last = p
-            pieces.append(text[last:])
-            render = "".join(pieces)
+            render = _apply_edits(text, edits)
             raw_doc = self._layout(render)
-        n = len(PLACEHOLDER)
-
-        def back(r: int) -> int:
-            shift = 0
-            for p in inserts:
-                start = p + shift
-                if r <= start:
-                    break
-                if r < start + n:
-                    return p
-                shift += n
-            return r - shift
-
-        doc = remap_ranges(raw_doc, back, text)
+        doc = remap_ranges(raw_doc, _make_back(edits), text)
         return render, doc, build_structure(doc, text)
 
     def _relayout(self) -> None:
@@ -221,6 +263,11 @@ class EditorModel:
     @property
     def has_layout(self) -> bool:
         return self.doc is not None
+
+    @property
+    def is_valid(self) -> bool:
+        """The text is non-empty, renders, and is not a half-typed command."""
+        return bool(self.text.strip()) and not self.stale and self.error is None and not self.pending
 
     # ------------------------------------------------------------- selection
     def _model_caret(self) -> int:
@@ -351,14 +398,18 @@ class EditorModel:
         if st is None:
             self.set_caret(0, extend)
             return
-        self.set_caret(st.locate(self.caret).slot.content[0], extend)
+        pos = st.locate(self.caret)
+        start = st.line_start(pos)
+        self.set_caret(start.offset if start is not None else pos.slot.content[0], extend)
 
     def end(self, extend: bool = False) -> None:
         st = self._fresh()
         if st is None:
             self.set_caret(len(self.text), extend)
             return
-        self.set_caret(st.locate(self.caret).slot.content[1], extend)
+        pos = st.locate(self.caret)
+        last = st.line_end(pos)
+        self.set_caret(last.offset if last is not None else pos.slot.content[1], extend)
 
     # --------------------------------------------------------------- history
     def _push(self, kind: str) -> None:
@@ -466,3 +517,179 @@ class EditorModel:
         if not cands or not (0 <= index < len(cands)):
             return False
         return self._apply(editing.complete_command(self.text, self.caret, cands[index][0]), "type")
+
+    # ------------------------------------------------------------ pending command
+    def pending_prefix(self) -> Optional[str]:
+        """Name typed after a lone backslash (``""`` for just ``\\``), None when not typing one."""
+        pend = self.pending_command()
+        return None if pend is None else pend[0]
+
+    # ----------------------------------------------------------------- snippets
+    def insert_snippet(self, latex: str, caret_in: Optional[int] = None) -> bool:
+        """Insert a ready-made piece of LaTeX at the caret (a symbol, ``\\frac{}{}`` ...).
+
+        ``caret_in`` is where the caret goes, as an offset into ``latex`` (default: the
+        end).  A command still being typed (``\\alp``) is replaced; a selection is either
+        replaced or -- when the snippet starts with an empty ``{}`` slot -- moved into it.
+        """
+        if not latex:
+            return False
+        text, caret = self.text, self.caret
+        r = self.selected_range()
+        selected = ""
+        if r is not None:
+            selected = text[r[0]:r[1]]
+            text, caret = text[:r[0]] + text[r[1]:], r[0]
+        else:
+            pend = editing.pending_command(text, caret)
+            if pend is not None:
+                text, caret = text[:pend[1]] + text[caret:], pend[1]
+        inner = len(latex) if caret_in is None else caret_in
+        if selected and caret_in is not None and latex[caret_in:caret_in + 1] == "}":
+            latex = latex[:caret_in] + selected + latex[caret_in:]
+            inner = caret_in + len(selected)
+            if latex[inner:inner + 2] == "}{":
+                inner += 2
+        tail = text[caret:]
+        if caret_in is None and latex[-1:].isalpha() and tail[:1].isalnum():
+            latex += " "
+            inner = len(latex)
+        new = text[:caret] + latex + tail
+        return self._apply(Edit(new, caret + inner), "snippet")
+
+    # ----------------------------------------------------------------- new lines
+    def newline(self) -> bool:
+        """Enter: a new matrix row inside a matrix, otherwise a new line."""
+        if self.has_selection():
+            self.delete_selection()
+        if self.matrix_context() is not None:
+            return self.matrix_enter()
+        return self._apply(editing.make_newline(self.text, self.caret, self._fresh()), "newline")
+
+    # ------------------------------------------------------------------ matrices
+    def _innermost(self, struct: str):
+        """Deepest slot owned by a ``struct`` item that contains the caret.
+
+        Looked up by source offset, not through :meth:`caret_position`: where a nested
+        slot ends exactly where its parent's does, the caret stop belongs to the parent.
+        """
+        st = self._fresh()
+        if st is None:
+            return None
+        best = None
+        for slot in st.slots:
+            o = slot.owner
+            if o is not None and o.struct == struct and slot.content[0] <= self.caret <= slot.content[1]:
+                if best is None or slot.depth > best.depth or (slot.depth == best.depth and slot.order > best.order):
+                    best = slot
+        return best
+
+    def matrix_context(self):
+        """The matrix around the caret as a :class:`MatrixContext`, or None."""
+        slot = self._innermost("array")
+        if slot is None:
+            return None
+        owner = slot.owner
+        mx = matrix.parse(self.text, owner.start, owner.end)
+        if mx is None:
+            return None
+        at = slot.content[0]
+        for r, row in enumerate(mx.rows):
+            for c, (a, b) in enumerate(row):
+                if a <= at <= b:
+                    return MatrixContext(mx, r, c, owner)
+        return None
+
+    def _cell_caret(self, ctx: "MatrixContext", row: int, col: int) -> int:
+        a, b = ctx.source.rows[row][col]
+        for slot in ctx.owner.slots:
+            if a <= slot.content[0] <= b:
+                return slot.content[0]
+        return a
+
+    def matrix_enter(self) -> bool:
+        ctx = self.matrix_context()
+        if ctx is None:
+            return False
+        if ctx.row + 1 < ctx.source.nrows and ctx.col < len(ctx.source.rows[ctx.row + 1]):
+            self.set_caret(self._cell_caret(ctx, ctx.row + 1, ctx.col))
+            return True
+        return self.matrix_op("add_row_below", keep_col=True)
+
+    def matrix_tab(self, direction: int) -> bool:
+        """Tab / Shift+Tab: next / previous cell (Tab in the last cell adds a row)."""
+        ctx = self.matrix_context()
+        if ctx is None:
+            return False
+        cells = [(r, c) for r, row in enumerate(ctx.source.rows) for c in range(len(row))]
+        i = cells.index((ctx.row, ctx.col)) + (1 if direction > 0 else -1)
+        if i < 0:
+            return False
+        if i >= len(cells):
+            return self.matrix_op("add_row_below")
+        r, c = cells[i]
+        self.set_caret(self._cell_caret(ctx, r, c))
+        return True
+
+    def matrix_op(self, op: str, env: Optional[str] = None, keep_col: bool = False) -> bool:
+        """Edit the matrix around the caret: ``add_row_below|above``, ``add_col_right|left``,
+        ``del_row``, ``del_col``, ``set_env``."""
+        ctx = self.matrix_context()
+        if ctx is None:
+            return False
+        mx, r, c = ctx.source, ctx.row, ctx.col
+        t = self.text
+        if op == "add_row_below":
+            new, caret = matrix.add_row(t, mx, r, after=True, col=c if keep_col else 0)
+        elif op == "add_row_above":
+            new, caret = matrix.add_row(t, mx, r, after=False, col=c if keep_col else 0)
+        elif op == "add_col_right":
+            new, caret = matrix.add_col(t, mx, c, after=True, row=r)
+        elif op == "add_col_left":
+            new, caret = matrix.add_col(t, mx, c, after=False, row=r)
+        elif op == "del_row":
+            res = matrix.del_row(t, mx, r, c)
+            if res is None:
+                return False
+            new, caret = res
+        elif op == "del_col":
+            res = matrix.del_col(t, mx, c, r)
+            if res is None:
+                return False
+            new, caret = res
+        elif op == "set_env" and env in matrix.MATRIX_ENVS and env != mx.env:
+            new, shift = matrix.set_env(t, mx, env)
+            caret = self.caret + shift if self.caret > mx.begin + len("\\begin{" + mx.env + "}") else self.caret
+        else:
+            return False
+        return self._apply(Edit(new, caret), "matrix")
+
+    # --------------------------------------------------------------------- roots
+    def root_context(self):
+        """The root (``\\sqrt``) around the caret, as ``(item, has_index)`` or None."""
+        slot = self._innermost("radical")
+        if slot is None:
+            return None
+        owner = slot.owner
+        return owner, any(x.role == "index" for x in owner.slots)
+
+    def toggle_root_index(self) -> bool:
+        ctx = self.root_context()
+        st = self._fresh()
+        if ctx is None or st is None:
+            return False
+        owner, has_index = ctx
+        res = editing.remove_root_index(st, owner) if has_index else editing.add_root_index(st, owner)
+        return self._apply(res, "root")
+
+
+@dataclass
+class MatrixContext:
+    source: "matrix.MatrixSource"
+    row: int
+    col: int
+    owner: object
+
+    @property
+    def env(self) -> str:
+        return self.source.env

@@ -65,6 +65,7 @@ class MainWindow(QWidget):
     settings_requested = Signal()
     hide_requested = Signal()
     content_edited = Signal(str)  # emits current HTML after a debounce
+    equation_prefs_changed = Signal(dict)  # symbol favourites / last mode / list visibility
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -149,6 +150,7 @@ class MainWindow(QWidget):
 
         self.editor = NoteEditor()
         self.editor.content_changed.connect(self._on_editor_changed)
+        self.editor.equation_prefs_changed.connect(self.equation_prefs_changed)
         self.toolbar = EditorToolbar(self.editor)
         editor_layout.addWidget(self.toolbar)
         editor_layout.addWidget(self.editor)
@@ -245,6 +247,9 @@ class MainWindow(QWidget):
         
         eq_color = settings.equation_color or fg
         self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
+        self.editor.set_equation_theme(theme)
+        self.editor.set_equation_prefs(settings.equation_favorites, settings.equation_last_mode,
+                                       settings.equation_palette_open)
         self.editor.set_accent_color(accent)
 
         self._apply_background_style(settings.background_style, bg)

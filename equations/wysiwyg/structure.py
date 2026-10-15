@@ -36,6 +36,50 @@ _LEAF_KINDS = {"glyph", "glyph-run", "kern", "rule", "path", "empty"}
 CARET_ASCENT = 0.73   # em, caret extent above/below the baseline of an empty line
 CARET_DESCENT = 0.23
 PLACEHOLDER_NODE = "phantom"
+# commands whose argument is plain text: the editor enters them like a slot
+TEXT_WRAPPERS = {"text", "font", "operatorname"}
+_WRAPPER_RE = re.compile(r"\\([A-Za-z]+)\*?\s*\{")
+
+
+def scan_line_breaks(text: str, start: int, end: int) -> List[Tuple[int, int]]:
+    """Source ranges of the top-level ``\\\\`` line breaks inside ``text[start:end]``.
+
+    Breaks inside braces or inside a ``\\begin ... \\end`` environment (matrix rows,
+    ``aligned``) are not line breaks of the enclosing equation.
+    """
+    out: List[Tuple[int, int]] = []
+    depth, env, i = 0, 0, start
+    while i < end:
+        c = text[i]
+        if c == "\\":
+            if text.startswith("\\\\", i):
+                if depth == 0 and env == 0:
+                    out.append((i, i + 2))
+                i += 2
+                continue
+            m = re.match(r"\\(begin|end)\b", text[i:end])
+            if m:
+                env += 1 if m.group(1) == "begin" else -1
+                i += m.end()
+                continue
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return out
+
+
+@dataclass(eq=False)
+class Line:
+    """One line of a slot that contains ``\\\\`` line breaks."""
+    top: float
+    bottom: float
+    left: float
+    baseline: float
+    placeholder: Optional[LayoutNode] = None
 
 
 @dataclass(eq=False)
@@ -47,6 +91,7 @@ class Slot:
     items: List["Item"] = field(default_factory=list)
     placeholder: Optional[LayoutNode] = None
     order: int = 0
+    lines: List["Line"] = field(default_factory=list)   # only for slots holding line breaks
 
     @property
     def depth(self) -> int:
@@ -80,6 +125,8 @@ class Item:
     x1: float = 0.0
     top: float = 0.0
     bottom: float = 0.0
+    is_break: bool = False                  # a ``\\\\`` line break (zero width)
+    line: int = 0                           # line index inside a slot with breaks
 
     @property
     def is_struct(self) -> bool:
@@ -98,6 +145,7 @@ class Position:
     top: float
     bottom: float
     order: int = 0
+    line: int = 0
 
 
 @dataclass
@@ -136,7 +184,14 @@ class _Builder:
         out: List[Item] = []
         if node.kind == "empty" and node.node in (None, "ordgroup", "leftright-inner", "array-cell", "styling"):
             return out                      # an empty group / argument: no items
+        if slot.role == "body" and slot.owner is not None and slot.owner.node is node:
+            for child in node.children:     # the body of a command wrapper: its content, not itself
+                self._flatten(child, slot, out)
+            return out
         if self._is_container(node, slot):
+            breaks = self._line_breaks(node, slot)
+            if breaks is not None:
+                return self._line_items(node, slot, breaks)
             for child in node.children:
                 self._flatten(child, slot, out)
         else:
@@ -145,6 +200,34 @@ class _Builder:
         if placeholder:
             slot.placeholder = placeholder[0].node
             out = [i for i in out if i not in placeholder]
+        return out
+
+    def _line_breaks(self, node: LayoutNode, slot: Slot) -> Optional[List[Tuple[int, int]]]:
+        """Top-level ``\\\\`` breaks of the root slot, when the engine laid them out as lines."""
+        if slot.owner is not None or node.kind != "vbox":
+            return None
+        br = scan_line_breaks(self.text, slot.content[0], slot.content[1])
+        if br and len(node.children) == len(br) + 1:
+            return br
+        return None
+
+    def _line_items(self, node: LayoutNode, slot: Slot, breaks: List[Tuple[int, int]]) -> List[Item]:
+        out: List[Item] = []
+        for i, child in enumerate(node.children):
+            mark = len(out)
+            self._flatten(child, slot, out)
+            fresh = out[mark:]
+            ph = [it for it in fresh if it.node.node == PLACEHOLDER_NODE and it.start == it.end]
+            line = Line(top=child.y, bottom=child.bottom, left=child.x, baseline=child.baseline,
+                        placeholder=ph[0].node if ph else None)
+            slot.lines.append(line)
+            out[mark:] = [it for it in fresh if it not in ph]
+            for it in out[mark:]:
+                it.line = i
+            if i < len(breaks):
+                out.append(Item(node=node, start=breaks[i][0], end=breaks[i][1], parent=slot,
+                                x0=child.right, x1=child.right, top=child.y, bottom=child.bottom,
+                                is_break=True, line=i))
         return out
 
     @staticmethod
@@ -184,7 +267,16 @@ class _Builder:
         out.append(self._struct_item(node, slot))
 
     def _glyph_run(self, node: LayoutNode, slot: Slot, out: List[Item]) -> None:
+        wrapper = self._text_wrapper(node, slot)
+        if wrapper is not None:
+            out.append(wrapper)
+            return
         gl = node.glyphs
+        if not any(g.src is not None and g.src[1] > g.src[0] for g in gl):
+            # no per-glyph source (``\mathbf{ab}``, a pending ``\\alp`` ...): one opaque atom
+            if node.src is not None and node.src[1] > node.src[0]:
+                out.append(self._atom(node, slot))
+            return
         for i, g in enumerate(gl):
             if g.src is None:
                 continue
@@ -194,6 +286,57 @@ class _Builder:
                       x0=x0, x1=x1, top=node.y, bottom=node.bottom)
             out.append(it)
 
+    def _text_wrapper(self, node: LayoutNode, slot: Slot) -> Optional[Item]:
+        """``\\text{..}``, ``\\mathbf{..}``, ``\\operatorname{..}``: a wrapper whose
+        braces the caret can be *inside* of (the engine only reports source for
+        some of the letters, so the rest are matched up by position)."""
+        if node.node not in TEXT_WRAPPERS or node.src is None:
+            return None
+        a, b = node.src
+        src = self.text[a:b]
+        m = _WRAPPER_RE.match(src)
+        if m is None or not src.endswith("}"):
+            return None
+        depth = 0
+        for k in range(m.end() - 1, len(src)):
+            depth += (src[k] == "{") - (src[k] == "}")
+            if depth == 0 and k != len(src) - 1:
+                return None                 # the first group closes early: not one wrapper
+        inner = (a + m.end(), b - 1)
+        inner_text = self.text[inner[0]:inner[1]]
+        if node.glyphs:
+            glyphs = [(g.char, g.x, g.src) for g in node.glyphs]
+        else:
+            glyphs = [(c.char, c.x, c.src) for c in node.walk() if c is not node and c.kind == "glyph"]
+        placeholder = next((c for c in node.walk()
+                            if c.node == PLACEHOLDER_NODE and c.src is not None and c.src[0] == c.src[1]), None)
+        if placeholder is not None:
+            glyphs = []
+        if any(g[2] is not None and g[2][1] > g[2][0] for g in glyphs):
+            spans = [g[2] if g[2] is not None and g[2][1] > g[2][0] else None for g in glyphs]
+        elif glyphs and len(glyphs) == len(inner_text) and not set(inner_text) & set("\\{}"):
+            spans = [(inner[0] + i, inner[0] + i + 1) for i in range(len(glyphs))]
+        elif glyphs and len(glyphs) == len(inner_text.replace(" ", "")) and not set(inner_text) & set("\\{}"):
+            idxs = [i for i, ch in enumerate(inner_text) if ch != " "]     # spaces are not glyphs
+            spans = [(inner[0] + i, inner[0] + i + 1) for i in idxs]
+        elif not glyphs and not inner_text.strip():
+            spans = []
+        else:
+            return None
+        it = Item(node=node, start=a, end=b, parent=slot, struct="wrapper",
+                  x0=node.x, x1=node.right, top=node.y, bottom=node.bottom)
+        body = Slot(node=node, content=inner, role="body", owner=it, order=len(self.slots))
+        self.slots.append(body)
+        for i, (g, span) in enumerate(zip(glyphs, spans)):
+            if span is None:
+                continue
+            x1 = glyphs[i + 1][1] if i + 1 < len(glyphs) else node.right
+            body.items.append(Item(node=node, start=span[0], end=span[1], parent=body,
+                                   x0=g[1], x1=x1, top=node.y, bottom=node.bottom))
+        body.placeholder = placeholder
+        it.slots = [body]
+        return it
+
     def _atom(self, node: LayoutNode, slot: Slot) -> Item:
         assert node.src is not None
         return Item(node=node, start=node.src[0], end=node.src[1], parent=slot,
@@ -201,6 +344,9 @@ class _Builder:
 
     def _struct_item(self, node: LayoutNode, slot: Slot) -> Item:
         assert node.src is not None
+        wrapper = self._text_wrapper(node, slot)
+        if wrapper is not None:
+            return wrapper
         it = Item(node=node, start=node.src[0], end=node.src[1], parent=slot,
                   x0=node.x, x1=node.right, top=node.y, bottom=node.bottom)
         specs = self._slot_specs(node)
@@ -217,6 +363,15 @@ class _Builder:
             return it
         it.struct = None
         return it
+
+    def _trim(self, rng: Range) -> Range:
+        """``rng`` without the whitespace around a matrix cell's content (an empty
+        cell stays at its start, where its placeholder goes)."""
+        a, b = rng
+        seg = self.text[a:b]
+        if not seg.strip():
+            return (a, a)
+        return (a + len(seg) - len(seg.lstrip()), b - (len(seg) - len(seg.rstrip())))
 
     def _slot_specs(self, node: LayoutNode):
         kind = node.kind
@@ -240,7 +395,7 @@ class _Builder:
             for c in kids:
                 cr = content_of(c)
                 if c.role == "cell" and cr is not None:
-                    specs.append(("cell", c, cr))
+                    specs.append(("cell", c, self._trim(cr)))
             return ("array", specs) if specs else None
         elif kind == "row" and node.node == "ordgroup":
             cr = node.content
@@ -255,8 +410,9 @@ class _Builder:
                 cr = content_of(c)
                 if cr is None:
                     continue
-                if c.role == "base" and c.kind in _LEAF_KINDS:
-                    continue            # a plain symbol as base: not a slot
+                if c.role == "base" and c.kind in _LEAF_KINDS and not (
+                        kind in ("supsub", "oplimits") and c.src is not None):
+                    continue            # a plain symbol as base of an accent: not a slot
                 specs.append((c.role, c, cr))
         if kind == "fraction" and len(specs) != 2:
             return None
@@ -320,7 +476,50 @@ class Structure:
             top, bottom = min(top, p.y), max(bottom, p.bottom)
         return left, right, top, bottom
 
+    def _make_line_position(self, s: Slot, idx: int) -> Position:
+        """Caret stop of a slot that holds ``\\\\`` line breaks: each line has its own
+        stops, the one after a break being the start of the next line."""
+        items = s.items
+        n = len(items)
+        idx = max(0, min(idx, n))
+        prev = items[idx - 1] if idx > 0 else None
+        nxt = items[idx] if idx < n else None
+        if prev is None:
+            line = 0
+        elif prev.is_break:
+            line = prev.line + 1
+        else:
+            line = prev.line
+        line = min(line, len(s.lines) - 1)
+        info = s.lines[line]
+        before = prev if prev is not None and not prev.is_break and prev.line == line else None
+        after = nxt if nxt is not None and not nxt.is_break and nxt.line == line else None
+        if before is not None and after is not None:
+            x = (before.x1 + after.x0) / 2.0
+        elif before is not None:
+            x = before.x1
+        elif after is not None:
+            x = after.x0
+        else:
+            x = info.placeholder.x if info.placeholder is not None else info.left
+        top = info.baseline - CARET_ASCENT
+        bottom = info.baseline + CARET_DESCENT
+        for it in items:
+            if it.line == line and not it.is_break:
+                top, bottom = min(top, it.top), max(bottom, it.bottom)
+        if info.placeholder is not None:
+            top, bottom = min(top, info.placeholder.y), max(bottom, info.placeholder.bottom)
+        if idx <= 0:
+            offset = s.content[0]
+        elif idx >= n:
+            offset = s.content[1]
+        else:
+            offset = items[idx - 1].end
+        return Position(slot=s, idx=idx, offset=offset, x=x, top=top, bottom=bottom, line=line)
+
     def _make_position(self, s: Slot, idx: int) -> Position:
+        if s.lines:
+            return self._make_line_position(s, idx)
         items = s.items
         n = len(items)
         left, right, top, bottom = self._slot_extent(s)
@@ -355,6 +554,9 @@ class Structure:
         dedup: List[Position] = []
         for p in seq:
             if dedup and dedup[-1].offset == p.offset and dedup[-1].slot is not p.slot:
+                prev_owner = dedup[-1].slot.owner
+                if prev_owner is not None and prev_owner.struct == "array" and p.slot.role == "inner":
+                    continue                # the last cell's end, not a caret as tall as the matrix
                 dedup[-1] = p
             elif dedup and dedup[-1].offset == p.offset and dedup[-1].slot is p.slot and dedup[-1].idx == p.idx:
                 continue
@@ -426,6 +628,11 @@ class Structure:
                  if (id(slot), i) in self._by_key]
         if not cands:
             return self.locate(slot.content[0])
+        if slot.lines:
+            def vdist(p: Position) -> float:
+                return max(p.top - y, 0.0, y - p.bottom)
+            best = min(vdist(p) for p in cands)
+            cands = [p for p in cands if vdist(p) <= best + 1e-9]
         return min(cands, key=lambda p: abs(p.x - x))
 
     # ---- selection ---------------------------------------------------------
@@ -462,6 +669,8 @@ class Structure:
         rects: List[List[float]] = []
         items = sel.slot.items[sel.lo:sel.hi]
         for it in items:
+            if it.is_break:
+                continue
             r = [it.x0, it.x1, it.top, it.bottom]
             if rects:
                 last = rects[-1]
@@ -479,11 +688,47 @@ class Structure:
         i = max(0, min(len(self.positions) - 1, pos.order + (1 if direction > 0 else -1)))
         return self.positions[i]
 
+    # ---- lines -------------------------------------------------------------
+    def line_container(self, pos: Position) -> Optional[Slot]:
+        """Innermost slot around ``pos`` that holds ``\\\\`` line breaks."""
+        for s in pos.slot.ancestors():
+            if s.lines:
+                return s
+        return None
+
+    @staticmethod
+    def line_of(pos: Position, container: Slot) -> int:
+        """Line of ``container`` that ``pos`` is on (also for nested slots)."""
+        if pos.slot is container:
+            return pos.line
+        s = pos.slot
+        while s.owner is not None and s.owner.parent is not container:
+            s = s.owner.parent
+        return s.owner.line if s.owner is not None else 0
+
+    def line_start(self, pos: Position) -> Optional[Position]:
+        s = pos.slot
+        if not s.lines:
+            return None
+        cands = [self._by_key[(id(s), i)] for i in range(len(s.items) + 1) if (id(s), i) in self._by_key]
+        cands = [p for p in cands if p.line == pos.line]
+        return min(cands, key=lambda p: p.idx) if cands else None
+
+    def line_end(self, pos: Position) -> Optional[Position]:
+        s = pos.slot
+        if not s.lines:
+            return None
+        cands = [self._by_key[(id(s), i)] for i in range(len(s.items) + 1) if (id(s), i) in self._by_key]
+        cands = [p for p in cands if p.line == pos.line]
+        return max(cands, key=lambda p: p.idx) if cands else None
+
     def vertical(self, pos: Position, direction: int) -> Optional[Position]:
         """Nearest caret stop above (``direction < 0``) or below (> 0)."""
         mid = (pos.top + pos.bottom) / 2.0
         height = max(pos.bottom - pos.top, 0.2)
         best, best_cost = None, None
+        container = self.line_container(pos)
+        cur_line = self.line_of(pos, container) if container is not None else 0
         # Positions of the slot we are in (and of its enclosing slots) span this
         # caret vertically; "up/down" means into a *different*, nested or
         # neighbouring slot, never out to the surrounding row.
@@ -491,6 +736,9 @@ class Structure:
         for p in self.positions:
             if id(p.slot) in enclosing:
                 continue
+            if container is not None:
+                if container not in p.slot.ancestors() or self.line_of(p, container) != cur_line:
+                    continue                # stay on this line: other lines are handled below
             pm = (p.top + p.bottom) / 2.0
             dy = pm - mid
             if direction < 0 and dy > -0.3 * height:
@@ -500,7 +748,13 @@ class Structure:
             cost = abs(p.x - pos.x) * 2.0 + abs(dy)
             if best_cost is None or cost < best_cost:
                 best, best_cost = p, cost
-        return best
+        if best is not None or container is None:
+            return best
+        target = cur_line + (1 if direction > 0 else -1)
+        if not 0 <= target < len(container.lines):
+            return None
+        cands = [p for p in self.positions if p.slot is container and p.line == target]
+        return min(cands, key=lambda p: abs(p.x - pos.x)) if cands else None
 
     # ---- text helpers ------------------------------------------------------
     def item_text(self, it: Item) -> str:

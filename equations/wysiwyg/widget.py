@@ -18,12 +18,14 @@ from __future__ import annotations
 import logging
 from typing import Callable, List, Optional, Tuple
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QKeyEvent, QPainter,
                            QPen, QInputMethodEvent)
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QSizePolicy, QWidget
 
 from .. import renderer
+from . import catalog, favorites as favorites_mod, matrix as matrix_mod
+from .icons import entry_icon
 from ..resources import POINTS_TO_PIXELS, REFERENCE_EM, VectorEquation, _REFERENCE_PADDING, equation_vector
 from .model import EditorModel
 
@@ -39,6 +41,25 @@ def default_layout_provider(latex: str):
     """Real engine: JSON box tree at the reference size used by ``equation_vector``."""
     return renderer.render_layout(latex, display_mode=True,
                                   font_size=REFERENCE_EM, padding=_REFERENCE_PADDING)
+
+
+class _CompletionPopup(QListWidget):
+    """The list that opens under the caret while a ``\\command`` is being typed.
+
+    A tool-tip style window never takes focus, so typing keeps going into the
+    editor; the editor drives the selection with Up/Down and accepts with Tab/Enter.
+    """
+    clicked_row = Signal(int)
+
+    def __init__(self, owner: QWidget):
+        super().__init__(owner)
+        self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setIconSize(QSize(38, 24))
+        self.setUniformItemSizes(True)
+        self.itemClicked.connect(lambda it: self.clicked_row.emit(self.row(it)))
 
 
 class WysiwygEquationEditor(QWidget):
@@ -64,7 +85,12 @@ class WysiwygEquationEditor(QWidget):
         self._placeholder_color = QColor(self._text_color)
         self._placeholder_color.setAlpha(110)
         self._background: Optional[QColor] = None
+        self._border_color = QColor(128, 128, 128, 120)
+        self._accent_color = QColor(80, 140, 230)
         self._font_pt = float(font_point_size)
+        self._favorite_ids: List[str] = favorites_mod.ids(favorites_mod.default())
+        self._popup: Optional[_CompletionPopup] = None
+        self._popup_key: tuple = ()
 
         self._provider = layout_provider or default_layout_provider
         self._model = EditorModel(self._provider, latex)
@@ -118,6 +144,29 @@ class WysiwygEquationEditor(QWidget):
     def set_background_color(self, color) -> None:
         self._background = QColor(color) if color is not None else None
         self.update()
+
+    def set_frame_colors(self, background, border, accent) -> None:
+        """Fill and outline like the app's text fields (``accent`` outlines it while focused)."""
+        self._background = QColor(background)
+        self._border_color = QColor(border)
+        self._accent_color = QColor(accent)
+        self.update()
+
+    def set_favorites(self, items) -> None:
+        """The user's favourites (list of ``{"id"|"sep"}``): they head the ``\\`` list."""
+        self._favorite_ids = favorites_mod.ids(favorites_mod.normalize(items))
+
+    # -- inserting things from lists / menus
+    def insert_entry(self, entry: "catalog.Entry") -> bool:
+        ok = self._model.insert_snippet(entry.latex, entry.caret)
+        self.setFocus(Qt.OtherFocusReason)
+        return ok
+
+    def insert_matrix(self, env: str, rows: int, cols: int) -> bool:
+        src, at = matrix_mod.template(env, rows, cols)
+        ok = self._model.insert_snippet(src, at)
+        self.setFocus(Qt.OtherFocusReason)
+        return ok
 
     def font_point_size(self) -> float:
         return self._font_pt
@@ -212,6 +261,7 @@ class WysiwygEquationEditor(QWidget):
             self._blink.start()
         self.updateGeometry()
         self.update()
+        self._refresh_popup()
         self.caretMoved.emit()
         self.setInputMethodHints(Qt.ImhNone)
         QGuiApplication.inputMethod().update(Qt.ImCursorRectangle)
@@ -229,6 +279,8 @@ class WysiwygEquationEditor(QWidget):
     def focusOutEvent(self, e) -> None:  # noqa: N802
         self._blink.stop()
         self._caret_on = False
+        if e.reason() != Qt.PopupFocusReason:
+            self._hide_popup()
         super().focusOutEvent(e)
         self.update()
         if e.reason() not in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason):
@@ -240,7 +292,9 @@ class WysiwygEquationEditor(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         if self._background is not None:
-            p.fillRect(self.rect(), self._background)
+            p.setPen(QPen(self._accent_color if self.hasFocus() else self._border_color, 1))
+            p.setBrush(self._background)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
         vec = self._vector()
         if vec is None:
             self._paint_fallback(p)
@@ -253,7 +307,6 @@ class WysiwygEquationEditor(QWidget):
             self._paint_placeholders(p)
         if self.hasFocus() and self._caret_on and not self._model.has_selection():
             self._paint_caret(p)
-        self._paint_completions(p)
         if self._model.stale:
             self._paint_error_mark(p)
         p.end()
@@ -294,44 +347,64 @@ class WysiwygEquationEditor(QWidget):
         p.drawLine(QPointF(_MARGIN, y), QPointF(self.width() - _MARGIN, y))
 
     # -- completion list --------------------------------------------------
-    def completion_candidates(self) -> List[Tuple[str, str]]:
+    def completion_entries(self) -> List["catalog.Entry"]:
+        """What the ``\\`` list shows: favourites first, narrowed by what was typed."""
         if self._completion_dismissed:
             return []
-        return self._model.completion_candidates()
+        prefix = self._model.pending_prefix()
+        if prefix is None:
+            return []
+        return catalog.search(prefix, self._favorite_ids, limit=40, substring=False)
+
+    def completion_candidates(self) -> List[Tuple[str, str]]:
+        return [(e.command or e.latex.lstrip("\\"), e.label) for e in self.completion_entries()]
 
     def completion_rect(self) -> Optional[QRectF]:
-        cands = self.completion_candidates()
         r = self.caret_rect_px()
-        if not cands or r is None:
+        entries = self.completion_entries()
+        if not entries or r is None:
             return None
-        row = max(20.0, QFontMetricsF(self.font()).height() + 6)
-        w, h = 170.0, row * len(cands) + 4
-        x = min(max(2.0, r.left()), max(2.0, self.width() - w - 2))
-        y = r.bottom() + 4
-        if y + h > self.height() and r.top() - h - 4 >= 0:
-            y = r.top() - h - 4
-        return QRectF(x, y, w, h)
+        rows = min(len(entries), 9)
+        return QRectF(max(2.0, r.left()), r.bottom() + 4, 280.0, rows * 30.0 + 4)
 
-    def _paint_completions(self, p: QPainter) -> None:
-        box = self.completion_rect()
-        if box is None:
+    def _refresh_popup(self) -> None:
+        entries = self.completion_entries()
+        if not entries or not self.hasFocus() or self.caret_rect_px() is None:
+            self._hide_popup()
             return
-        cands = self.completion_candidates()
-        pal = self.palette()
-        p.setPen(QPen(pal.mid().color()))
-        p.setBrush(pal.base().color())
-        p.drawRoundedRect(box, 4, 4)
-        row = (box.height() - 4) / len(cands)
-        p.setFont(self.font())
-        for i, (name, preview) in enumerate(cands):
-            rr = QRectF(box.left() + 2, box.top() + 2 + i * row, box.width() - 4, row)
-            if i == self._completion_index:
-                p.fillRect(rr, pal.highlight().color())
-                p.setPen(pal.highlightedText().color())
-            else:
-                p.setPen(pal.text().color())
-            p.drawText(rr.adjusted(6, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, "\\" + name)
-            p.drawText(rr.adjusted(6, 0, -8, 0), Qt.AlignVCenter | Qt.AlignRight, preview)
+        key = tuple(e.id for e in entries)
+        if self._popup is None:
+            self._popup = _CompletionPopup(self)
+            self._popup.clicked_row.connect(self._accept_row)
+        pop = self._popup
+        if key != self._popup_key:
+            self._popup_key = key
+            pop.clear()
+            dpr = self.devicePixelRatioF()
+            for e in entries:
+                text = f"{e.command and chr(92) + e.command or e.latex}    {e.label}"
+                item = QListWidgetItem(entry_icon(e, self._text_color, QSize(38, 24), dpr), text)
+                item.setSizeHint(QSize(260, 30))
+                pop.addItem(item)
+            self._completion_index = 0
+        self._completion_index = max(0, min(self._completion_index, len(entries) - 1))
+        pop.setCurrentRow(self._completion_index)
+        rect = self.completion_rect()
+        pop.resize(int(rect.width()), int(rect.height()))
+        pop.move(self.mapToGlobal(QPoint(int(rect.left()), int(rect.top()))))
+        if not pop.isVisible():
+            pop.show()
+
+    def _hide_popup(self) -> None:
+        self._popup_key = ()
+        if self._popup is not None and self._popup.isVisible():
+            self._popup.hide()
+
+    def _accept_row(self, row: int) -> None:
+        entries = self.completion_entries()
+        if 0 <= row < len(entries):
+            self._hide_popup()
+            self.insert_entry(entries[row])
 
     # ------------------------------------------------------------------ mouse
     def mousePressEvent(self, e) -> None:  # noqa: N802
@@ -359,7 +432,8 @@ class WysiwygEquationEditor(QWidget):
     # --------------------------------------------------------------- keyboard
     def event(self, e) -> bool:
         # Tab is ours while a completion list is open.
-        if e.type() == e.Type.KeyPress and e.key() == Qt.Key_Tab and self.completion_candidates():
+        if e.type() == e.Type.KeyPress and e.key() in (Qt.Key_Tab, Qt.Key_Backtab) and (
+                self.completion_entries() or self._model.matrix_context() is not None):
             self.keyPressEvent(e)
             return True
         return super().event(e)
@@ -369,7 +443,7 @@ class WysiwygEquationEditor(QWidget):
         key, mods = e.key(), e.modifiers()
         shift = bool(mods & Qt.ShiftModifier)
         ctrl = bool(mods & (Qt.ControlModifier | Qt.MetaModifier))
-        cands = self.completion_candidates()
+        cands = self.completion_entries()
 
         if ctrl:
             if key == Qt.Key_A:
@@ -387,6 +461,8 @@ class WysiwygEquationEditor(QWidget):
                 self._paste()
             elif key in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End):
                 self._navigate(key, shift)
+            elif key in (Qt.Key_Return, Qt.Key_Enter):
+                self.editingFinished.emit()             # Ctrl+Enter: done
             else:
                 e.ignore()
             return
@@ -397,7 +473,8 @@ class WysiwygEquationEditor(QWidget):
             if cands:
                 n = len(cands)
                 self._completion_index = (self._completion_index + (1 if key == Qt.Key_Down else -1)) % n
-                self.update()
+                if self._popup is not None:
+                    self._popup.setCurrentRow(self._completion_index)
             elif not m.move_vertical(-1 if key == Qt.Key_Up else 1, shift):
                 e.ignore()
         elif key == Qt.Key_Backspace:
@@ -406,14 +483,19 @@ class WysiwygEquationEditor(QWidget):
             m.delete()
         elif key in (Qt.Key_Return, Qt.Key_Enter):
             if cands:
-                m.accept_completion(self._completion_index)
+                self._accept_row(self._completion_index)
             else:
-                self.editingFinished.emit()
+                m.newline()                             # Enter: a new line (Ctrl+Enter finishes)
         elif key == Qt.Key_Tab and cands:
-            m.accept_completion(self._completion_index)
+            self._accept_row(self._completion_index)
+        elif key in (Qt.Key_Tab, Qt.Key_Backtab):
+            if not m.matrix_tab(-1 if (key == Qt.Key_Backtab or shift) else 1):
+                e.ignore()
+                return
         elif key == Qt.Key_Escape:
             if cands:
                 self._completion_dismissed = True
+                self._hide_popup()
                 self.update()
             else:
                 self.cancelled.emit()

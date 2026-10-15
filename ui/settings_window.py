@@ -498,4 +498,7 @@ class SettingsWindow(QDialog):
             appearance_mode=self._appearance.currentText(),
             background_style=self._bg_style.currentText(),
             custom_presets=self._custom_presets,
+            equation_favorites=self._base_settings.equation_favorites,
+            equation_last_mode=self._base_settings.equation_last_mode,
+            equation_palette_open=self._base_settings.equation_palette_open,
         ).clamped()

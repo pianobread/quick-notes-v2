@@ -5,6 +5,8 @@ only knows about the layer(s) directly below it (spec section 11).
 """
 from __future__ import annotations
 
+import dataclasses
+
 import json
 import logging
 import re
@@ -80,6 +82,7 @@ class QuickNotesApp:
         self.window.settings_requested.connect(self.open_settings)
         self.window.hide_requested.connect(self.hide_window)
         self.window.content_edited.connect(self.save_current_note)
+        self.window.equation_prefs_changed.connect(self.save_equation_prefs)
 
         self.tray.show_requested.connect(self.show_window)
         self.tray.new_note_requested.connect(self.create_new_note)
@@ -388,6 +391,21 @@ class QuickNotesApp:
             self.settings = new_settings
             self.window.apply_settings(new_settings)
             self._apply_shortcut_bindings()
+
+    def save_equation_prefs(self, prefs: dict) -> None:
+        """Remember symbol-list favourites, the last editor mode and list visibility."""
+        mapping = {"favorites": "equation_favorites", "last_mode": "equation_last_mode",
+                   "palette_open": "equation_palette_open"}
+        changes = {mapping[k]: v for k, v in prefs.items() if k in mapping}
+        if not changes:
+            return
+        try:
+            new_settings = dataclasses.replace(self.settings, **changes).clamped()
+            self.settings_manager.save(new_settings)
+        except Exception:  # noqa: BLE001 - never lose an edit over a preference
+            logger.exception("Could not save the equation editor preferences")
+            return
+        self.settings = new_settings
 
     # -- lifecycle ------------------------------------------------------
 

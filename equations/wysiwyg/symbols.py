@@ -57,7 +57,7 @@ BIG_OPERATORS = set(_BIGOPS)
 SYMBOLS = {**_GREEK, **_OPERATORS, **_RELATIONS, **_ARROWS, **_MISC, **_BIGOPS, **_FUNCTIONS}
 
 #: structural commands the editor itself understands (not "symbols")
-STRUCTURAL = {"frac": "⁄", "sqrt": "√", "left": "(", "right": ")", "text": "T",
+STRUCTURAL = {"frac": "⁄", "sqrt": "√", "cbrt": "∛", "nroot": "ⁿ√", "left": "(", "right": ")", "text": "T",
               "mathbf": "B", "mathrm": "R", "mathbb": "ℝ", "mathcal": "𝒞",
               "hat": "x̂", "vec": "x⃗", "bar": "x̄", "overline": "x̅"}
 

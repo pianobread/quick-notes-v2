@@ -89,7 +89,7 @@ def test_escape_and_enter_signals(make_widget):
     done, cancelled = [], []
     w.editingFinished.connect(lambda: done.append(1))
     w.cancelled.connect(lambda: cancelled.append(1))
-    QTest.keyClick(w, Qt.Key_Return)
+    QTest.keyClick(w, Qt.Key_Return, Qt.ControlModifier)      # Ctrl+Enter finishes; Enter is a new line
     QTest.keyClick(w, Qt.Key_Escape)
     assert done and cancelled
 

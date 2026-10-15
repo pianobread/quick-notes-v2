@@ -1,0 +1,432 @@
+"""The symbol list of the equation editor.
+
+``FlowList`` is a wrapping grid of symbol cells with full-width, named section
+headers ("separators").  Two of them make up the ``SymbolPalette``:
+
+* **Favorites** -- the user's own list.  Drag symbols into it from the big list,
+  drag cells to re-order them, double-click a section header to rename it, use
+  the right-click menu (or Delete) to remove things and "+ Section" to add a
+  separator you can type a name into.
+* **All symbols** -- the whole catalogue by category, with a search box.  Cells
+  can be dragged from here into the favorites.
+
+Clicking a cell asks the editor to insert it (``insertRequested``).
+"""
+from __future__ import annotations
+
+import json
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
+    QVBoxLayout, QWidget,
+)
+
+from equations.wysiwyg import catalog, favorites
+from equations.wysiwyg.icons import draw_entry
+
+MIME = "application/x-quicknotes-symbol"
+CELL_W, CELL_H, GAP, PAD, HEADER_H = 40, 34, 2, 4, 24
+
+
+class FlowList(QWidget):
+    activated = Signal(object)       # catalog.Entry
+    changed = Signal()               # the (editable) list was modified
+
+    def __init__(self, items: List[Dict[str, str]], editable: bool, parent=None):
+        super().__init__(parent)
+        self._items = list(items)
+        self._editable = editable
+        self._rects: List[QRect] = []
+        self._hover = -1
+        self._press: Optional[QPoint] = None
+        self._press_index = -1
+        self._drop_at = -1
+        self._editor: Optional[QLineEdit] = None
+        self._fg = QColor("#dddddd")
+        self._bg = QColor("#1e1e1e")
+        self._accent = QColor("#4c9ffe")
+        self._hover_bg = QColor(255, 255, 255, 30)
+        self.setMouseTracking(True)
+        self.setAcceptDrops(editable)
+        self.setFocusPolicy(Qt.StrongFocus if editable else Qt.NoFocus)
+        self._relayout()
+
+    # ---- data ---------------------------------------------------------------
+    def items(self) -> List[Dict[str, str]]:
+        return [dict(i) for i in self._items]
+
+    def set_items(self, items: List[Dict[str, str]]) -> None:
+        self._items = list(items)
+        self._hover = -1
+        self._relayout()
+        self.update()
+
+    def set_colors(self, fg, bg, accent, hover) -> None:
+        self._fg, self._bg, self._accent, self._hover_bg = QColor(fg), QColor(bg), QColor(accent), QColor(hover)
+        self.update()
+
+    def _entry(self, index: int):
+        if 0 <= index < len(self._items) and "id" in self._items[index]:
+            return catalog.get(self._items[index]["id"])
+        return None
+
+    # ---- layout -------------------------------------------------------------
+    def _compute(self, width: int):
+        rects, x, y, row_open = [], PAD, PAD, False
+        usable = max(width - PAD, CELL_W + PAD)
+        for item in self._items:
+            if "sep" in item:
+                if row_open:
+                    y += CELL_H + GAP
+                    row_open = False
+                x = PAD
+                rects.append(QRect(PAD, y, usable - PAD, HEADER_H))
+                y += HEADER_H + GAP
+                continue
+            if x + CELL_W > usable and row_open:
+                x, y = PAD, y + CELL_H + GAP
+            rects.append(QRect(x, y, CELL_W, CELL_H))
+            x += CELL_W + GAP
+            row_open = True
+        if row_open:
+            y += CELL_H + GAP
+        return rects, y + PAD
+
+    def _relayout(self) -> None:
+        self._rects, height = self._compute(max(self.width(), 200))
+        self.setMinimumHeight(height)
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        self._relayout()
+        super().resizeEvent(e)
+
+    def sizeHint(self) -> QSize:
+        return QSize(220, self._compute(220)[1])
+
+    def _index_at(self, pos: QPoint) -> int:
+        for i, r in enumerate(self._rects):
+            if r.contains(pos):
+                return i
+        return -1
+
+    def _drop_index(self, pos: QPoint) -> int:
+        """Item index a drop at ``pos`` should go *before* (len == at the end)."""
+        best, best_d = len(self._items), None
+        for i, r in enumerate(self._rects):
+            if r.contains(pos):
+                after = (pos.x() > r.center().x()) if "id" in self._items[i] else (pos.y() > r.center().y())
+                return i + 1 if after else i
+            cx, cy = r.center().x(), r.center().y()
+            d = (cx - pos.x()) ** 2 + ((cy - pos.y()) * 2) ** 2
+            if best_d is None or d < best_d:
+                best_d, best = d, (i + 1 if (pos.y() > r.bottom() or (pos.y() >= r.top() and pos.x() > cx)) else i)
+        return best
+
+    # ---- painting -----------------------------------------------------------
+    def paintEvent(self, e) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        clip = e.rect()
+        for i, (item, r) in enumerate(zip(self._items, self._rects)):
+            if not r.intersects(clip):
+                continue
+            if "sep" in item:
+                self._paint_header(p, r, item["sep"])
+                continue
+            if i == self._hover:
+                p.setPen(Qt.NoPen)
+                p.setBrush(self._hover_bg)
+                p.drawRoundedRect(r, 5, 5)
+            entry = catalog.get(item["id"])
+            if entry is not None:
+                draw_entry(p, QRectF(r), entry, self._fg)
+        if self._drop_at >= 0:
+            self._paint_drop(p)
+        if self._editable and not self._items:
+            p.setPen(self._fg)
+            p.drawText(self.rect().adjusted(8, 8, -8, -8), Qt.AlignTop | Qt.TextWordWrap,
+                       "Drag symbols here from the list below.")
+        p.end()
+
+    def _paint_header(self, p: QPainter, r: QRect, text: str) -> None:
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        f.setBold(True)
+        p.setFont(f)
+        c = QColor(self._fg)
+        c.setAlpha(170)
+        p.setPen(c)
+        label = text or ("(unnamed)" if self._editable else "")
+        p.drawText(r.adjusted(2, 0, 0, -2), Qt.AlignLeft | Qt.AlignBottom, label)
+        w = QFontMetrics(f).horizontalAdvance(label) + 10
+        line = QColor(self._fg)
+        line.setAlpha(50)
+        p.setPen(QPen(line, 1))
+        y = r.bottom() - 6
+        p.drawLine(r.left() + w, y, r.right(), y)
+
+    def _paint_drop(self, p: QPainter) -> None:
+        i = self._drop_at
+        p.setPen(QPen(self._accent, 2))
+        if i < len(self._rects) and "id" in self._items[i]:
+            r = self._rects[i]
+            p.drawLine(r.left() - 1, r.top() + 2, r.left() - 1, r.bottom() - 2)
+        elif i > 0 and i - 1 < len(self._rects) and "id" in self._items[i - 1]:
+            r = self._rects[i - 1]
+            p.drawLine(r.right() + 1, r.top() + 2, r.right() + 1, r.bottom() - 2)
+        else:
+            r = self._rects[i] if i < len(self._rects) else (self._rects[-1] if self._rects else QRect(PAD, PAD, 1, 1))
+            y = r.top() - 1 if i < len(self._rects) else r.bottom() + 1
+            p.drawLine(PAD, y, self.width() - PAD, y)
+
+    # ---- mouse --------------------------------------------------------------
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        pos = e.position().toPoint()
+        if self._press is not None and (e.buttons() & Qt.LeftButton) and \
+                (pos - self._press).manhattanLength() > 8 and self._press_index >= 0:
+            self._start_drag(self._press_index)
+            self._press = None
+            return
+        i = self._index_at(pos)
+        if i != self._hover:
+            self._hover = i if "id" in (self._items[i] if i >= 0 else {}) else -1
+            self.update()
+
+    def leaveEvent(self, e) -> None:  # noqa: N802
+        self._hover = -1
+        self.update()
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == Qt.LeftButton:
+            self._press = e.position().toPoint()
+            self._press_index = self._index_at(self._press)
+            self.setFocus(Qt.MouseFocusReason)
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        if e.button() == Qt.LeftButton and self._press is not None:
+            entry = self._entry(self._press_index)
+            if entry is not None and self._index_at(e.position().toPoint()) == self._press_index:
+                self.activated.emit(entry)
+        self._press = None
+
+    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+        i = self._index_at(e.position().toPoint())
+        if self._editable and 0 <= i < len(self._items) and "sep" in self._items[i]:
+            self.rename(i)
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if self._editable and e.key() == Qt.Key_Delete and self._hover >= 0:
+            self.remove(self._hover)
+            return
+        super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e) -> None:  # noqa: N802
+        if not self._editable:
+            return
+        i = self._index_at(e.pos())
+        menu = QMenu(self)
+        if i >= 0 and "sep" in self._items[i]:
+            menu.addAction("Rename section", lambda: self.rename(i))
+            menu.addAction("Remove section", lambda: self.remove(i))
+        elif i >= 0:
+            menu.addAction("Remove from favorites", lambda: self.remove(i))
+        at = i if i >= 0 else len(self._items)
+        menu.addAction("Add section here", lambda: self.add_separator(at))
+        menu.exec(e.globalPos())
+
+    # ---- editing ------------------------------------------------------------
+    def _commit(self, items: List[Dict[str, str]]) -> None:
+        self.set_items(items)
+        self.changed.emit()
+
+    def remove(self, index: int) -> None:
+        if 0 <= index < len(self._items):
+            self._commit(favorites.remove(self._items, index))
+
+    def add_separator(self, index: Optional[int] = None) -> None:
+        at = len(self._items) if index is None else index
+        self._commit(favorites.insert(self._items, at, {"sep": "New section"}))
+        self.rename(at)
+
+    def rename(self, index: int) -> None:
+        if self._editor is not None:
+            self._editor.deleteLater()
+        r = self._rects[index]
+        ed = QLineEdit(self._items[index]["sep"], self)
+        ed.setGeometry(r.adjusted(0, 0, 0, 0))
+        ed.selectAll()
+
+        def done() -> None:
+            if self._editor is not ed:
+                return
+            self._editor = None
+            text = ed.text().strip()
+            ed.deleteLater()
+            if 0 <= index < len(self._items) and "sep" in self._items[index]:
+                items = self.items()
+                items[index] = {"sep": text[:60]}
+                self._commit(items)
+
+        ed.editingFinished.connect(done)
+        ed.show()
+        ed.setFocus()
+        self._editor = ed
+
+    # ---- drag and drop --------------------------------------------------------
+    def _start_drag(self, index: int) -> None:
+        item = self._items[index]
+        mime = QMimeData()
+        payload = dict(item)
+        if self._editable:
+            payload["from"] = index
+        mime.setData(MIME, json.dumps(payload).encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        r = self._rects[index]
+        pm = QPixmap(r.size() * self.devicePixelRatioF())
+        pm.setDevicePixelRatio(self.devicePixelRatioF())
+        pm.fill(Qt.transparent)
+        if "id" in item:
+            q = QPainter(pm)
+            q.setRenderHint(QPainter.Antialiasing, True)
+            entry = catalog.get(item["id"])
+            if entry is not None:
+                draw_entry(q, QRectF(0, 0, r.width(), r.height()), entry, self._fg)
+            q.end()
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(r.width() // 2, r.height() // 2))
+        drag.exec(Qt.MoveAction | Qt.CopyAction, Qt.CopyAction)
+
+    def dragEnterEvent(self, e) -> None:  # noqa: N802
+        if e.mimeData().hasFormat(MIME):
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e) -> None:  # noqa: N802
+        if e.mimeData().hasFormat(MIME):
+            self._drop_at = self._drop_index(e.position().toPoint())
+            e.acceptProposedAction()
+            self.update()
+
+    def dragLeaveEvent(self, e) -> None:  # noqa: N802
+        self._drop_at = -1
+        self.update()
+
+    def dropEvent(self, e) -> None:  # noqa: N802
+        self._drop_at = -1
+        if not e.mimeData().hasFormat(MIME):
+            return
+        try:
+            payload = json.loads(bytes(e.mimeData().data(MIME)).decode("utf-8"))
+        except ValueError:
+            return
+        dst = self._drop_index(e.position().toPoint())
+        if isinstance(payload.get("from"), int) and e.source() is self:
+            self._commit(favorites.move(self._items, payload["from"], dst))
+        elif "id" in payload and catalog.get(payload["id"]) is not None:
+            self._commit(favorites.insert(self._items, dst, {"id": payload["id"]}))
+        elif "sep" in payload:
+            self._commit(favorites.insert(self._items, dst, {"sep": payload["sep"]}))
+        e.acceptProposedAction()
+
+
+def catalog_items(query: str = "", favorite_ids=()) -> List[Dict[str, str]]:
+    """Items for the 'all symbols' list: by category, or a flat result list for a query."""
+    if query.strip():
+        found = catalog.search(query, favorite_ids, limit=120)
+        return [{"id": e.id} for e in found] if found else []
+    out: List[Dict[str, str]] = []
+    for cat, entries in catalog.by_category():
+        out.append({"sep": cat})
+        out += [{"id": e.id} for e in entries]
+    return out
+
+
+class SymbolPalette(QWidget):
+    insertRequested = Signal(object)     # catalog.Entry
+    favoritesChanged = Signal(list)
+
+    def __init__(self, favorite_items=None, parent=None):
+        super().__init__(parent)
+        self.setMinimumWidth(236)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        head = QHBoxLayout()
+        title = QLabel("Favorites")
+        title.setStyleSheet("font-weight: bold;")
+        head.addWidget(title)
+        head.addStretch(1)
+        self._add_sep = QPushButton("+ Section")
+        self._add_sep.setToolTip("Add a named separator to the favorites; double-click it to rename")
+        self._add_sep.clicked.connect(lambda: self._fav.add_separator())
+        head.addWidget(self._add_sep)
+        reset = QPushButton("Reset")
+        reset.setToolTip("Restore the default favorites")
+        reset.clicked.connect(self._reset)
+        head.addWidget(reset)
+        lay.addLayout(head)
+
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        self._fav = FlowList(favorites.normalize(favorite_items), editable=True)
+        self._fav_scroll = self._scroll(self._fav)
+        split.addWidget(self._fav_scroll)
+
+        lower = QWidget()
+        ll = QVBoxLayout(lower)
+        ll.setContentsMargins(0, 4, 0, 0)
+        ll.setSpacing(4)
+        ll.addWidget(QLabel("All symbols - drag into favorites"))
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Search symbols...")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._refilter)
+        ll.addWidget(self._search)
+        self._all = FlowList(catalog_items(), editable=False)
+        ll.addWidget(self._scroll(self._all), 1)
+        split.addWidget(lower)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        lay.addWidget(split, 1)
+
+        for fl in (self._fav, self._all):
+            fl.activated.connect(self.insertRequested)
+        self._fav.changed.connect(lambda: self.favoritesChanged.emit(self._fav.items()))
+
+    @staticmethod
+    def _scroll(widget: QWidget) -> QScrollArea:
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QScrollArea.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sa.setWidget(widget)
+        return sa
+
+    def favorite_items(self) -> List[Dict[str, str]]:
+        return self._fav.items()
+
+    def set_favorites(self, items) -> None:
+        self._fav.set_items(favorites.normalize(items))
+
+    def favorite_flow(self) -> FlowList:
+        return self._fav
+
+    def all_flow(self) -> FlowList:
+        return self._all
+
+    def set_colors(self, fg, bg, accent, hover) -> None:
+        for fl in (self._fav, self._all):
+            fl.set_colors(fg, bg, accent, hover)
+
+    def _refilter(self, text: str) -> None:
+        self._all.set_items(catalog_items(text, favorites.ids(self._fav.items())))
+
+    def _reset(self) -> None:
+        self._fav.set_items(favorites.default())
+        self.favoritesChanged.emit(self._fav.items())
