@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle
 
@@ -28,11 +28,21 @@ from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
 from ui.settings_window import SettingsWindow
 from ui.tray import TrayIcon
-from storage.safety import SnapshotRefused, create_snapshot, inspect_database_file, quarantine_database_files
+from app.startup import (
+    KEEP_CURRENT,
+    QUIT,
+    RESTORE,
+    START_EMPTY,
+    RecoveryPrompt,
+    StartupAborted,
+    open_store,
+)
+from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
 from utils.paths import (
-    get_backups_dir,
+    get_app_data_dir,
     get_database_path,
-    get_quarantine_dir,
+    get_profile,
+    get_recovered_dir,
     get_settings_path,
 )
 
@@ -51,30 +61,48 @@ class QuickNotesApp:
         self.qt_app = qt_app
         self.qt_app.setQuitOnLastWindowClosed(False)
 
-        self.settings_manager = SettingsManager(get_settings_path())
-        self.settings = self.settings_manager.load()
+        db_path = get_database_path()
+        settings_path = get_settings_path()
+        profile_dir = get_app_data_dir()
 
+        # Open (and if necessary recover) the store BEFORE loading settings so
+        # legacy settings can be carried over into a brand-new store first.
+        try:
+            result = open_store(
+                profile_dir,
+                db_path,
+                settings_path,
+                self._ask_recovery,
+                # Only the production profile adopts the old data locations.
+                use_legacy=(get_profile() == "prod"),
+            )
+        except StartupAborted:
+            logger.warning("Startup stopped by the user at a recovery prompt.")
+            raise
+        except StorageError as exc:
+            self._show_fatal_error(str(exc))
+            raise
+        self.database = result.database
+        self.store = result.store
+        self.startup_result = result
+        for event in result.events:
+            logger.info("Startup: %s", event)
+        if result.unclean_previous_exit:
+            logger.warning("The previous session did not shut down cleanly (checked and passed).")
+        if result.import_report and result.import_report.imported:
+            logger.info("Imported %d notes from the old data locations.", result.import_report.imported)
+
+        self.settings_manager = SettingsManager(settings_path)
+        self.settings = self.settings_manager.load()
         if self.settings_manager.load_warning:
             logger.warning("Settings: %s", self.settings_manager.load_warning)
 
-        db_path = get_database_path()
-        self._preserve_if_suspicious(db_path)
-
-        self.database = Database(db_path)
-        try:
-            self.database.connect()
-        except StorageError as exc:
-            # Keep an untouched copy of whatever is on disk before anyone
-            # (a user, a recovery tool, a later launch) works on it. The
-            # original file is never moved, reset, or replaced here.
-            kept = self._quarantine(db_path, "open-failed")
-            message = str(exc)
-            if kept is not None:
-                message += f"\n\nA copy of the database files was saved to:\n{kept}"
-            self._show_fatal_error(message)
-            raise
-
-        self._take_snapshot("startup")
+        self._save_failing = False
+        self._last_snapshot_signature = self._data_signature()
+        self._snapshot_timer = QTimer()
+        self._snapshot_timer.setInterval(15 * 60 * 1000)
+        self._snapshot_timer.timeout.connect(self._periodic_snapshot)
+        self._snapshot_timer.start()
 
         self.repository = NotesRepository(self.database)
         self.note_manager = NoteManager(self.repository)
@@ -190,11 +218,23 @@ class QuickNotesApp:
     def save_current_note(self, content_html: str) -> None:
         try:
             self.note_manager.save_current_note(content_html)
+            self._save_failing = False
         except StorageError:
             logger.exception("Autosave failed")
-            self._show_transient_error(
-                "Could not save your note. Your recent edits may not have been saved."
-            )
+            # Never rely on the database alone for text the user just typed:
+            # keep a copy on disk outside it.
+            current = self.note_manager.current_note
+            spilled = None
+            try:
+                spilled = spill_note_html(get_recovered_dir(), current.id if current else None, content_html)
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not write the recovery copy of the note")
+            if not self._save_failing:  # warn once per failure streak, not on every keystroke
+                self._save_failing = True
+                where = f"\n\nA copy of your text was saved to:\n{spilled}" if spilled else ""
+                self._show_transient_error(
+                    "Could not save your note to the database. Your recent edits may not have been saved." + where
+                )
         self._refresh_note_list()
 
     def delete_notes(self, note_ids: List[int]) -> None:
@@ -438,38 +478,104 @@ class QuickNotesApp:
         # current note is removed above. Other notes are never touched here.
         if self._shortcut_manager is not None:
             self._shortcut_manager.unregister_all()
+        self._snapshot_timer.stop()
         self._take_snapshot("shutdown")
+        notes = self._count_notes()
+        size = self._db_size()
         self.database.close()
+        self.store.mark_clean_shutdown(notes, size)
         self.tray.hide()
         self.qt_app.quit()
 
     # -- data protection --------------------------------------------------------
 
-    def _quarantine(self, db_path, reason: str):
+    def _count_notes(self) -> int:
         try:
-            return quarantine_database_files(db_path, get_quarantine_dir(), reason)
-        except Exception:  # noqa: BLE001 - protection must never block startup
-            logger.exception("Could not quarantine database files")
-            return None
-
-    def _preserve_if_suspicious(self, db_path) -> None:
-        try:
-            report = inspect_database_file(db_path)
+            return int(self.database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
         except Exception:  # noqa: BLE001
-            logger.exception("Could not inspect the database file")
-            return
-        if report.suspicious:
-            for problem in report.problems:
-                logger.error("Database file problem: %s", problem)
-            self._quarantine(db_path, "suspicious-file")
+            return 0
+
+    def _db_size(self) -> int:
+        try:
+            return get_database_path().stat().st_size
+        except OSError:
+            return 0
+
+    def _data_signature(self):
+        try:
+            row = self.database.connection.execute(
+                "SELECT COUNT(*), COALESCE(MAX(modified_at), '') FROM notes"
+            ).fetchone()
+            return (row[0], row[1])
+        except Exception:  # noqa: BLE001
+            return None
 
     def _take_snapshot(self, label: str) -> None:
         try:
-            create_snapshot(self.database, get_backups_dir(), label)
+            create_snapshot(self.database, self.store.backups_dir, label)
+            self.store.record_known_good(self._count_notes(), self._db_size())
         except SnapshotRefused as exc:
             logger.error("Snapshot '%s' refused: %s", label, exc)
         except Exception:  # noqa: BLE001 - a failed backup must not stop the app
             logger.exception("Snapshot '%s' failed", label)
+
+    def _periodic_snapshot(self) -> None:
+        """Every 15 minutes, but only if notes changed since the last one."""
+        signature = self._data_signature()
+        if signature is None or signature == self._last_snapshot_signature:
+            return
+        self._take_snapshot("auto")
+        self._last_snapshot_signature = signature
+
+    def _ask_recovery(self, prompt: RecoveryPrompt) -> str:
+        """Show the recovery choices; the user decides, nothing is automatic."""
+        kind = prompt.health.kind
+        titles = {
+            "damaged": "Your notes database looks damaged",
+            "missing_with_history": "Your notes database is missing",
+            "shrunk": "Your notes database has far fewer notes than before",
+        }
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Quick Notes")
+        box.setText(titles.get(kind, "Quick Notes found a problem with its data"))
+        detail = list(prompt.health.problems)
+        if prompt.quarantine_folder:
+            detail.append(f"An untouched copy of the files was saved to: {prompt.quarantine_folder}")
+        box.setInformativeText(
+            "Nothing has been changed or deleted. Choose what to do:\n\n" + "\n".join(f"- {d}" for d in detail)
+        )
+        buttons = {}
+        labels = {
+            RESTORE: (
+                "Restore latest backup"
+                + (f" ({prompt.snapshot_notes} notes)" if prompt.snapshot_notes is not None else "")
+            ),
+            START_EMPTY: "Start empty (old files are kept)",
+            KEEP_CURRENT: "Keep what is there now",
+            QUIT: "Quit, change nothing",
+        }
+        for choice in prompt.choices:
+            role = (
+                QMessageBox.ButtonRole.RejectRole if choice == QUIT else QMessageBox.ButtonRole.ActionRole
+            )
+            buttons[choice] = box.addButton(labels[choice], role)
+        box.setEscapeButton(buttons[QUIT])
+        box.exec()
+        clicked = box.clickedButton()
+        for choice, button in buttons.items():
+            if button is clicked:
+                if choice == START_EMPTY:
+                    sure = QMessageBox.question(
+                        None,
+                        "Quick Notes",
+                        "Start with an empty notes store?\n\nThe current files are kept in the quarantine "
+                        "folder and can be restored later.",
+                    )
+                    if sure != QMessageBox.StandardButton.Yes:
+                        return QUIT
+                return choice
+        return QUIT
 
     def _show_fatal_error(self, message: str) -> None:
         QMessageBox.critical(None, "Quick Notes", f"Quick Notes could not start:\n\n{message}")

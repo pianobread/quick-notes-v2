@@ -31,7 +31,7 @@ def test_domain_error_inside_transaction_rolls_back(db):
 
 def test_missing_note_update_does_not_leak_write_lock(tmp_path):
     path = tmp_path / "lock.db"
-    a = Database(path)
+    a = Database(path, journal_mode="WAL", exclusive=False)
     a.connect()
     repo = NotesRepository(a)
     with pytest.raises(NoteNotFoundError):
@@ -67,7 +67,8 @@ def test_failed_connect_closes_connection(tmp_path):
 def test_note_deleted_underneath_is_recreated_not_lost(tmp_path):
     """Instance B's cleanup deleting A's blank note must not eat A's typing."""
     path = tmp_path / "multi.db"
-    a, b = Database(path), Database(path)
+    a = Database(path, journal_mode="WAL", exclusive=False)
+    b = Database(path, journal_mode="WAL", exclusive=False)
     a.connect()
     b.connect()
     manager_a = NoteManager(NotesRepository(a))
@@ -104,3 +105,56 @@ def test_delete_empty_notes_keeps_image_notes(tmp_path):
     assert repo.delete_empty_notes() == 0
     assert repo.get(img.id) is not None
     db.close()
+
+
+# ---- engine configuration ---------------------------------------------------------
+
+def test_default_pragmas_are_the_durable_single_owner_set(tmp_path):
+    from storage.database import APPLICATION_ID
+
+    database = Database(tmp_path / "p.db")
+    database.connect()
+    p = database.applied_pragmas
+    assert p["journal_mode"] == "delete"
+    assert p["synchronous"] == 2  # FULL
+    assert p["locking_mode"] == "exclusive"
+    assert p["foreign_keys"] == 1
+    assert p["application_id"] == APPLICATION_ID
+    database.close()
+
+
+def test_exclusive_mode_refuses_a_second_connection(tmp_path):
+    path = tmp_path / "x.db"
+    first = Database(path)
+    first.connect()
+    other = sqlite3.connect(str(path), timeout=0.2)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        other.execute("SELECT COUNT(*) FROM notes").fetchone()
+    other.close()
+    first.close()
+
+
+def test_foreign_application_database_is_refused(tmp_path):
+    path = tmp_path / "other.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute("PRAGMA application_id = 12345")
+    conn.execute("CREATE TABLE t (a)")
+    conn.commit()
+    conn.close()
+    with pytest.raises(StorageError, match="not a Quick Notes"):
+        Database(path).connect()
+
+
+def test_database_from_a_newer_build_is_refused_and_left_alone(tmp_path):
+    path = tmp_path / "new.db"
+    database = Database(path)
+    database.connect()
+    database.close()
+    conn = sqlite3.connect(str(path))
+    conn.execute("PRAGMA user_version = 99")
+    conn.commit()
+    conn.close()
+    before = path.read_bytes()
+    with pytest.raises(StorageError, match="newer version"):
+        Database(path).connect()
+    assert path.read_bytes() == before

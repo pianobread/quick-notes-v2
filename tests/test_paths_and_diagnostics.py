@@ -14,15 +14,47 @@ def test_profile_is_sanitised(monkeypatch):
     assert paths.get_profile() == "devenv"
 
 
-def test_non_prod_profile_gets_its_own_folder(monkeypatch, tmp_path):
+def test_default_layout_lives_in_the_user_profile_not_appdata(monkeypatch, tmp_path):
     monkeypatch.delenv(paths.DATA_DIR_ENV, raising=False)
-    monkeypatch.setenv(paths.PROFILE_ENV, "dev")
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv(paths.PROFILE_ENV, raising=False)
     monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path))
-    prod = tmp_path / "QuickNotes"
-    assert paths.get_app_data_dir() != prod
-    assert "dev" in paths.get_app_data_dir().name.lower()
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
+    profile = tmp_path / "QuickNotes" / "profiles" / "prod"
+    assert paths.get_app_data_dir() == profile
+    assert paths.get_database_path() == profile / "db" / "notes.db"
+    assert paths.get_settings_path() == profile / "config" / "settings.json"
+    assert paths.get_log_path() == profile / "logs" / "quicknotes.log"
+    assert paths.get_backups_dir() == profile / "backups"
+    assert "AppData" not in str(paths.get_database_path())
+
+
+def test_dev_profile_is_a_separate_store_with_its_own_lock(monkeypatch, tmp_path):
+    monkeypatch.delenv(paths.DATA_DIR_ENV, raising=False)
+    monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setenv(paths.PROFILE_ENV, "prod")
+    prod = (paths.get_database_path(), paths.get_instance_lock_path(), paths.get_settings_path())
+    monkeypatch.setenv(paths.PROFILE_ENV, "dev")
+    dev = (paths.get_database_path(), paths.get_instance_lock_path(), paths.get_settings_path())
+    assert all(a != b for a, b in zip(prod, dev))
+
+
+def test_root_json_moves_the_whole_root(monkeypatch, tmp_path):
+    monkeypatch.delenv(paths.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(paths.PROFILE_ENV, raising=False)
+    monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path))
+    elsewhere = tmp_path / "bigdisk" / "qn"
+    (tmp_path / "QuickNotes").mkdir()
+    (tmp_path / "QuickNotes" / "root.json").write_text('{"root": %s}' % __import__("json").dumps(str(elsewhere)))
+    assert paths.get_database_path() == elsewhere / "profiles" / "prod" / "db" / "notes.db"
+
+
+def test_bad_root_json_is_ignored(monkeypatch, tmp_path):
+    monkeypatch.delenv(paths.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(paths.PROFILE_ENV, raising=False)
+    monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path))
+    (tmp_path / "QuickNotes").mkdir()
+    (tmp_path / "QuickNotes" / "root.json").write_text("{not json")
+    assert paths.get_app_data_dir() == tmp_path / "QuickNotes" / "profiles" / "prod"
 
 
 def test_explicit_data_dir_wins(monkeypatch, tmp_path):
@@ -30,8 +62,8 @@ def test_explicit_data_dir_wins(monkeypatch, tmp_path):
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(target))
     monkeypatch.setenv(paths.PROFILE_ENV, "dev")
     assert paths.get_app_data_dir() == target
-    assert paths.get_database_path() == target / "notes.db"
-    assert paths.get_settings_path() == target / "settings.json"
+    assert paths.get_database_path() == target / "db" / "notes.db"
+    assert paths.get_settings_path() == target / "config" / "settings.json"
 
 
 def test_startup_info_reports_the_facts(monkeypatch, tmp_path):
@@ -59,14 +91,14 @@ def test_startup_info_flags_truncated_database(monkeypatch, tmp_path):
     from storage.notes_repository import NotesRepository
 
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path))
-    db = Database(tmp_path / "notes.db")
+    db = Database(tmp_path / "db" / "notes.db")
     db.connect()
     repo = NotesRepository(db)
     for i in range(60):
         repo.create("<p>" + "x" * 900 + "</p>", f"n{i}")
     db.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     db.close()
-    with open(tmp_path / "notes.db", "r+b") as handle:
+    with open(tmp_path / "db" / "notes.db", "r+b") as handle:
         handle.truncate(16384)
     info = diagnostics.collect_startup_info()
     assert info["database_file_report"]["truncated"] is True

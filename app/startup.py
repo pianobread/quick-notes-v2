@@ -1,0 +1,234 @@
+"""Startup state machine for the notes store (no UI imports).
+
+Order of events:
+
+1. Import legacy settings if this store has none.
+2. Look at the files on disk (read-only). Damaged or missing-with-history
+   stores are reported, a copy is quarantined, and the *user* chooses.
+3. Open the database (durable single-owner pragmas) and run a full integrity
+   check plus a "did it shrink?" comparison with the last known-good counts.
+4. Import any not-yet-imported notes from the legacy locations (copy-only).
+5. Take verified snapshots, record the new known-good state.
+
+The user is never silently given an empty store when a previous one existed.
+Choices are made through the ``ask`` callback so the UI stays out of here.
+"""
+from __future__ import annotations
+
+import dataclasses
+import logging
+from pathlib import Path
+from typing import Callable, Iterable, List, Optional
+
+from storage.database import Database, StorageError
+from storage.legacy_import import ImportReport, import_legacy_notes, import_legacy_settings
+from storage.notes_repository import NotesRepository
+from storage.safety import SnapshotRefused, create_snapshot, quarantine_database_files
+from storage.store import (
+    DAMAGED,
+    FIRST_RUN,
+    MISSING_WITH_HISTORY,
+    OK,
+    SHRUNK,
+    Store,
+    StoreHealth,
+)
+
+logger = logging.getLogger(__name__)
+
+# Choices offered to / returned from the user.
+RESTORE = "restore"
+START_EMPTY = "empty"
+KEEP_CURRENT = "continue"
+QUIT = "quit"
+
+
+class StartupAborted(Exception):
+    """The user chose to quit instead of continuing with a problem store."""
+
+
+@dataclasses.dataclass
+class RecoveryPrompt:
+    health: StoreHealth
+    quarantine_folder: Optional[Path]
+    snapshot_name: Optional[str]
+    snapshot_notes: Optional[int]
+    choices: List[str]
+
+
+AskFn = Callable[[RecoveryPrompt], str]
+
+
+@dataclasses.dataclass
+class StartupResult:
+    database: Database
+    store: Store
+    first_run: bool
+    unclean_previous_exit: bool
+    import_report: Optional[ImportReport]
+    events: List[str]
+
+
+def _count_notes(database: Database) -> int:
+    return int(database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
+
+
+def _snapshot(database: Database, store: Store, label: str, events: List[str]) -> None:
+    try:
+        info = create_snapshot(database, store.backups_dir, label)
+        events.append(f"snapshot {label}: {info.note_count} notes")
+    except SnapshotRefused as exc:
+        logger.error("Snapshot '%s' refused: %s", label, exc)
+        events.append(f"snapshot {label} refused: {exc}")
+    except Exception:  # noqa: BLE001 - a failed backup must not stop the app
+        logger.exception("Snapshot '%s' failed", label)
+        events.append(f"snapshot {label} failed")
+
+
+def open_store(
+    profile_dir: Path,
+    db_path: Path,
+    settings_path: Path,
+    ask: AskFn,
+    *,
+    backups_dir: Optional[Path] = None,
+    quarantine_dir: Optional[Path] = None,
+    legacy_dirs: Optional[Iterable[Path]] = None,
+    use_legacy: bool = True,
+) -> StartupResult:
+    store = Store(profile_dir, backups_dir=backups_dir, quarantine_dir=quarantine_dir)
+    events: List[str] = []
+    legacy = list(legacy_dirs) if legacy_dirs is not None else None
+
+    if use_legacy:
+        copied = import_legacy_settings(settings_path, legacy)
+        if copied:
+            events.append(f"settings copied from {copied}")
+
+    health = store.evaluate_before_open(db_path)
+    database: Optional[Database] = None
+
+    for _attempt in range(4):
+        if health.kind in (DAMAGED, MISSING_WITH_HISTORY):
+            health = _resolve(store, db_path, health, ask, events)
+
+        database = Database(db_path)
+        try:
+            database.connect()
+        except StorageError as exc:
+            logger.error("Could not open the database: %s", exc)
+            health = StoreHealth(DAMAGED, [str(exc)])
+            database = None
+            continue
+
+        post = store.evaluate_after_open(database)
+        if post.kind == DAMAGED:
+            database.close()
+            database = None
+            health = post
+            continue
+        if post.kind == SHRUNK:
+            choice = _ask(store, db_path, post, ask, events, allow_keep=True)
+            if choice == KEEP_CURRENT:
+                events.append("user kept the current (smaller) store")
+                break
+            database.close()
+            database = None
+            # The user has already decided; do not ask again for the same problem.
+            health = StoreHealth(OK)
+            if choice == RESTORE:
+                _apply_restore(store, db_path, events)
+            elif choice == START_EMPTY:
+                store.start_empty(db_path)
+                events.append("started a new empty store at the user's request")
+            continue
+        break
+
+    if database is None:
+        raise StorageError("The notes database could not be opened or recovered.")
+
+    first_run = store.identity() is None
+    store.ensure_identity()
+    repository = NotesRepository(database)
+
+    report: Optional[ImportReport] = None
+    if use_legacy:
+        before = _count_notes(database)
+        if before > 0:
+            _snapshot(database, store, "preimport", events)
+        report = import_legacy_notes(repository, profile_dir, legacy)
+        if report.imported:
+            events.append(f"imported {report.imported} notes from legacy locations")
+
+    _snapshot(database, store, "startup", events)
+    store.record_known_good(_count_notes(database), _db_size(db_path))
+    previous_clean = store.mark_started()
+    return StartupResult(
+        database=database,
+        store=store,
+        first_run=first_run,
+        unclean_previous_exit=previous_clean is False,
+        import_report=report,
+        events=events,
+    )
+
+
+def _db_size(db_path: Path) -> int:
+    try:
+        return Path(db_path).stat().st_size
+    except OSError:
+        return 0
+
+
+def _ask(
+    store: Store,
+    db_path: Path,
+    health: StoreHealth,
+    ask: AskFn,
+    events: List[str],
+    allow_keep: bool = False,
+    folder: Optional[Path] = None,
+) -> str:
+    snapshot = store.newest_verified_snapshot()
+    choices: List[str] = []
+    if snapshot is not None:
+        choices.append(RESTORE)
+    choices.append(START_EMPTY)
+    if allow_keep:
+        choices.append(KEEP_CURRENT)
+    choices.append(QUIT)
+    prompt = RecoveryPrompt(
+        health=health,
+        quarantine_folder=folder,
+        snapshot_name=snapshot.path.name if snapshot else None,
+        snapshot_notes=snapshot.note_count if snapshot else None,
+        choices=choices,
+    )
+    choice = ask(prompt)
+    events.append(f"user chose '{choice}' for {health.kind}")
+    if choice == QUIT or choice not in choices:
+        raise StartupAborted(health.kind)
+    return choice
+
+
+def _apply_restore(store: Store, db_path: Path, events: List[str]) -> None:
+    snapshot = store.newest_verified_snapshot()
+    if snapshot is None:
+        raise StorageError("No verified snapshot is available to restore.")
+    store.restore_snapshot(snapshot, db_path)
+    events.append(f"restored {snapshot.path.name}")
+
+
+def _resolve(store: Store, db_path: Path, health: StoreHealth, ask: AskFn, events: List[str]) -> StoreHealth:
+    """Handle a damaged / missing store: preserve evidence, ask, act."""
+    folder = quarantine_database_files(db_path, store.quarantine_dir, health.kind)
+    if folder is not None:
+        events.append(f"quarantined copy at {folder}")
+    choice = _ask(store, db_path, health, ask, events, folder=folder)
+    if choice == RESTORE:
+        _apply_restore(store, db_path, events)
+    elif choice == START_EMPTY:
+        store.start_empty(db_path)
+        events.append("started a new empty store at the user's request")
+    # Whatever happened, re-evaluate from the files that are there now.
+    return store.evaluate_before_open(db_path) if choice != START_EMPTY else StoreHealth(FIRST_RUN)

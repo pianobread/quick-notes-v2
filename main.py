@@ -8,6 +8,8 @@ import traceback
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.application import QuickNotesApp
+from app.startup import StartupAborted
+from storage.database import StorageError
 from utils.activation import ActivationServer, notify_running_instance
 from utils.diagnostics import log_startup_info
 from utils.instance_guard import InstanceGuard, InstanceGuardError
@@ -75,7 +77,12 @@ def main() -> int:
         return 0
 
     try:
-        quick_notes = QuickNotesApp(app)
+        try:
+            quick_notes = QuickNotesApp(app)
+        except StartupAborted:
+            return 0  # the user chose to quit at a recovery prompt; nothing was changed
+        except StorageError:
+            return 1  # already explained to the user and logged
         activation = ActivationServer(profile, quick_notes.show_window)
         activation.start()
         quick_notes.start()

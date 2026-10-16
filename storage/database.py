@@ -28,6 +28,10 @@ CREATE INDEX IF NOT EXISTS idx_notes_modified_at
 """
 
 
+APPLICATION_ID = 0x514E4F54  # "QNOT": marks the file as a Quick Notes database
+SCHEMA_VERSION = 1
+
+
 class StorageError(Exception):
     """Raised when a storage operation fails.
 
@@ -45,9 +49,32 @@ class Database:
     reads are not blocked by the occasional autosave write.
     """
 
-    def __init__(self, db_path: Path):
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        journal_mode: str = "DELETE",
+        synchronous: str = "FULL",
+        exclusive: bool = True,
+    ):
+        """Defaults are the durable single-owner configuration:
+
+        * ``DELETE`` journal: the database stays one self-contained file
+          between writes (no -wal/-shm to lose, orphan, or half-copy).
+        * ``FULL`` sync: a commit that returned is on disk.
+        * ``exclusive``: SQLite itself refuses any second connection, a third
+          ownership layer behind the instance guard.
+
+        Tests that deliberately open two connections pass
+        ``journal_mode="WAL", exclusive=False``.
+        """
         self.db_path = db_path
+        self._journal_mode = journal_mode.upper()
+        self._synchronous = synchronous.upper()
+        self._exclusive = exclusive
         self._connection: Optional[sqlite3.Connection] = None
+        #: Pragmas as read back from SQLite after being set (for diagnostics).
+        self.applied_pragmas: dict = {}
 
     def connect(self) -> None:
         try:
@@ -60,16 +87,51 @@ class Database:
                 isolation_level=None,  # autocommit; we manage transactions explicitly
             )
             self._connection.row_factory = sqlite3.Row
-            self._connection.execute("PRAGMA journal_mode = WAL;")
-            self._connection.execute("PRAGMA foreign_keys = ON;")
-            self._connection.execute("PRAGMA synchronous = NORMAL;")
-            self._connection.executescript(SCHEMA)
+            conn = self._connection
+            if self._exclusive:
+                conn.execute("PRAGMA locking_mode = EXCLUSIVE;")
+            conn.execute(f"PRAGMA journal_mode = {self._journal_mode};")
+            conn.execute(f"PRAGMA synchronous = {self._synchronous};")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA cell_size_check = ON;")
+            conn.execute("PRAGMA trusted_schema = OFF;")
+            self._check_application_id(conn)
+            conn.executescript(SCHEMA)
+            self._stamp_format(conn)
+            self._read_back_pragmas(conn)
         except sqlite3.Error as exc:
             logger.exception("Failed to open/initialize database at %s", self.db_path)
             # Do not leave a half-initialised connection (and its file
             # handles/locks) open after a failed start.
             self.close()
             raise StorageError(f"Could not open the notes database: {exc}") from exc
+
+    def _check_application_id(self, conn: sqlite3.Connection) -> None:
+        current = conn.execute("PRAGMA application_id;").fetchone()[0]
+        if current not in (0, APPLICATION_ID):
+            raise StorageError(
+                "This file is not a Quick Notes database (it belongs to another application)."
+            )
+
+    def _stamp_format(self, conn: sqlite3.Connection) -> None:
+        """Mark the file as ours and record the schema version. Never lowers a
+        version written by a newer build."""
+        if conn.execute("PRAGMA application_id;").fetchone()[0] == 0:
+            conn.execute(f"PRAGMA application_id = {APPLICATION_ID};")
+        version = conn.execute("PRAGMA user_version;").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise StorageError(
+                f"This database was written by a newer version of Quick Notes "
+                f"(format {version}; this build understands up to {SCHEMA_VERSION}). "
+                "Update Quick Notes instead of opening it with this older build."
+            )
+        if version < SCHEMA_VERSION:
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
+
+    def _read_back_pragmas(self, conn: sqlite3.Connection) -> None:
+        names = ("journal_mode", "synchronous", "locking_mode", "foreign_keys", "application_id", "user_version")
+        self.applied_pragmas = {n: conn.execute(f"PRAGMA {n};").fetchone()[0] for n in names}
+        logger.info("Database opened %s with %s", self.db_path, self.applied_pragmas)
 
     def close(self) -> None:
         if self._connection is not None:
@@ -122,8 +184,9 @@ class Database:
             logger.exception("Rollback failed")
 
     def quick_check(self) -> list:
-        """Run SQLite's integrity check; returns a list of problem strings
-        (empty when the database is healthy)."""
+        """Run SQLite's full integrity check; returns a list of problem
+        strings (empty when the database is healthy). The database is small,
+        so the full check is cheap enough to run at every start."""
         try:
             rows = self.connection.execute("PRAGMA integrity_check;").fetchall()
         except sqlite3.Error as exc:

@@ -362,3 +362,24 @@ def prune_snapshots(backups_dir: Path, keep_per_label: int = 10, protect_with_no
                 logger.exception("Could not remove old snapshot file %s", victim)
         removed.append(snap.path)
     return removed
+
+
+# ---------------------------------------------------------------------------
+# Text that could not be saved
+# ---------------------------------------------------------------------------
+
+def spill_note_html(recovered_dir: Path, note_id: Optional[int], content_html: str) -> Path:
+    """Write text that the database refused to a plain file, so what the
+    user typed is never held only in memory. One file per note, rewritten on
+    each failed save, so it always holds the latest text."""
+    recovered_dir = Path(recovered_dir)
+    recovered_dir.mkdir(parents=True, exist_ok=True)
+    name = f"note-{note_id if note_id is not None else 'unsaved'}.html"
+    target = recovered_dir / name
+    tmp = target.with_name(target.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(content_html)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, target)
+    return target
