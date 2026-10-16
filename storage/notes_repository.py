@@ -4,10 +4,10 @@ objects and SQL rows.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence
 
-from models.note import Note
+from models.note import Note, Revision
 from storage.database import Database, StorageError
 
 logger = logging.getLogger(__name__)
@@ -27,13 +27,34 @@ def _format_timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
+#: A new history entry is stored at most this often per note while editing.
+REVISION_MIN_INTERVAL = timedelta(minutes=5)
+#: Deleted notes stay in the Trash this long before they are removed for good.
+TRASH_RETENTION = timedelta(days=30)
+REVISION_HARD_CAP = 200
+
+
+def _row_to_revision(row) -> Revision:
+    return Revision(
+        id=row["id"],
+        note_id=row["note_id"],
+        content_html=row["content_html"],
+        plain_text=row["plain_text"],
+        saved_at=_parse_timestamp(row["saved_at"]),
+        reason=row["reason"],
+    )
+
+
 def _row_to_note(row) -> Note:
+    keys = row.keys()
+    deleted = row["deleted_at"] if "deleted_at" in keys else None
     return Note(
         id=row["id"],
         content_html=row["content_html"],
         plain_text=row["plain_text"],
         created_at=_parse_timestamp(row["created_at"]),
         modified_at=_parse_timestamp(row["modified_at"]),
+        deleted_at=_parse_timestamp(deleted) if deleted else None,
     )
 
 
@@ -93,14 +114,14 @@ class NotesRepository:
 
     def get(self, note_id: int) -> Optional[Note]:
         cursor = self._db.connection.execute(
-            "SELECT * FROM notes WHERE id = ?", (note_id,)
+            "SELECT * FROM notes WHERE id = ? AND deleted_at IS NULL", (note_id,)
         )
         row = cursor.fetchone()
         return _row_to_note(row) if row else None
 
     def get_all(self) -> List[Note]:
         cursor = self._db.connection.execute(
-            "SELECT * FROM notes ORDER BY modified_at DESC, id DESC"
+            "SELECT * FROM notes WHERE deleted_at IS NULL ORDER BY modified_at DESC, id DESC"
         )
         return [_row_to_note(row) for row in cursor.fetchall()]
 
@@ -109,14 +130,24 @@ class NotesRepository:
             return []
         placeholders = ",".join("?" for _ in note_ids)
         cursor = self._db.connection.execute(
-            f"SELECT * FROM notes WHERE id IN ({placeholders})", tuple(note_ids)
+            f"SELECT * FROM notes WHERE deleted_at IS NULL AND id IN ({placeholders})", tuple(note_ids)
         )
         by_id = {row["id"]: _row_to_note(row) for row in cursor.fetchall()}
         return [by_id[i] for i in note_ids if i in by_id]
 
     def update(self, note_id: int, content_html: str, plain_text: str) -> Note:
-        now = _format_timestamp(datetime.now(timezone.utc))
+        now_dt = datetime.now(timezone.utc)
+        now = _format_timestamp(now_dt)
         with self._db.transaction() as cursor:
+            old = cursor.execute(
+                "SELECT content_html, plain_text FROM notes WHERE id = ? AND deleted_at IS NULL",
+                (note_id,),
+            ).fetchone()
+            if old is None:
+                raise NoteNotFoundError(f"No note with id {note_id} to update.")
+            if old["content_html"] != content_html and self._revision_due(cursor, note_id, now_dt):
+                self._insert_revision(cursor, note_id, old["content_html"], old["plain_text"], now, "auto")
+                self._prune_revisions(cursor, note_id, now_dt)
             cursor.execute(
                 """
                 UPDATE notes
@@ -125,25 +156,173 @@ class NotesRepository:
                 """,
                 (content_html, plain_text, now, note_id),
             )
-            if cursor.rowcount == 0:
-                raise NoteNotFoundError(f"No note with id {note_id} to update.")
 
         updated = self.get(note_id)
         assert updated is not None
         return updated
 
-    def delete(self, note_id: int) -> None:
+    # -- history -------------------------------------------------------------
+
+    @staticmethod
+    def _is_blank(content_html: str, plain_text: str) -> bool:
+        return not (plain_text or "").strip() and "<img" not in (content_html or "")
+
+    def _revision_due(self, cursor, note_id: int, now: datetime) -> bool:
+        last = cursor.execute(
+            "SELECT MAX(saved_at) FROM note_revisions WHERE note_id = ?", (note_id,)
+        ).fetchone()[0]
+        if not last:
+            return True
+        return now - _parse_timestamp(last) >= REVISION_MIN_INTERVAL
+
+    def _insert_revision(self, cursor, note_id, content_html, plain_text, saved_at, reason) -> None:
+        if self._is_blank(content_html, plain_text):
+            return  # an empty state is not worth keeping
+        cursor.execute(
+            """
+            INSERT INTO note_revisions (note_id, content_html, plain_text, saved_at, reason)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (note_id, content_html, plain_text, saved_at, reason),
+        )
+
+    def _prune_revisions(self, cursor, note_id: int, now: datetime) -> None:
+        """Keep everything from the last 24 h, the newest per day for 30 days,
+        the newest per month for a year, and never more than REVISION_HARD_CAP.
+        Entries recorded for a deletion or a restore are never pruned by age
+        rules alone (they are the safety net) but do count toward the cap."""
+        rows = cursor.execute(
+            "SELECT id, saved_at, reason FROM note_revisions WHERE note_id = ? ORDER BY saved_at DESC, id DESC",
+            (note_id,),
+        ).fetchall()
+        keep, seen = set(), set()
+        for row in rows:
+            age = now - _parse_timestamp(row["saved_at"])
+            saved = _parse_timestamp(row["saved_at"])
+            if row["reason"] != "auto" or age < timedelta(hours=24):
+                keep.add(row["id"])
+            elif age < timedelta(days=30):
+                key = ("d", saved.date())
+                if key not in seen:
+                    seen.add(key)
+                    keep.add(row["id"])
+            elif age < timedelta(days=365):
+                key = ("m", saved.year, saved.month)
+                if key not in seen:
+                    seen.add(key)
+                    keep.add(row["id"])
+        ordered = [r["id"] for r in rows if r["id"] in keep][:REVISION_HARD_CAP]
+        drop = [r["id"] for r in rows if r["id"] not in set(ordered)]
+        if drop:
+            cursor.executemany("DELETE FROM note_revisions WHERE id = ?", [(i,) for i in drop])
+
+    def list_revisions(self, note_id: int) -> List[Revision]:
+        cursor = self._db.connection.execute(
+            "SELECT * FROM note_revisions WHERE note_id = ? ORDER BY saved_at DESC, id DESC", (note_id,)
+        )
+        return [_row_to_revision(r) for r in cursor.fetchall()]
+
+    def restore_revision(self, note_id: int, revision_id: int) -> Note:
+        """Put an earlier state back. The state being replaced is kept as its
+        own history entry first, so a restore can itself be undone."""
+        now_dt = datetime.now(timezone.utc)
+        now = _format_timestamp(now_dt)
         with self._db.transaction() as cursor:
-            cursor.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            rev = cursor.execute(
+                "SELECT * FROM note_revisions WHERE id = ? AND note_id = ?", (revision_id, note_id)
+            ).fetchone()
+            if rev is None:
+                raise NoteNotFoundError(f"No history entry {revision_id} for note {note_id}.")
+            cur = cursor.execute(
+                "SELECT content_html, plain_text FROM notes WHERE id = ? AND deleted_at IS NULL", (note_id,)
+            ).fetchone()
+            if cur is None:
+                raise NoteNotFoundError(f"No note with id {note_id} to restore into.")
+            self._insert_revision(cursor, note_id, cur["content_html"], cur["plain_text"], now, "before-restore")
+            cursor.execute(
+                "UPDATE notes SET content_html = ?, plain_text = ?, modified_at = ? WHERE id = ?",
+                (rev["content_html"], rev["plain_text"], now, note_id),
+            )
+            self._prune_revisions(cursor, note_id, now_dt)
+        restored = self.get(note_id)
+        assert restored is not None
+        return restored
+
+    def delete(self, note_id: int) -> None:
+        self.delete_many([note_id])
 
     def delete_many(self, note_ids: List[int]) -> int:
-        """Delete several notes atomically in one transaction."""
+        """Move notes to the Trash (they are not erased). One transaction."""
+        if not note_ids:
+            return 0
+        now = _format_timestamp(datetime.now(timezone.utc))
+        placeholders = ",".join("?" for _ in note_ids)
+        with self._db.transaction() as cursor:
+            rows = cursor.execute(
+                f"SELECT id, content_html, plain_text FROM notes WHERE deleted_at IS NULL AND id IN ({placeholders})",
+                tuple(note_ids),
+            ).fetchall()
+            blank_ids = [r["id"] for r in rows if self._is_blank(r["content_html"], r["plain_text"])]
+            for row in rows:
+                self._insert_revision(cursor, row["id"], row["content_html"], row["plain_text"], now, "deleted")
+            cursor.execute(
+                f"UPDATE notes SET deleted_at = ? WHERE deleted_at IS NULL AND id IN ({placeholders})",
+                (now, *note_ids),
+            )
+            moved = cursor.rowcount
+            if blank_ids:
+                # Nothing worth keeping: a blank note is erased, not trashed.
+                marks = ",".join("?" for _ in blank_ids)
+                cursor.execute(f"DELETE FROM note_revisions WHERE note_id IN ({marks})", tuple(blank_ids))
+                cursor.execute(f"DELETE FROM notes WHERE id IN ({marks})", tuple(blank_ids))
+            return moved
+
+    # -- trash ---------------------------------------------------------------
+
+    def list_trash(self) -> List[Note]:
+        cursor = self._db.connection.execute(
+            "SELECT * FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC"
+        )
+        return [_row_to_note(r) for r in cursor.fetchall()]
+
+    def restore_from_trash(self, note_ids: List[int]) -> int:
         if not note_ids:
             return 0
         placeholders = ",".join("?" for _ in note_ids)
         with self._db.transaction() as cursor:
-            cursor.execute(f"DELETE FROM notes WHERE id IN ({placeholders})", tuple(note_ids))
+            cursor.execute(
+                f"UPDATE notes SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND id IN ({placeholders})",
+                tuple(note_ids),
+            )
             return cursor.rowcount
+
+    def purge(self, note_ids: List[int]) -> int:
+        """Erase Trash entries for good ("Delete now"). Live notes are never touched."""
+        if not note_ids:
+            return 0
+        placeholders = ",".join("?" for _ in note_ids)
+        with self._db.transaction() as cursor:
+            ids = [
+                r["id"]
+                for r in cursor.execute(
+                    f"SELECT id FROM notes WHERE deleted_at IS NOT NULL AND id IN ({placeholders})",
+                    tuple(note_ids),
+                ).fetchall()
+            ]
+            if not ids:
+                return 0
+            marks = ",".join("?" for _ in ids)
+            cursor.execute(f"DELETE FROM note_revisions WHERE note_id IN ({marks})", tuple(ids))
+            cursor.execute(f"DELETE FROM notes WHERE id IN ({marks})", tuple(ids))
+            return len(ids)
+
+    def empty_trash(self) -> int:
+        return self.purge([n.id for n in self.list_trash()])
+
+    def purge_expired(self, now: Optional[datetime] = None, retention: timedelta = TRASH_RETENTION) -> int:
+        now = now or datetime.now(timezone.utc)
+        expired = [n.id for n in self.list_trash() if n.deleted_at and now - n.deleted_at >= retention]
+        return self.purge(expired)
 
     def delete_empty_notes(self, exclude_ids: Sequence[int] = ()) -> int:
         """Delete blank notes (no text and no image), except ``exclude_ids``.
@@ -159,7 +338,8 @@ class NotesRepository:
             cursor.execute(
                 """
                 DELETE FROM notes
-                WHERE (plain_text IS NULL OR TRIM(plain_text) = '')
+                WHERE deleted_at IS NULL
+                  AND (plain_text IS NULL OR TRIM(plain_text) = '')
                   AND (content_html IS NULL OR content_html NOT LIKE '%<img%')
                 """ + clause,
                 tuple(exclude),
@@ -175,7 +355,7 @@ class NotesRepository:
         cursor = self._db.connection.execute(
             """
             SELECT * FROM notes
-            WHERE plain_text LIKE ?
+            WHERE deleted_at IS NULL AND plain_text LIKE ?
             ORDER BY modified_at DESC, id DESC
             """,
             (like,),

@@ -104,3 +104,16 @@ def get_quarantine_dir() -> Path:
 
 def get_recovered_dir() -> Path:
     return _sub("recovered")
+
+
+def get_google_client_path() -> Path:
+    """Where the user's own Google OAuth client file goes (shared by profiles)."""
+    return get_root_dir() / "google_client.json"
+
+
+def get_offsite_config_path() -> Path:
+    return _sub("config") / "offsite.json"
+
+
+def get_google_token_path() -> Path:
+    return _sub("config") / "google_token.json"

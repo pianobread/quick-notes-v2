@@ -83,6 +83,7 @@ class Store:
         self.quarantine_dir = Path(quarantine_dir) if quarantine_dir else self.profile_dir / "quarantine"
         self.identity_path = self.profile_dir / "identity.json"
         self.state_path = self.profile_dir / "state.json"
+        self.restore_request_path = self.profile_dir / "restore-request.json"
 
     # -- identity -------------------------------------------------------------
 
@@ -173,6 +174,34 @@ class Store:
                     [f"The store held {before} notes when it was last known to be good and now holds {notes}."],
                 )
         return StoreHealth(OK)
+
+    # -- user-requested restore (applied at the next start) -----------------------
+
+    def request_restore(self, snapshot_name: str) -> None:
+        """Ask for a snapshot to be restored the next time the app starts, while
+        nothing has the database open."""
+        _write_json_atomic(
+            self.restore_request_path, {"snapshot": snapshot_name, "requested_utc": _utc_now()}
+        )
+
+    def take_restore_request(self) -> Optional[str]:
+        """Read and delete the request (deleted first, so a failure cannot loop)."""
+        data = _read_json(self.restore_request_path)
+        try:
+            self.restore_request_path.unlink()
+        except OSError:
+            pass
+        name = data.get("snapshot") if data else None
+        return str(name) if name else None
+
+    def find_snapshot(self, name: str) -> Optional[SnapshotInfo]:
+        for snap in list_snapshots(self.backups_dir):
+            if snap.path.name == name:
+                try:
+                    return snap if _sha256(snap.path) == snap.sha256 else None
+                except OSError:
+                    return None
+        return None
 
     # -- recovery actions -----------------------------------------------------------
 

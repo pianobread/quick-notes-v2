@@ -315,3 +315,36 @@ def test_legacy_settings_copied_once_and_never_overwrite(tmp_path):
     r = start(tmp_path, legacy_dirs=[legacy])
     assert '"text_size": 30' in settings.read_text(encoding="utf-8")
     shutdown(r)
+
+
+# -- user-requested restore ---------------------------------------------------------
+
+def test_requested_restore_is_applied_at_next_start_and_quarantines_current(tmp_path):
+    r = start(tmp_path)
+    add_notes(r, 4, "old")
+    snap = r.store.newest_verified_snapshot()
+    from storage.safety import create_snapshot
+    snap = create_snapshot(r.database, r.store.backups_dir, "manual")
+    assert snap.note_count == 4
+    add_notes(r, 3, "newer")
+    r.store.request_restore(snap.path.name)
+    shutdown(r)
+
+    r2 = start(tmp_path)  # no prompt allowed: the user already chose
+    count = r2.database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+    assert count == 4
+    assert any("at the user's request" in e for e in r2.events)
+    assert list(r2.store.quarantine_dir.iterdir()), "the replaced files must be kept"
+    assert not r2.store.restore_request_path.exists()
+    shutdown(r2)
+
+
+def test_requested_restore_of_missing_snapshot_is_skipped_safely(tmp_path):
+    r = start(tmp_path)
+    add_notes(r, 2)
+    r.store.request_restore("notes-manual-nope.db")
+    shutdown(r)
+    r2 = start(tmp_path)
+    assert r2.database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 2
+    assert any("skipped" in e for e in r2.events)
+    shutdown(r2)

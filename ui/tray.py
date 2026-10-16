@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 class TrayIcon(QSystemTrayIcon):
     show_requested = Signal()
     new_note_requested = Signal()
+    data_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self, icon: QIcon, parent=None):
@@ -22,6 +23,9 @@ class TrayIcon(QSystemTrayIcon):
 
         new_action = menu.addAction("New Note")
         new_action.triggered.connect(self.new_note_requested)
+
+        data_action = menu.addAction("Data, Trash && Backups...")
+        data_action.triggered.connect(self.data_requested)
 
         menu.addSeparator()
         quit_action = menu.addAction("Quit Quick Notes")

@@ -49,7 +49,8 @@ def test_inspect_fresh_empty_schema_is_fine(tmp_path):
     d = Database(path)
     d.connect()
     checkpoint_and_close(d)
-    assert inspect_database_file(path).size == 16384
+    report = inspect_database_file(path)
+    assert report.size == report.declared_size and report.size > 0
     assert not inspect_database_file(path).suspicious
 
 

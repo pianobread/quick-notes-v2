@@ -62,6 +62,24 @@ class Note:
     plain_text: str
     created_at: datetime
     modified_at: datetime
+    #: Set while the note is in the Trash; ``None`` for a live note.
+    deleted_at: Optional[datetime] = None
+
+    @property
+    def display_name(self) -> str:
+        return derive_display_name(self.plain_text)
+
+
+@dataclass
+class Revision:
+    """An earlier saved state of a note (see storage/notes_repository.py)."""
+
+    id: int
+    note_id: int
+    content_html: str
+    plain_text: str
+    saved_at: datetime
+    reason: str  # "auto" | "deleted" | "before-restore"
 
     @property
     def display_name(self) -> str:

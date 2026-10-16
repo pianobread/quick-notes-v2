@@ -105,6 +105,16 @@ def open_store(
         if copied:
             events.append(f"settings copied from {copied}")
 
+    requested = store.take_restore_request()
+    if requested:
+        snapshot = store.find_snapshot(requested)
+        if snapshot is None:
+            events.append(f"requested restore of {requested} skipped: not found or failed verification")
+            logger.error("Requested restore of %s skipped (missing or unverified)", requested)
+        else:
+            store.restore_snapshot(snapshot, db_path)
+            events.append(f"restored {snapshot.path.name} at the user's request")
+
     health = store.evaluate_before_open(db_path)
     database: Optional[Database] = None
 

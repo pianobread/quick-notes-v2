@@ -28,8 +28,21 @@ CREATE INDEX IF NOT EXISTS idx_notes_modified_at
 """
 
 
+REVISIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS note_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id INTEGER NOT NULL,
+    content_html TEXT NOT NULL,
+    plain_text TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revisions_note ON note_revisions (note_id, saved_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_deleted_at ON notes (deleted_at);
+"""
+
 APPLICATION_ID = 0x514E4F54  # "QNOT": marks the file as a Quick Notes database
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class StorageError(Exception):
@@ -97,6 +110,7 @@ class Database:
             conn.execute("PRAGMA trusted_schema = OFF;")
             self._check_application_id(conn)
             conn.executescript(SCHEMA)
+            self._migrate(conn)
             self._stamp_format(conn)
             self._read_back_pragmas(conn)
         except sqlite3.Error as exc:
@@ -105,6 +119,31 @@ class Database:
             # handles/locks) open after a failed start.
             self.close()
             raise StorageError(f"Could not open the notes database: {exc}") from exc
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """Additive, transactional upgrades. Nothing is dropped or rewritten,
+        so an interrupted upgrade rolls back and the old data is untouched.
+
+        v2: ``notes.deleted_at`` (Trash) and the ``note_revisions`` table.
+        """
+        version = conn.execute("PRAGMA user_version;").fetchone()[0]
+        if version >= 2:
+            return
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(notes);")}
+        statements = ["BEGIN IMMEDIATE;"]
+        if "deleted_at" not in columns:
+            statements.append("ALTER TABLE notes ADD COLUMN deleted_at TEXT;")
+        statements.append(REVISIONS_SCHEMA)
+        statements.append("COMMIT;")
+        try:
+            conn.executescript("\n".join(statements))
+        except sqlite3.Error:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        logger.info("Database upgraded to format 2 (Trash and note history).")
 
     def _check_application_id(self, conn: sqlite3.Connection) -> None:
         current = conn.execute("PRAGMA application_id;").fetchone()[0]

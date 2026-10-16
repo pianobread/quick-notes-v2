@@ -38,7 +38,13 @@ from app.startup import (
     open_store,
 )
 from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
+from storage.gdrive import GoogleClient, GoogleDriveProvider, TokenStore, authorize
+from storage.offsite import FolderProvider, OffsiteManager
+from ui.data_dialog import DataDialog
 from utils.paths import (
+    get_google_client_path,
+    get_google_token_path,
+    get_offsite_config_path,
     get_app_data_dir,
     get_database_path,
     get_profile,
@@ -107,6 +113,20 @@ class QuickNotesApp:
         self.repository = NotesRepository(self.database)
         self.note_manager = NoteManager(self.repository)
 
+        # Off-site copies (folder or Google Drive). Never blocks or breaks the app.
+        self.google_client_path = get_google_client_path()
+        self.drive_tokens = TokenStore(get_google_token_path())
+        self.offsite = OffsiteManager(
+            profile_dir, self.store.backups_dir, get_offsite_config_path(), self._make_provider
+        )
+        try:
+            expired = self.repository.purge_expired()
+            if expired:
+                logger.info("Erased %d note(s) that had been in the Trash for 30 days.", expired)
+        except StorageError:
+            logger.exception("Could not clear expired Trash entries")
+        self.offsite.sync_in_background()
+
         icon = self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
         self.window = MainWindow(self.settings)
         self.window.setWindowIcon(icon)
@@ -135,6 +155,7 @@ class QuickNotesApp:
 
         self.tray.show_requested.connect(self.show_window)
         self.tray.new_note_requested.connect(self.create_new_note)
+        self.tray.data_requested.connect(self.open_data_dialog)
         self.tray.quit_requested.connect(self.quit)
 
     def start(self) -> None:
@@ -480,6 +501,7 @@ class QuickNotesApp:
             self._shortcut_manager.unregister_all()
         self._snapshot_timer.stop()
         self._take_snapshot("shutdown")
+        self.offsite.sync_blocking(20.0)  # bounded wait; failures are only recorded
         notes = self._count_notes()
         size = self._db_size()
         self.database.close()
@@ -488,6 +510,50 @@ class QuickNotesApp:
         self.qt_app.quit()
 
     # -- data protection --------------------------------------------------------
+
+    # -- Trash, history and off-site backup -----------------------------------------
+
+    def _make_provider(self, cfg):
+        if cfg.provider == "folder":
+            return FolderProvider(Path(cfg.folder)) if cfg.folder else None
+        client = GoogleClient.load(self.google_client_path)
+        if client is None or not self.drive_tokens.connected:
+            return None
+        return GoogleDriveProvider(client, self.drive_tokens, self.store.profile_dir / "gdrive-state.json")
+
+    def google_client_available(self) -> bool:
+        return GoogleClient.load(self.google_client_path) is not None
+
+    def connect_drive(self) -> None:
+        """Runs on a worker thread: opens the browser, waits for sign-in, saves the token."""
+        client = GoogleClient.load(self.google_client_path)
+        if client is None:
+            raise StorageError("google_client.json is missing or invalid.")
+        refresh = authorize(client, lambda url: QDesktopServices.openUrl(QUrl(url)))
+        self.drive_tokens.save(refresh)
+        self.offsite._update_state(last_error=None, needs_reconnect=False)
+
+    def take_manual_snapshot(self) -> None:
+        self._take_snapshot("manual")
+
+    def open_data_dialog(self) -> None:
+        self.window.flush_pending_edits()
+        current = self.note_manager.current_note
+        dialog = DataDialog(self, current.id if current else None, self.window)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        dialog.data_changed.connect(self._refresh_note_list)
+        dialog.note_reloaded.connect(self._reload_current_note)
+        dialog.quit_requested.connect(self.quit)
+        dialog.exec()
+
+    def _reload_current_note(self) -> None:
+        current = self.note_manager.current_note
+        if current is None:
+            return
+        note = self.note_manager.open_note(current.id)
+        if note is not None:
+            self.window.load_note_html(note.content_html)
+        self._refresh_note_list()
 
     def _count_notes(self) -> int:
         try:
@@ -526,6 +592,11 @@ class QuickNotesApp:
             return
         self._take_snapshot("auto")
         self._last_snapshot_signature = signature
+        self.offsite.sync_in_background()
+        try:
+            self.repository.purge_expired()
+        except StorageError:
+            logger.exception("Could not clear expired Trash entries")
 
     def _ask_recovery(self, prompt: RecoveryPrompt) -> str:
         """Show the recovery choices; the user decides, nothing is automatic."""
