@@ -12,7 +12,7 @@ import logging
 from typing import List, Optional
 
 from models.note import Note
-from storage.notes_repository import NotesRepository
+from storage.notes_repository import NoteNotFoundError, NotesRepository
 from utils.html_text import html_to_plain_text
 
 logger = logging.getLogger(__name__)
@@ -97,9 +97,20 @@ class NoteManager:
             self._set_current(note, reset_anchor=True)
             return note
 
-        updated = self._repository.update(
-            self._current_note.id, content_html=content_html, plain_text=plain_text
-        )
+        try:
+            updated = self._repository.update(
+                self._current_note.id, content_html=content_html, plain_text=plain_text
+            )
+        except NoteNotFoundError:
+            # The open note vanished underneath us. Never drop what the user
+            # typed: store it as a new note instead.
+            logger.warning(
+                "Note id=%s no longer exists; saving its content as a new note",
+                self._current_note.id,
+            )
+            note = self._repository.create(content_html=content_html, plain_text=plain_text)
+            self._set_current(note, reset_anchor=True)
+            return note
         # Keep the anchor pointing at this note; editing does not move it.
         self._current_note = updated
         return updated
@@ -169,8 +180,9 @@ class NoteManager:
         return not plain and "<img" not in html
 
     def clean_empty_notes(self) -> int:
-        """Purge any saved empty notes from the repository."""
-        return self._repository.delete_empty_notes()
+        """Purge saved empty notes, never touching the note that is open."""
+        keep = [self._current_note.id] if self._current_note is not None else []
+        return self._repository.delete_empty_notes(exclude_ids=keep)
 
     # -- previous-note navigation ----------------------------------------
 

@@ -28,7 +28,13 @@ from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
 from ui.settings_window import SettingsWindow
 from ui.tray import TrayIcon
-from utils.paths import get_database_path, get_settings_path
+from storage.safety import SnapshotRefused, create_snapshot, inspect_database_file, quarantine_database_files
+from utils.paths import (
+    get_backups_dir,
+    get_database_path,
+    get_quarantine_dir,
+    get_settings_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +54,27 @@ class QuickNotesApp:
         self.settings_manager = SettingsManager(get_settings_path())
         self.settings = self.settings_manager.load()
 
-        self.database = Database(get_database_path())
+        if self.settings_manager.load_warning:
+            logger.warning("Settings: %s", self.settings_manager.load_warning)
+
+        db_path = get_database_path()
+        self._preserve_if_suspicious(db_path)
+
+        self.database = Database(db_path)
         try:
             self.database.connect()
         except StorageError as exc:
-            self._show_fatal_error(str(exc))
+            # Keep an untouched copy of whatever is on disk before anyone
+            # (a user, a recovery tool, a later launch) works on it. The
+            # original file is never moved, reset, or replaced here.
+            kept = self._quarantine(db_path, "open-failed")
+            message = str(exc)
+            if kept is not None:
+                message += f"\n\nA copy of the database files was saved to:\n{kept}"
+            self._show_fatal_error(message)
             raise
+
+        self._take_snapshot("startup")
 
         self.repository = NotesRepository(self.database)
         self.note_manager = NoteManager(self.repository)
@@ -413,12 +434,42 @@ class QuickNotesApp:
         self.window.flush_pending_edits()
         if self.note_manager.is_current_note_empty() and self.note_manager.current_note is not None:
             self.note_manager.delete_note(self.note_manager.current_note.id)
-        self.note_manager.clean_empty_notes()
+        # No global empty-note purge on quit: only this session's own blank
+        # current note is removed above. Other notes are never touched here.
         if self._shortcut_manager is not None:
             self._shortcut_manager.unregister_all()
+        self._take_snapshot("shutdown")
         self.database.close()
         self.tray.hide()
         self.qt_app.quit()
+
+    # -- data protection --------------------------------------------------------
+
+    def _quarantine(self, db_path, reason: str):
+        try:
+            return quarantine_database_files(db_path, get_quarantine_dir(), reason)
+        except Exception:  # noqa: BLE001 - protection must never block startup
+            logger.exception("Could not quarantine database files")
+            return None
+
+    def _preserve_if_suspicious(self, db_path) -> None:
+        try:
+            report = inspect_database_file(db_path)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not inspect the database file")
+            return
+        if report.suspicious:
+            for problem in report.problems:
+                logger.error("Database file problem: %s", problem)
+            self._quarantine(db_path, "suspicious-file")
+
+    def _take_snapshot(self, label: str) -> None:
+        try:
+            create_snapshot(self.database, get_backups_dir(), label)
+        except SnapshotRefused as exc:
+            logger.error("Snapshot '%s' refused: %s", label, exc)
+        except Exception:  # noqa: BLE001 - a failed backup must not stop the app
+            logger.exception("Snapshot '%s' failed", label)
 
     def _show_fatal_error(self, message: str) -> None:
         QMessageBox.critical(None, "Quick Notes", f"Quick Notes could not start:\n\n{message}")

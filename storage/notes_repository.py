@@ -5,12 +5,18 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from models.note import Note
 from storage.database import Database, StorageError
 
 logger = logging.getLogger(__name__)
+
+
+class NoteNotFoundError(StorageError):
+    """The note being updated no longer exists (for example it was removed
+    by another action). Callers can recover by re-creating the note from
+    the content they hold rather than losing it."""
 
 
 def _parse_timestamp(value: str) -> datetime:
@@ -120,7 +126,7 @@ class NotesRepository:
                 (content_html, plain_text, now, note_id),
             )
             if cursor.rowcount == 0:
-                raise StorageError(f"No note with id {note_id} to update.")
+                raise NoteNotFoundError(f"No note with id {note_id} to update.")
 
         updated = self.get(note_id)
         assert updated is not None
@@ -139,14 +145,24 @@ class NotesRepository:
             cursor.execute(f"DELETE FROM notes WHERE id IN ({placeholders})", tuple(note_ids))
             return cursor.rowcount
 
-    def delete_empty_notes(self) -> int:
+    def delete_empty_notes(self, exclude_ids: Sequence[int] = ()) -> int:
+        """Delete blank notes (no text and no image), except ``exclude_ids``.
+
+        Callers must always exclude the note that is currently open: it may
+        legitimately be blank because the user has not typed yet.
+        """
+        exclude = [int(i) for i in exclude_ids]
+        clause = ""
+        if exclude:
+            clause = " AND id NOT IN (" + ",".join("?" for _ in exclude) + ")"
         with self._db.transaction() as cursor:
             cursor.execute(
                 """
                 DELETE FROM notes
                 WHERE (plain_text IS NULL OR TRIM(plain_text) = '')
                   AND (content_html IS NULL OR content_html NOT LIKE '%<img%')
-                """
+                """ + clause,
+                tuple(exclude),
             )
             return cursor.rowcount
 

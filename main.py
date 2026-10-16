@@ -8,7 +8,11 @@ import traceback
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.application import QuickNotesApp
+from utils.activation import ActivationServer, notify_running_instance
+from utils.diagnostics import log_startup_info
+from utils.instance_guard import InstanceGuard, InstanceGuardError
 from utils.logging_setup import configure_logging
+from utils.paths import get_instance_lock_path, get_profile
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +39,49 @@ def install_exception_hook() -> None:
 def main() -> int:
     configure_logging()
     install_exception_hook()
+    # Record exactly which files this process will use, before touching them.
+    log_startup_info(logger)
 
     app = QApplication(sys.argv)
     app.setApplicationName("Quick Notes")
     app.setOrganizationName("QuickNotes")
 
-    quick_notes = QuickNotesApp(app)
-    quick_notes.start()
+    profile = get_profile()
+    guard = InstanceGuard(profile, get_instance_lock_path())
+    try:
+        acquired = guard.acquire()
+    except InstanceGuardError as exc:
+        logger.critical("Could not take the instance guard: %s", exc)
+        QMessageBox.critical(
+            None,
+            "Quick Notes",
+            "Quick Notes could not make sure it is the only copy running, so it "
+            f"did not start (to protect your notes).\n\n{exc}",
+        )
+        return 1
 
-    return app.exec()
+    if not acquired:
+        # Another instance owns this profile: bring it to the front and exit.
+        if notify_running_instance(profile):
+            return 0
+        info = guard.read_info()
+        QMessageBox.warning(
+            None,
+            "Quick Notes",
+            "Quick Notes is already running but is not responding.\n\n"
+            "Wait a moment and try again, or end the running copy in Task Manager."
+            + (f"\n\n(Running copy: process {info['pid']})" if info.get("pid") else ""),
+        )
+        return 0
+
+    try:
+        quick_notes = QuickNotesApp(app)
+        activation = ActivationServer(profile, quick_notes.show_window)
+        activation.start()
+        quick_notes.start()
+        return app.exec()
+    finally:
+        guard.release()
 
 
 if __name__ == "__main__":

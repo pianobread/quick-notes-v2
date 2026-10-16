@@ -66,6 +66,9 @@ class Database:
             self._connection.executescript(SCHEMA)
         except sqlite3.Error as exc:
             logger.exception("Failed to open/initialize database at %s", self.db_path)
+            # Do not leave a half-initialised connection (and its file
+            # handles/locks) open after a failed start.
+            self.close()
             raise StorageError(f"Could not open the notes database: {exc}") from exc
 
     def close(self) -> None:
@@ -94,12 +97,36 @@ class Database:
         conn = self.connection
         cursor = conn.cursor()
         try:
-            cursor.execute("BEGIN;")
+            cursor.execute("BEGIN IMMEDIATE;")
             yield cursor
             conn.commit()
-        except sqlite3.Error as exc:
-            conn.rollback()
-            logger.exception("Database transaction failed")
-            raise StorageError(f"A database operation failed: {exc}") from exc
+        except BaseException as exc:
+            # Roll back on *any* exception, not only sqlite3 errors. A domain
+            # error (e.g. "no such note") raised inside the block used to skip
+            # the rollback and leave the connection inside an open write
+            # transaction, blocking every other writer.
+            self._rollback_quietly(conn)
+            if isinstance(exc, sqlite3.Error):
+                logger.exception("Database transaction failed")
+                raise StorageError(f"A database operation failed: {exc}") from exc
+            raise
         finally:
             cursor.close()
+
+    @staticmethod
+    def _rollback_quietly(conn: sqlite3.Connection) -> None:
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+        except sqlite3.Error:
+            logger.exception("Rollback failed")
+
+    def quick_check(self) -> list:
+        """Run SQLite's integrity check; returns a list of problem strings
+        (empty when the database is healthy)."""
+        try:
+            rows = self.connection.execute("PRAGMA integrity_check;").fetchall()
+        except sqlite3.Error as exc:
+            return [f"integrity_check failed to run: {exc}"]
+        messages = [str(r[0]) for r in rows]
+        return [] if messages == ["ok"] else messages

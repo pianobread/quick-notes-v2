@@ -9,6 +9,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import os
+import shutil
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -237,31 +240,91 @@ DEFAULTS = Settings()
 
 
 class SettingsManager:
+    """Loads and saves settings without ever silently destroying a file the
+    app could not read.
+
+    Load ladder: settings.json -> settings.json.bak -> defaults. An
+    unreadable file is copied to ``settings.json.corrupt-<time>`` before
+    anything else happens, so a later save cannot erase the evidence.
+    """
+
     def __init__(self, settings_path: Path):
         self._path = settings_path
-        self._settings = DEFAULTS
+        self._settings = Settings()
+        #: "missing" | "file" | "backup" | "defaults" - where the current
+        #: settings came from, for diagnostics.
+        self.source = "defaults"
+        #: Human-readable note about a fallback that happened on load, if any.
+        self.load_warning: Optional[str] = None
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def backup_path(self) -> Path:
+        return self._path.with_name(self._path.name + ".bak")
 
     @property
     def settings(self) -> Settings:
         return self._settings
 
+    @staticmethod
+    def _parse(path: Path) -> Settings:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("settings file did not contain a JSON object")
+        known_fields = {f.name for f in dataclasses.fields(Settings)}
+        filtered: Dict[str, Any] = {k: v for k, v in raw.items() if k in known_fields}
+        merged = {**dataclasses.asdict(DEFAULTS), **filtered}
+        return Settings(**merged).clamped()
+
+    def _preserve_unreadable(self) -> Optional[Path]:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = self._path.with_name(f"{self._path.name}.corrupt-{stamp}")
+        n = 1
+        while target.exists():
+            n += 1
+            target = self._path.with_name(f"{self._path.name}.corrupt-{stamp}-{n}")
+        try:
+            shutil.copy2(self._path, target)
+            return target
+        except OSError:
+            logger.exception("Could not preserve the unreadable settings file")
+            return None
+
     def load(self) -> Settings:
+        self.load_warning = None
         if not self._path.exists():
-            self._settings = DEFAULTS
+            self._settings = Settings()
+            self.source = "missing"
             return self._settings
 
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise ValueError("settings file did not contain a JSON object")
-            known_fields = {f.name for f in dataclasses.fields(Settings)}
-            filtered: Dict[str, Any] = {k: v for k, v in raw.items() if k in known_fields}
-            merged = {**dataclasses.asdict(DEFAULTS), **filtered}
-            self._settings = Settings(**merged).clamped()
+            self._settings = self._parse(self._path)
+            self.source = "file"
+            return self._settings
         except (json.JSONDecodeError, ValueError, TypeError, OSError) as exc:
-            logger.warning("Could not read settings (%s); using defaults.", exc)
-            self._settings = DEFAULTS
+            logger.warning("Could not read settings (%s).", exc)
+            kept = self._preserve_unreadable()
+            reason = f"settings file unreadable ({exc})"
+            if kept is not None:
+                reason += f"; original kept as {kept.name}"
 
+        if self.backup_path.exists():
+            try:
+                self._settings = self._parse(self.backup_path)
+                self.source = "backup"
+                self.load_warning = reason + "; restored the previous good copy"
+                logger.warning(self.load_warning)
+                return self._settings
+            except (json.JSONDecodeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("Settings backup is unreadable too (%s).", exc)
+
+        self._settings = Settings()
+        self.source = "defaults"
+        self.load_warning = reason + "; using defaults"
+        logger.warning(self.load_warning)
         return self._settings
 
     def save(self, settings: Settings) -> None:
@@ -269,11 +332,22 @@ class SettingsManager:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = self._path.with_suffix(".tmp")
-            tmp_path.write_text(
-                json.dumps(dataclasses.asdict(settings), indent=2), encoding="utf-8"
-            )
+            payload = json.dumps(dataclasses.asdict(settings), indent=2)
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Keep the previous good file as .bak, but only if it parses:
+            # never overwrite a good backup with a bad file.
+            if self._path.exists():
+                try:
+                    self._parse(self._path)
+                    shutil.copy2(self._path, self.backup_path)
+                except (json.JSONDecodeError, ValueError, TypeError, OSError):
+                    pass
             tmp_path.replace(self._path)
             self._settings = settings
+            self.source = "file"
         except OSError:
             logger.exception("Failed to save settings")
             raise
