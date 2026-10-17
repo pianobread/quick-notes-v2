@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence
 
-from models.note import Note, Revision
+from models.note import SUMMARY_TEXT_CHARS, Note, NoteSummary, Revision
 from storage.database import Database, StorageError
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,14 @@ def _row_to_revision(row) -> Revision:
         plain_text=row["plain_text"],
         saved_at=_parse_timestamp(row["saved_at"]),
         reason=row["reason"],
+    )
+
+
+def _row_to_summary(row) -> NoteSummary:
+    return NoteSummary(
+        id=row["id"],
+        plain_text=row["plain_text"] or "",
+        modified_at=_parse_timestamp(row["modified_at"]),
     )
 
 
@@ -124,6 +132,18 @@ class NotesRepository:
             "SELECT * FROM notes WHERE deleted_at IS NULL ORDER BY modified_at DESC, id DESC"
         )
         return [_row_to_note(row) for row in cursor.fetchall()]
+
+    def get_summaries(self) -> List[NoteSummary]:
+        """Id, title text and modified time of every live note, newest first.
+
+        Never reads ``content_html``, so cost does not grow with pictures.
+        """
+        cursor = self._db.connection.execute(
+            "SELECT id, substr(plain_text, 1, ?) AS plain_text, modified_at FROM notes "
+            "WHERE deleted_at IS NULL ORDER BY modified_at DESC, id DESC",
+            (SUMMARY_TEXT_CHARS,),
+        )
+        return [_row_to_summary(row) for row in cursor.fetchall()]
 
     def get_many(self, note_ids: List[int]) -> List[Note]:
         if not note_ids:
@@ -345,6 +365,21 @@ class NotesRepository:
                 tuple(exclude),
             )
             return cursor.rowcount
+
+    def search_summaries(self, query: str) -> List[NoteSummary]:
+        """Like :meth:`search` but returns light summaries (no HTML)."""
+        query = (query or "").strip()
+        if not query:
+            return self.get_summaries()
+        cursor = self._db.connection.execute(
+            """
+            SELECT id, substr(plain_text, 1, ?) AS plain_text, modified_at FROM notes
+            WHERE deleted_at IS NULL AND plain_text LIKE ?
+            ORDER BY modified_at DESC, id DESC
+            """,
+            (SUMMARY_TEXT_CHARS, f"%{query}%"),
+        )
+        return [_row_to_summary(row) for row in cursor.fetchall()]
 
     def search(self, query: str) -> List[Note]:
         query = (query or "").strip()

@@ -252,6 +252,10 @@ class OffsiteManager:
         self.state_path = self.profile_dir / STATE_NAME
         self._factory = provider_factory
         self._lock = threading.Lock()
+        # Serialises read-modify-write of the state file: the sync thread and the
+        # Google sign-in thread both update it, and an unlocked update could
+        # overwrite a flag (e.g. needs_reconnect) the other had just set.
+        self._state_lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
 
     # -- config / state ----------------------------------------------------
@@ -263,12 +267,13 @@ class OffsiteManager:
         return _read_json(self.state_path)
 
     def _update_state(self, **changes: Any) -> None:
-        state = self.state()
-        state.update(changes)
-        try:
-            _write_json_atomic(self.state_path, state)
-        except OSError:
-            logger.exception("Could not write %s", self.state_path)
+        with self._state_lock:
+            state = self.state()
+            state.update(changes)
+            try:
+                _write_json_atomic(self.state_path, state)
+            except OSError:
+                logger.exception("Could not write %s", self.state_path)
 
     def status_text(self) -> str:
         cfg = self.config()

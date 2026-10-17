@@ -41,8 +41,17 @@ from models.note import derive_display_name
 from storage.notes_repository import TRASH_RETENTION
 from storage.offsite import OffsiteConfig, OffsiteError, RemoteBackup
 from storage.safety import list_snapshots
+from ui.dialog_lifetime import run_modal
 
 logger = logging.getLogger(__name__)
+
+
+# Jobs that are still running. A job is deliberately *not* parented to the
+# dialog that started it: the dialog can be closed (and destroyed) while a
+# backup or restore is still running, and the worker thread must never emit
+# from a QObject that has been deleted. This set keeps each job alive until
+# its result has been delivered.
+_ACTIVE_JOBS: set = set()
 
 
 class _Job(QObject):
@@ -55,6 +64,7 @@ class _Job(QObject):
         self._fn = fn
 
     def start(self) -> None:
+        _ACTIVE_JOBS.add(self)
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
@@ -81,6 +91,7 @@ class DataDialog(QDialog):
         self._app = app
         self._note_id = current_note_id
         self._jobs: List[_Job] = []
+        self._closed = False
         self.setWindowTitle("Quick Notes: Data, Trash and Backups")
         self.resize(560, 520)
 
@@ -100,16 +111,25 @@ class DataDialog(QDialog):
     # ------------------------------------------------------------------ helpers
 
     def _run(self, fn, on_done):
-        job = _Job(fn, self)
+        job = _Job(fn)  # no parent: see _ACTIVE_JOBS
         self._jobs.append(job)
 
         def finish(result, exc):
+            _ACTIVE_JOBS.discard(job)
             if job in self._jobs:
                 self._jobs.remove(job)
+            if self._closed:
+                return  # the dialog is gone; its widgets must not be touched
             on_done(result, exc)
 
         job.done.connect(finish)
         job.start()
+
+    def done(self, result: int) -> None:
+        # Called by accept/reject/close. Flag it before the widgets are
+        # destroyed so a job that finishes later does nothing.
+        self._closed = True
+        super().done(result)
 
     def _confirm(self, text: str) -> bool:
         return QMessageBox.question(self, "Quick Notes", text) == QMessageBox.StandardButton.Yes
@@ -458,4 +478,4 @@ class DataDialog(QDialog):
             self._run(lambda: self._app.offsite.fetch_into_backups(backup), downloaded)
 
         go.clicked.connect(chosen)
-        picker.exec()
+        run_modal(picker)

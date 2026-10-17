@@ -24,6 +24,7 @@ still round-trips exactly as before, so existing notes keep working.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections import OrderedDict
 from typing import Optional
@@ -71,7 +72,12 @@ class InlineImageHandler(QPyTextObject):
     """
 
     _MAX_DECODED = 24  # decoded pictures kept in memory
+    _MAX_DECODED_BYTES = 64 * 1024 * 1024  # ...and never more than this much
     _MAX_SCALED = 64  # screen-sized copies kept in memory
+    _MAX_SCALED_BYTES = 64 * 1024 * 1024
+    #: Pictures wider than this (pixels) are reduced when decoded, whatever way
+    #: they got into the note (the editor applies the same limit on insert).
+    _MAX_DECODED_WIDTH = 1800
 
     def __init__(self, parent: Optional[QObject] = None):
         super().__init__(parent)
@@ -79,6 +85,8 @@ class InlineImageHandler(QPyTextObject):
         self._default_em_points = 16.0
         self._decoded: "OrderedDict[str, Optional[QImage]]" = OrderedDict()
         self._scaled: "OrderedDict[tuple, QImage]" = OrderedDict()
+        self._decoded_bytes = 0
+        self._scaled_bytes = 0
 
     # -- appearance defaults (driven by Settings) -----------------------------
 
@@ -206,14 +214,17 @@ class InlineImageHandler(QPyTextObject):
 
     @staticmethod
     def _cache_key(name: str) -> str:
-        """A short stand-in for a (possibly megabytes-long) data: URI, so
-        looking an image up on every repaint doesn't hash the whole thing."""
-        n = len(name)
-        if n <= 512:
+        """A short, collision-resistant stand-in for a (possibly megabytes-long)
+        data: URI, so the cache holds a 32-character key instead of the URI.
+
+        Every character of the name is hashed, so two different pictures can
+        never share a key (an earlier version sampled a few slices and could
+        confuse two same-length pictures that matched at the sampled spots).
+        """
+        if len(name) <= 512:
             return name
-        step = n // 8
-        samples = "|".join(name[i : i + 48] for i in range(0, n - 48, step))
-        return f"{n}:{samples}:{name[-48:]}"
+        digest = hashlib.blake2b(name.encode("utf-8", "surrogatepass"), digest_size=16)
+        return f"{len(name)}:{digest.hexdigest()}"
 
     def _load_picture(self, doc: QTextDocument, name: str) -> Optional[QImage]:
         key = self._cache_key(name)
@@ -222,10 +233,34 @@ class InlineImageHandler(QPyTextObject):
             return self._decoded[key]
 
         image = self._decode_picture(doc, name)
+        if image is not None and image.width() > self._MAX_DECODED_WIDTH:
+            image = self._limit_width(image)
         self._decoded[key] = image
-        while len(self._decoded) > self._MAX_DECODED:
-            self._decoded.popitem(last=False)
+        self._decoded_bytes += self._image_bytes(image)
+        self._evict(self._decoded, self._MAX_DECODED, self._MAX_DECODED_BYTES, "_decoded_bytes")
         return image
+
+    @staticmethod
+    def _image_bytes(image: Optional[QImage]) -> int:
+        return int(image.sizeInBytes()) if image is not None else 0
+
+    def _evict(self, cache: "OrderedDict", max_entries: int, max_bytes: int, counter: str) -> None:
+        """Drop oldest entries until under both limits; the newest always stays."""
+        while len(cache) > 1 and (len(cache) > max_entries or getattr(self, counter) > max_bytes):
+            _, old = cache.popitem(last=False)
+            setattr(self, counter, getattr(self, counter) - self._image_bytes(old))
+
+    @classmethod
+    def _limit_width(cls, image: QImage) -> QImage:
+        """Shrink a very wide picture, keeping its on-screen (device-independent)
+        size: the pixel ratio is raised by the same factor the pixels are cut."""
+        original = image.deviceIndependentSize()
+        reduced = image.scaledToWidth(
+            cls._MAX_DECODED_WIDTH, Qt.TransformationMode.SmoothTransformation
+        )
+        if original.width() > 0:
+            reduced.setDevicePixelRatio(reduced.width() / original.width())
+        return reduced
 
     @staticmethod
     def _decode_picture(doc: QTextDocument, name: str) -> Optional[QImage]:
@@ -314,6 +349,6 @@ class InlineImageHandler(QPyTextObject):
         )
         scaled.setDevicePixelRatio(dpr)
         self._scaled[key] = scaled
-        while len(self._scaled) > self._MAX_SCALED:
-            self._scaled.popitem(last=False)
+        self._scaled_bytes += self._image_bytes(scaled)
+        self._evict(self._scaled, self._MAX_SCALED, self._MAX_SCALED_BYTES, "_scaled_bytes")
         return scaled

@@ -23,6 +23,7 @@ import pdfexport
 
 from app.note_manager import NoteManager
 from app.settings import SettingsManager
+from models.note import NoteSummary
 from storage.database import Database, StorageError
 from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
@@ -41,6 +42,7 @@ from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
 from storage.gdrive import GoogleClient, GoogleDriveProvider, TokenStore, authorize
 from storage.offsite import FolderProvider, OffsiteManager
 from ui.data_dialog import DataDialog
+from ui.dialog_lifetime import run_modal
 from utils.paths import (
     get_google_client_path,
     get_google_token_path,
@@ -204,7 +206,7 @@ class QuickNotesApp:
 
     def _open_most_recent_or_new(self) -> None:
         self.note_manager.clean_empty_notes()
-        notes = self.note_manager.get_all_notes()
+        notes = self.note_manager.get_note_summaries()
         if notes:
             note = self.note_manager.open_note(notes[0].id)
             self.window.load_note_html(note.content_html)
@@ -237,10 +239,14 @@ class QuickNotesApp:
         self._refresh_note_list()
 
     def save_current_note(self, content_html: str) -> None:
+        previous = self.note_manager.current_note
+        previous_id = previous.id if previous is not None else None
         try:
             self.note_manager.save_current_note(content_html)
             self._save_failing = False
+            saved = True
         except StorageError:
+            saved = False
             logger.exception("Autosave failed")
             # Never rely on the database alone for text the user just typed:
             # keep a copy on disk outside it.
@@ -256,7 +262,17 @@ class QuickNotesApp:
                 self._show_transient_error(
                     "Could not save your note to the database. Your recent edits may not have been saved." + where
                 )
-        self._refresh_note_list()
+        if not saved:
+            return  # nothing changed in the database, so the list is still right
+        current = self.note_manager.current_note
+        if current is None or current.id != previous_id:
+            # The save created a new note (nothing was open, or the open one
+            # vanished): rebuild the list rather than patching one row.
+            self._refresh_note_list()
+        else:
+            # Only this note changed: update its row instead of re-reading and
+            # rebuilding every note.
+            self.window.update_note_in_list(NoteSummary.from_note(current), current.id)
 
     def delete_notes(self, note_ids: List[int]) -> None:
         if not note_ids:
@@ -434,12 +450,12 @@ class QuickNotesApp:
             self._show_transient_error("No notes were found in that file.")
 
     def search_notes(self, query: str) -> None:
-        notes = self.note_manager.search_notes(query)
+        notes = self.note_manager.search_note_summaries(query)
         current = self.note_manager.current_note
         self.window.refresh_note_list(notes, current.id if current else None)
 
     def _refresh_note_list(self) -> None:
-        notes = self.note_manager.get_all_notes()
+        notes = self.note_manager.get_note_summaries()
         current = self.note_manager.current_note
         self.window.refresh_note_list(notes, current.id if current else None)
 
@@ -467,8 +483,11 @@ class QuickNotesApp:
     def open_settings(self) -> None:
         dialog = SettingsWindow(self.settings, self.window)
         dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        if dialog.exec():
-            new_settings = dialog.result_settings()
+        # Read the result before the dialog is destroyed on close.
+        chosen: list = []
+        run_modal(dialog, lambda dlg: chosen.append(dlg.result_settings()) if dlg.result() else None)
+        if chosen:
+            new_settings = chosen[0]
             self.settings_manager.save(new_settings)
             self.settings = new_settings
             self.window.apply_settings(new_settings)
@@ -544,7 +563,7 @@ class QuickNotesApp:
         dialog.data_changed.connect(self._refresh_note_list)
         dialog.note_reloaded.connect(self._reload_current_note)
         dialog.quit_requested.connect(self.quit)
-        dialog.exec()
+        run_modal(dialog)
 
     def _reload_current_note(self) -> None:
         current = self.note_manager.current_note

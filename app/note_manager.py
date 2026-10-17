@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from models.note import Note
+from models.note import Note, NoteSummary
 from storage.notes_repository import NoteNotFoundError, NotesRepository
 from utils.html_text import html_to_plain_text
 
@@ -168,6 +168,13 @@ class NoteManager:
     def get_all_notes(self) -> List[Note]:
         return self._repository.get_all()
 
+    def get_note_summaries(self) -> List[NoteSummary]:
+        """Light list rows (no HTML) for the note list."""
+        return self._repository.get_summaries()
+
+    def search_note_summaries(self, query: str) -> List[NoteSummary]:
+        return self._repository.search_summaries(query)
+
     def search_notes(self, query: str) -> List[Note]:
         return self._repository.search(query)
 
@@ -194,31 +201,25 @@ class NoteManager:
         callers can check "what would happen" before deciding whether to
         navigate or hide.
         """
-        notes = self._repository.get_all()
+        notes = self._repository.get_summaries()  # ids only matter here
         if not notes:
             return None
 
         anchor_id = self._anchor_note_id
-        if anchor_id is None:
-            # Nothing has been opened yet this session; "previous" is
-            # simply the most recently modified note.
-            return notes[0]
-
-        for index, note in enumerate(notes):
-            if note.id == anchor_id:
-                if index + 1 < len(notes):
-                    return notes[index + 1]
-                # Anchor is the oldest note (possibly the only note);
-                # there is nothing older to go back to, so fall back to
-                # the most recently modified note - which, if the anchor
-                # is the only note in existence, is the anchor itself.
-                # Showing "the one note there is" is more useful than
-                # showing nothing.
-                return notes[0]
-
-        # Anchor no longer exists (e.g. it was deleted); fall back to
-        # the most recently modified note.
-        return notes[0]
+        target_id = notes[0].id
+        if anchor_id is not None:
+            for index, note in enumerate(notes):
+                if note.id == anchor_id:
+                    # The next-older note; if the anchor is the oldest (or the
+                    # only) note, fall back to the most recently modified one -
+                    # which for a single note is the anchor itself. If the
+                    # anchor no longer exists the loop finds nothing and the
+                    # most recently modified note is used.
+                    if index + 1 < len(notes):
+                        target_id = notes[index + 1].id
+                    break
+        # Nothing opened yet this session: "previous" is the most recent note.
+        return self._repository.get(target_id)
 
     def navigate_to_previous_note(self) -> Optional[Note]:
         """Move to the previous note, without touching the anchor."""

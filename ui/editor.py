@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
 from equations.model import EquationResource
+from ui.dialog_lifetime import run_modal
 from ui.equation_dialog import EquationDialog
 from ui.inline_images import InlineImageHandler, is_equation_name
 
@@ -638,15 +639,24 @@ class NoteEditor(QTextEdit):
             prefs_changed=self._on_equation_prefs,
         )
         dialog.setStyleSheet(self._dialog_stylesheet)
-        if not dialog.exec():
+        # Read everything needed out of the dialog, then let it be destroyed
+        # (it is a child of the editor and would otherwise live forever).
+        outcome: dict = {}
+
+        def collect(dlg) -> None:
+            outcome["latex"] = dlg.equation_text()
+            outcome["editor"] = dlg.editor_kind
+
+        accepted = run_modal(dialog, collect)
+        if not accepted:
             return
-        latex = dialog.equation_text()
+        latex = outcome.get("latex")
         if not latex:
             return
         if cursor_to_replace is not None:
-            self._replace_equation_at_cursor(cursor_to_replace, latex, editor=dialog.editor_kind)
+            self._replace_equation_at_cursor(cursor_to_replace, latex, editor=outcome["editor"])
         else:
-            self.insert_equation(latex, editor=dialog.editor_kind)
+            self.insert_equation(latex, editor=outcome["editor"])
 
     # -- internal -----------------------------------------------------------
 

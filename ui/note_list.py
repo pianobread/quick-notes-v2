@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPushButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -20,6 +21,26 @@ from PySide6.QtWidgets import (
 from models.note import Note
 
 _NOTE_ID_ROLE = 1000
+_MODIFIED_ROLE = 1001
+
+
+class _NoteListWidget(QListWidget):
+    """A list whose date tooltips are formatted only when actually shown.
+
+    Formatting a date per note on every rebuild was a measurable share of the
+    rebuild time; a tooltip is only ever needed for the one row under the mouse.
+    """
+
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip:
+            item = self.itemAt(event.pos())
+            modified = item.data(_MODIFIED_ROLE) if item is not None else None
+            if modified is not None:
+                QToolTip.showText(event.globalPos(), modified.strftime("%Y-%m-%d %H:%M"), self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().viewportEvent(event)
 
 
 class NoteListPanel(QWidget):
@@ -52,7 +73,7 @@ class NoteListPanel(QWidget):
         top_row.addWidget(new_button)
         layout.addLayout(top_row)
 
-        self._list = QListWidget()
+        self._list = _NoteListWidget()
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._show_context_menu)
@@ -85,17 +106,62 @@ class NoteListPanel(QWidget):
         layout.addLayout(bottom_row)
 
     def set_notes(self, notes: List[Note], selected_id: Optional[int] = None) -> None:
+        """Replace the list's rows. ``notes`` may be Notes or NoteSummary objects."""
         self._list.blockSignals(True)
-        self._list.clear()
-        for note in notes:
-            item = QListWidgetItem(note.display_name)
-            item.setData(_NOTE_ID_ROLE, note.id)
-            item.setToolTip(note.modified_at.strftime("%Y-%m-%d %H:%M"))
-            self._list.addItem(item)
+        self._list.setUpdatesEnabled(False)
+        try:
+            self._list.clear()
+            for note in notes:
+                item = self._make_item(note)
+                self._list.addItem(item)
+                if selected_id is not None and note.id == selected_id:
+                    item.setSelected(True)
+                    self._list.setCurrentItem(item)
+        finally:
+            self._list.setUpdatesEnabled(True)
+            self._list.blockSignals(False)
+
+    def update_note(self, note, selected_id: Optional[int] = None) -> None:
+        """Refresh a single row after that note was saved.
+
+        A saved note becomes the most recently modified one, so its row moves
+        to the top. While a search filter is active the list only shows
+        matches, so a note that is not already listed is not added.
+        """
+        row = self._row_of(note.id)
+        if row is None and self._search_box.text().strip():
+            return
+        self._list.blockSignals(True)
+        try:
+            if row is not None:
+                item = self._list.item(row)
+                item.setText(note.display_name)
+                item.setData(_MODIFIED_ROLE, note.modified_at)
+                if row != 0:
+                    was_selected = item.isSelected()
+                    item = self._list.takeItem(row)
+                    self._list.insertItem(0, item)
+                    item.setSelected(was_selected)
+            else:
+                item = self._make_item(note)
+                self._list.insertItem(0, item)
             if selected_id is not None and note.id == selected_id:
                 item.setSelected(True)
                 self._list.setCurrentItem(item)
-        self._list.blockSignals(False)
+        finally:
+            self._list.blockSignals(False)
+
+    def _make_item(self, note) -> QListWidgetItem:
+        item = QListWidgetItem(note.display_name)
+        item.setData(_NOTE_ID_ROLE, note.id)
+        item.setData(_MODIFIED_ROLE, note.modified_at)
+        return item
+
+    def _row_of(self, note_id: int) -> Optional[int]:
+        for i in range(self._list.count()):
+            if self._list.item(i).data(_NOTE_ID_ROLE) == note_id:
+                return i
+        return None
 
     def focus_search(self) -> None:
         self._search_box.setFocus()

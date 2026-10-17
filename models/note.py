@@ -70,6 +70,32 @@ class Note:
         return derive_display_name(self.plain_text)
 
 
+#: How much of a note's plain text a list row needs: its display name only
+#: ever uses the first line, truncated to MAX_DISPLAY_NAME_LENGTH characters.
+SUMMARY_TEXT_CHARS = 300
+
+
+@dataclass
+class NoteSummary:
+    """The few fields the note list needs, without the (possibly huge) HTML.
+
+    Loading full notes just to draw a list of titles pulls every picture in
+    every note through memory; a summary carries only a short text prefix.
+    """
+
+    id: int
+    plain_text: str  # only the first SUMMARY_TEXT_CHARS characters
+    modified_at: datetime
+
+    @property
+    def display_name(self) -> str:
+        return derive_display_name(self.plain_text)
+
+    @classmethod
+    def from_note(cls, note: "Note") -> "NoteSummary":
+        return cls(note.id, (note.plain_text or "")[:SUMMARY_TEXT_CHARS], note.modified_at)
+
+
 @dataclass
 class Revision:
     """An earlier saved state of a note (see storage/notes_repository.py)."""

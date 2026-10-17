@@ -130,8 +130,14 @@ def render_svg(
     display_mode: bool = True,
     font_size: float = 40.0,
     padding: float = 10.0,
+    quiet: bool = False,
 ) -> SvgRenderResult:
-    """Render ``latex`` to a self-contained, scalable SVG via RaTeX."""
+    """Render ``latex`` to a self-contained, scalable SVG via RaTeX.
+
+    ``quiet`` logs a failure at DEBUG instead of WARNING. Use it for live
+    previews, where half-typed LaTeX fails on almost every keystroke and
+    would otherwise fill the log file with warnings.
+    """
     latex = (latex or "").strip()
     if not latex:
         raise EquationRenderError("Empty equation.")
@@ -142,7 +148,10 @@ def render_svg(
             latex, display_mode=display_mode, font_size=font_size, padding=padding
         )
     except Exception as exc:  # noqa: BLE001 - re-raised as our own error type
-        logger.warning("RaTeX SVG render failed for %r: %s", latex, exc)
+        logger.log(
+            logging.DEBUG if quiet else logging.WARNING,
+            "RaTeX SVG render failed for %r: %s", latex, exc,
+        )
         raise EquationRenderError(str(exc)) from exc
 
     svg = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw

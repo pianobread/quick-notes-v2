@@ -7,3 +7,6 @@
 native/ratex_bridge/vendor/
 native/ratex_bridge/target/
 "New folder"
+# Rust build output and backup copies
+target/
+*.dll.bak

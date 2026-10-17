@@ -31,7 +31,13 @@ from .renderer import EquationRenderError
 
 logger = logging.getLogger(__name__)
 
-_image_cache: "EquationCache[QImage]" = EquationCache(max_entries=512)
+# Dialog previews. Each QImage is rendered at the screen's pixel density, so
+# its size grows with display scale (about 65 KB at 100%, 265 KB at 200%);
+# bound it by bytes, not just by count. The dialog also empties it on close.
+_IMAGE_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_image_cache: "EquationCache[QImage]" = EquationCache(
+    max_entries=512, max_bytes=_IMAGE_CACHE_MAX_BYTES, cost=lambda image: image.sizeInBytes()
+)
 
 _FILL_RE = re.compile(r'fill="(?!none")[^"]*"', re.IGNORECASE)
 _STROKE_RE = re.compile(r'stroke="(?!none")[^"]*"', re.IGNORECASE)
@@ -77,11 +83,45 @@ class VectorEquation:
     renderer: QSvgRenderer
     width: float
     height: float
+    #: Estimated memory held by the parsed SVG, used to bound the cache.
+    cost: int = 0
 
 
-_vector_cache: "EquationCache[Optional[VectorEquation]]" = EquationCache(max_entries=512)
-# Keys of equations the engine could not render (see ``equation_vector``).
-_failed_keys: set = set()
+# A parsed QSvgRenderer holds a DOM several times larger than the SVG text; this
+# multiplier is an estimate (the measured cache held ~80 MB at 512 entries).
+_VECTOR_COST_FACTOR = 8
+_VECTOR_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_vector_cache: "EquationCache[Optional[VectorEquation]]" = EquationCache(
+    max_entries=512,
+    max_bytes=_VECTOR_CACHE_MAX_BYTES,
+    cost=lambda vector: vector.cost if vector is not None else 0,
+)
+
+
+class _FailedKeys:
+    """Keys of equations the engine could not render (see ``equation_vector``).
+
+    Bounded (oldest forgotten first) so a long session of broken input cannot
+    grow it without limit. Forgetting a key only means one more render attempt.
+    """
+
+    def __init__(self, max_entries: int = 4096):
+        self._cache: "EquationCache[bool]" = EquationCache(max_entries=max_entries)
+
+    def add(self, key: str) -> None:
+        self._cache.set(key, True)
+
+    def __contains__(self, key: str) -> bool:
+        return self._cache.get(key) is not None
+
+    def __len__(self) -> int:
+        return len(self._cache)
+
+    def clear(self) -> None:
+        self._cache.clear()
+
+
+_failed_keys = _FailedKeys()
 
 
 def equation_vector(latex: str, color: QColor) -> Optional[VectorEquation]:
@@ -122,7 +162,9 @@ def equation_vector(latex: str, color: QColor) -> Optional[VectorEquation]:
         logger.warning("RaTeX produced an unusable SVG for %r", latex)
         return None
 
-    vector = VectorEquation(svg_renderer, float(width), float(height))
+    vector = VectorEquation(
+        svg_renderer, float(width), float(height), cost=len(result.svg) * _VECTOR_COST_FACTOR
+    )
     _vector_cache.set(key, vector)
     return vector
 
@@ -133,6 +175,7 @@ def render_equation_image(
     font_size: float = 16.0,
     dpi: int = 288,
     padding: float = 4.0,
+    quiet: bool = False,
 ) -> Optional[QImage]:
     """Render ``latex`` into a transparent QImage sized from its own
     intrinsic SVG dimensions, ready to embed in a QTextDocument as an
@@ -147,6 +190,8 @@ def render_equation_image(
     controls how much sharper the backing raster is than that logical size
     (``dpi / 96`` becomes the image's device pixel ratio), exactly like a
     High-DPI screenshot.
+
+    ``quiet`` demotes a render failure's log line to DEBUG (live previews).
 
     The note editor itself no longer uses this -- it paints equations as
     vectors (``equation_vector``) -- but the equation dialogs' previews do.
@@ -166,7 +211,7 @@ def render_equation_image(
         return cached
 
     em_px = max(1.0, float(font_size)) * POINTS_TO_PIXELS
-    result = renderer.render_svg(latex, font_size=em_px, padding=padding)
+    result = renderer.render_svg(latex, font_size=em_px, padding=padding, quiet=quiet)
     colored_svg = _recolor_svg(result.svg, color)
 
     svg_renderer = QSvgRenderer(QByteArray(colored_svg.encode("utf-8")))
@@ -251,6 +296,11 @@ def render_resource_image(
     except EquationRenderError:
         logger.warning("Could not render equation %r; showing placeholder", resource.latex)
         return render_error_placeholder(foreground=foreground, font_size=font_size, dpi=dpi)
+
+
+def clear_preview_cache() -> None:
+    """Drop the dialog-preview images (the equation dialog calls this on close)."""
+    _image_cache.clear()
 
 
 def clear_cache() -> None:

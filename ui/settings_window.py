@@ -37,6 +37,7 @@ from app.settings import (
 )
 from pdfexport.options import PAPER_LABELS
 from ui.custom_preset_dialog import CustomPresetDialog
+from ui.dialog_lifetime import run_modal
 from ui.theme import build_stylesheet, detect_dark_system
 
 
@@ -415,8 +416,10 @@ class SettingsWindow(QDialog):
             existing_custom_presets=self._custom_presets,
         )
         dialog.setStyleSheet(self.styleSheet())
-        if dialog.exec():
-            name, palette = dialog.result_preset()
+        result: list = []
+        run_modal(dialog, lambda dlg: result.append(dlg.result_preset()) if dlg.result() else None)
+        if result:
+            name, palette = result[0]
             key = self._unique_preset_key(name)
             self._custom_presets[key] = palette
             self._refresh_preset_list()
@@ -436,8 +439,10 @@ class SettingsWindow(QDialog):
             existing_custom_presets=self._custom_presets,
         )
         dialog.setStyleSheet(self.styleSheet())
-        if dialog.exec():
-            name, new_palette = dialog.result_preset()
+        result: list = []
+        run_modal(dialog, lambda dlg: result.append(dlg.result_preset()) if dlg.result() else None)
+        if result:
+            name, new_palette = result[0]
             new_key = self._unique_preset_key(name, exclude=key)
             was_selected = self._appearance.currentText() == key
             del self._custom_presets[key]

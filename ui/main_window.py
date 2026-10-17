@@ -189,6 +189,10 @@ class MainWindow(QWidget):
     def refresh_note_list(self, notes: List[Note], selected_id: Optional[int] = None) -> None:
         self.note_list.set_notes(notes, selected_id)
 
+    def update_note_in_list(self, summary, selected_id: Optional[int] = None) -> None:
+        """Update (or add) one row after a save, without rebuilding the list."""
+        self.note_list.update_note(summary, selected_id)
+
     def _toggle_note_list(self) -> None:
         self.note_list.setVisible(not self.note_list.isVisible())
         if self.note_list.isVisible():

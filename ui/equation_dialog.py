@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from equations import renderer
 from equations.basic_editor import convert as basic_syntax_to_latex
 from equations.renderer import EquationRenderError
-from equations.resources import render_equation_image
+from equations.resources import clear_preview_cache, render_equation_image
 from equations.wysiwyg import catalog, favorites, matrix
 from ui.equation_palette import SymbolPalette
 from ui.latex_line_edit import LatexLineEdit
@@ -392,7 +392,8 @@ class EquationDialog(QDialog):
         try:
             image = render_equation_image(
                 latex, foreground=self._foreground, font_size=self._font_size,
-                dpi=round(96 * max(1.0, self.devicePixelRatioF())))
+                dpi=round(96 * max(1.0, self.devicePixelRatioF())),
+                quiet=True)  # half-typed LaTeX fails on most keystrokes; don't flood the log
         except EquationRenderError:
             image = None
         if image is None:
@@ -480,6 +481,12 @@ class EquationDialog(QDialog):
         if self._debounce.isActive():
             self._debounce.stop()
             self._update_preview()
+
+    def done(self, result: int) -> None:
+        # The previews typed while the dialog was open are useless once it
+        # closes; don't keep one image per distinct string for the session.
+        clear_preview_cache()
+        super().done(result)
 
     def accept(self) -> None:
         self._flush_preview()
