@@ -21,7 +21,7 @@ from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
-    QVBoxLayout, QWidget,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from equations.wysiwyg import catalog, favorites
@@ -346,58 +346,140 @@ def catalog_items(query: str = "", favorite_ids=()) -> List[Dict[str, str]]:
     return out
 
 
+class _SectionHeader(QWidget):
+    """A clickable section title with a chevron; extra buttons sit on its right."""
+
+    toggled = Signal(bool)            # True = collapsed
+
+    def __init__(self, title: str, collapsed: bool, extras=(), parent=None):
+        super().__init__(parent)
+        self._title = title
+        self._collapsed = bool(collapsed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self._button = QToolButton()
+        self._button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self._button.setAutoRaise(True)
+        self._button.setCursor(Qt.PointingHandCursor)
+        self._button.setStyleSheet("QToolButton { font-weight: bold; padding: 2px 4px; }")
+        self._button.clicked.connect(self._flip)
+        row.addWidget(self._button)
+        row.addStretch(1)
+        self._extras = list(extras)
+        for w in self._extras:
+            row.addWidget(w)
+        self._refresh()
+
+    @property
+    def collapsed(self) -> bool:
+        return self._collapsed
+
+    def set_collapsed(self, collapsed: bool, notify: bool = False) -> None:
+        if bool(collapsed) == self._collapsed:
+            return
+        self._collapsed = bool(collapsed)
+        self._refresh()
+        if notify:
+            self.toggled.emit(self._collapsed)
+
+    def _flip(self) -> None:
+        self.set_collapsed(not self._collapsed, notify=True)
+
+    def _refresh(self) -> None:
+        self._button.setText(("\u25b8 " if self._collapsed else "\u25be ") + self._title)
+        self._button.setToolTip(("Show " if self._collapsed else "Hide ") + self._title.lower())
+        for w in self._extras:
+            w.setVisible(not self._collapsed)
+
+
 class SymbolPalette(QWidget):
     insertRequested = Signal(object)     # catalog.Entry
     favoritesChanged = Signal(list)
+    sectionCollapsed = Signal(str, bool)   # ("fav" | "all", collapsed)
 
-    def __init__(self, favorite_items=None, parent=None):
+    def __init__(self, favorite_items=None, parent=None, fav_collapsed: bool = False,
+                 all_collapsed: bool = False):
         super().__init__(parent)
-        self.setMinimumWidth(236)
+        self.setMinimumWidth(190)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
 
-        head = QHBoxLayout()
-        title = QLabel("Favorites")
-        title.setStyleSheet("font-weight: bold;")
-        head.addWidget(title)
-        head.addStretch(1)
         self._add_sep = QPushButton("+ Section")
         self._add_sep.setToolTip("Add a named separator to the favorites; double-click it to rename")
         self._add_sep.clicked.connect(lambda: self._fav.add_separator())
-        head.addWidget(self._add_sep)
         reset = QPushButton("Reset")
         reset.setToolTip("Restore the default favorites")
         reset.clicked.connect(self._reset)
-        head.addWidget(reset)
-        lay.addLayout(head)
 
-        split = QSplitter(Qt.Vertical)
-        split.setChildrenCollapsible(False)
+        self._split = QSplitter(Qt.Vertical)
+        self._split.setChildrenCollapsible(False)
+
+        # ---- favorites section
         self._fav = FlowList(favorites.normalize(favorite_items), editable=True)
         self._fav_scroll = self._scroll(self._fav)
-        split.addWidget(self._fav_scroll)
+        self._fav_header = _SectionHeader("Favorites", fav_collapsed, extras=(self._add_sep, reset))
+        self._fav_pane = QWidget()
+        fl = QVBoxLayout(self._fav_pane)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(4)
+        fl.addWidget(self._fav_header)
+        fl.addWidget(self._fav_scroll, 1)
+        self._split.addWidget(self._fav_pane)
 
-        lower = QWidget()
-        ll = QVBoxLayout(lower)
-        ll.setContentsMargins(0, 4, 0, 0)
-        ll.setSpacing(4)
-        ll.addWidget(QLabel("All symbols - drag into favorites"))
+        # ---- all symbols section
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search symbols...")
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._refilter)
-        ll.addWidget(self._search)
         self._all = FlowList(catalog_items(), editable=False)
-        ll.addWidget(self._scroll(self._all), 1)
-        split.addWidget(lower)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        lay.addWidget(split, 1)
+        self._all_scroll = self._scroll(self._all)
+        self._all_header = _SectionHeader("All symbols (drag into favorites)", all_collapsed)
+        self._all_pane = QWidget()
+        al = QVBoxLayout(self._all_pane)
+        al.setContentsMargins(0, 4, 0, 0)
+        al.setSpacing(4)
+        al.addWidget(self._all_header)
+        al.addWidget(self._search)
+        al.addWidget(self._all_scroll, 1)
+        self._split.addWidget(self._all_pane)
+        self._split.setStretchFactor(0, 2)
+        self._split.setStretchFactor(1, 3)
+        lay.addWidget(self._split, 1)
+        self._bottom_spacer = lay.addStretch(0)
 
-        for fl in (self._fav, self._all):
-            fl.activated.connect(self.insertRequested)
+        for fl_ in (self._fav, self._all):
+            fl_.activated.connect(self.insertRequested)
         self._fav.changed.connect(lambda: self.favoritesChanged.emit(self._fav.items()))
+        self._fav_header.toggled.connect(lambda c: self._on_section("fav", c))
+        self._all_header.toggled.connect(lambda c: self._on_section("all", c))
+        self._apply_collapsed()
+
+    # ---- collapsing -----------------------------------------------------------------
+    def is_collapsed(self, which: str) -> bool:
+        return (self._fav_header if which == "fav" else self._all_header).collapsed
+
+    def set_collapsed(self, which: str, collapsed: bool) -> None:
+        (self._fav_header if which == "fav" else self._all_header).set_collapsed(collapsed, notify=True)
+
+    def _on_section(self, which: str, collapsed: bool) -> None:
+        self._apply_collapsed()
+        self.sectionCollapsed.emit(which, collapsed)
+
+    def _apply_collapsed(self) -> None:
+        """A collapsed section shows only its header; the other one takes the room."""
+        unlimited = 16777215
+        header_h = max(self._fav_header.sizeHint().height(), 24) + 2
+        for header, pane, body in (
+            (self._fav_header, self._fav_pane, (self._fav_scroll,)),
+            (self._all_header, self._all_pane, (self._search, self._all_scroll)),
+        ):
+            for w in body:
+                w.setVisible(not header.collapsed)
+            pane.setMaximumHeight(header_h + 6 if header.collapsed else unlimited)
+        both = self._fav_header.collapsed and self._all_header.collapsed
+        self._split.setMaximumHeight(2 * (header_h + 6) + self._split.handleWidth() if both else unlimited)
 
     @staticmethod
     def _scroll(widget: QWidget) -> QScrollArea:

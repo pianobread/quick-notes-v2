@@ -36,6 +36,7 @@ class Settings:
     window_width: int = 420
     window_height: int = 480
     corner_radius: int = 10
+    backdrop_tint: float = 0.55       # Acrylic: how strongly the window colour tints the blur (0-1)
 
     # Appearance
     appearance_mode: str = "system"  # "system" | "dark" | "light" | preset name
@@ -53,6 +54,11 @@ class Settings:
     equation_favorites: Optional[List[Dict[str, str]]] = None
     equation_last_mode: str = "visual"       # "visual" | "text"
     equation_palette_open: bool = True
+    # Equation editor window: size with / without the symbol list, section collapse state
+    equation_dialog_size: Optional[List[int]] = None          # [w, h] with the symbol list shown
+    equation_dialog_size_compact: Optional[List[int]] = None  # [w, h] with it hidden
+    equation_fav_collapsed: bool = False
+    equation_all_collapsed: bool = False
 
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
@@ -83,6 +89,11 @@ class Settings:
             equation_favorites=_clean_favorites(self.equation_favorites),
             equation_last_mode=self.equation_last_mode if self.equation_last_mode in ("visual", "text") else "visual",
             equation_palette_open=bool(self.equation_palette_open),
+            equation_dialog_size=_clean_size(self.equation_dialog_size),
+            equation_dialog_size_compact=_clean_size(self.equation_dialog_size_compact),
+            equation_fav_collapsed=bool(self.equation_fav_collapsed),
+            equation_all_collapsed=bool(self.equation_all_collapsed),
+            backdrop_tint=min(max(float(self.backdrop_tint), 0.0), 1.0),
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",
@@ -90,6 +101,17 @@ class Settings:
             if self.background_style in valid_styles
             else "solid",
         )
+
+
+def _clean_size(raw: Any) -> Optional[List[int]]:
+    """A saved window size as ``[w, h]`` within sane bounds, or None (use the default)."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None
+    try:
+        w, h = int(raw[0]), int(raw[1])
+    except (TypeError, ValueError):
+        return None
+    return [min(max(w, 320), 4000), min(max(h, 240), 4000)]
 
 
 def _clean_favorites(raw: Any) -> Optional[List[Dict[str, str]]]:

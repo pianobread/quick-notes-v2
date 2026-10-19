@@ -54,6 +54,8 @@ class NoteEditor(QTextEdit):
         super().__init__(parent)
         self.setAcceptRichText(True)
         self.setFrameStyle(0)
+        # Let the window background (opacity / Acrylic / Mica) show through the text area.
+        self.viewport().setAutoFillBackground(False)
         self.setTabChangesFocus(False)
         self._equation_foreground = "#ffffff"
         self._equation_font_size = 16.0
@@ -614,10 +616,11 @@ class NoteEditor(QTextEdit):
         """Colours the equation editor dialog uses so its fields match the app."""
         self._equation_theme = dict(theme)
 
-    def set_equation_prefs(self, favorites, last_mode: str, palette_open: bool) -> None:
-        """Saved symbol-list favourites, last used mode and list visibility."""
+    def set_equation_prefs(self, favorites, last_mode: str, palette_open: bool, **extra) -> None:
+        """Saved symbol-list favourites, last used mode and list visibility
+        (``extra``: window size and section state, used by the equation window)."""
         self._equation_prefs = {"favorites": favorites, "last_mode": last_mode,
-                                "palette_open": palette_open}
+                                "palette_open": palette_open, **extra}
 
     def _on_equation_prefs(self, prefs: dict) -> None:
         self._equation_prefs.update(prefs)

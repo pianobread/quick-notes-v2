@@ -4,11 +4,10 @@ Windows title bar (spec section 2)."""
 from __future__ import annotations
 
 import logging
-import sys
 from typing import List, Optional
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QShortcut, QTextCursor
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -21,11 +20,11 @@ from PySide6.QtWidgets import (
 
 from app.settings import Settings, resolve_theme
 from models.note import Note
+from ui.backdrop import BackdropConfig, BackdropMixin, is_dark
 from ui.editor import NoteEditor
 from ui.editor_toolbar import EditorToolbar
 from ui.note_list import NoteListPanel
 from ui.theme import build_stylesheet, detect_dark_system
-from utils.win_compositor import apply_acrylic, apply_mica, remove_compositor_effect
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +52,7 @@ class _DragStrip(QWidget):
         self._drag_offset = None
 
 
-class MainWindow(QWidget):
+class MainWindow(BackdropMixin, QWidget):
     new_note_requested = Signal()
     note_selected = Signal(int)
     delete_requested = Signal(list)
@@ -74,7 +73,7 @@ class MainWindow(QWidget):
             | Qt.WindowType.Tool  # keeps it off the taskbar, like a utility panel
             | Qt.WindowType.WindowStaysOnTopHint
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.init_backdrop()
 
         self._settings = settings
         self._resolved_bg = settings.background_color
@@ -232,7 +231,9 @@ class MainWindow(QWidget):
 
     def apply_settings(self, settings: Settings) -> None:
         self._settings = settings
-        self.setWindowOpacity(settings.window_opacity)
+        # No setWindowOpacity(): that fades the text too and turns the window into a
+        # "layered" one, which Windows' backdrop effects do not work with. The opacity
+        # setting is the background's alpha (ui/backdrop.py).
         self.resize(settings.window_width, settings.window_height)
 
         is_dark_system = detect_dark_system()
@@ -251,65 +252,47 @@ class MainWindow(QWidget):
         
         eq_color = settings.equation_color or fg
         self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
-        self.editor.set_equation_theme(theme)
-        self.editor.set_equation_prefs(settings.equation_favorites, settings.equation_last_mode,
-                                       settings.equation_palette_open)
+        # The equation editor window looks like this window: same colours, opacity,
+        # background style and corner radius.
+        self.editor.set_equation_theme({
+            **theme,
+            "window_opacity": settings.window_opacity,
+            "background_style": settings.background_style,
+            "backdrop_tint": settings.backdrop_tint,
+            "corner_radius": settings.corner_radius,
+        })
+        self.editor.set_equation_prefs(
+            settings.equation_favorites, settings.equation_last_mode,
+            settings.equation_palette_open,
+            dialog_size=settings.equation_dialog_size,
+            dialog_size_compact=settings.equation_dialog_size_compact,
+            fav_collapsed=settings.equation_fav_collapsed,
+            all_collapsed=settings.equation_all_collapsed,
+        )
         self.editor.set_accent_color(accent)
 
-        self._apply_background_style(settings.background_style, bg)
+        self.configure_backdrop(BackdropConfig(
+            style=settings.background_style,
+            background=bg,
+            border=theme["border_color"],
+            opacity=settings.window_opacity,
+            tint=settings.backdrop_tint,
+            radius=settings.corner_radius,
+            dark=is_dark(bg),
+        ))
 
         self._move_shortcuts["up"].setKey(QKeySequence(settings.shortcut_move_up))
         self._move_shortcuts["down"].setKey(QKeySequence(settings.shortcut_move_down))
         self._move_shortcuts["left"].setKey(QKeySequence(settings.shortcut_move_left))
         self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
 
-        stylesheet = build_stylesheet(theme)
+        stylesheet = build_stylesheet(theme, transparent_surfaces=True)
         self.editor.set_dialog_stylesheet(stylesheet)
         self.setStyleSheet(stylesheet)
         self.update()
 
-    def _apply_background_style(self, style: str, bg_hex: str) -> None:
-        """Apply (or remove) the Windows Acrylic/Mica compositor backdrop."""
-        if sys.platform != "win32":
-            return
-        try:
-            hwnd = int(self.winId())
-        except Exception:
-            logger.debug("Could not resolve a native window handle", exc_info=True)
-            return
-
-        remove_compositor_effect(hwnd)
-        if style == "acrylic":
-            color = QColor(bg_hex)
-            if not color.isValid():
-                color = QColor("#1e1e1e")
-            tint = (0x80 << 24) | (color.blue() << 16) | (color.green() << 8) | color.red()
-            apply_acrylic(hwnd, tint)
-        elif style == "mica":
-            apply_mica(hwnd)
-
     def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        path = QPainterPath()
-        radius = self._settings.corner_radius
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        path.addRoundedRect(rect, radius, radius)
-
-        bg_color = QColor(self._resolved_bg)
-        if self._settings.background_style == "acrylic":
-            bg_color.setAlpha(int(self._settings.window_opacity * 140))
-        elif self._settings.background_style == "mica":
-            bg_color.setAlpha(int(self._settings.window_opacity * 100))
-        else:
-            bg_color.setAlpha(int(self._settings.window_opacity * 255))
-
-        painter.fillPath(path, bg_color)
-
-        pen_color = QColor(self._resolved_border)
-        pen_color.setAlpha(120)
-        painter.setPen(pen_color)
-        painter.drawPath(path)
+        self.paint_backdrop()
         super().paintEvent(event)
 
     # -- autosave debouncing -------------------------------------------------

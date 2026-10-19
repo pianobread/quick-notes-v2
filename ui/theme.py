@@ -22,10 +22,27 @@ def detect_dark_system() -> bool:
         return True
 
 
-def build_stylesheet(theme: Dict[str, str]) -> str:
+def surface_overrides() -> str:
+    """Extra QSS for windows that paint their own (possibly translucent) background:
+    the big surfaces must not cover it with an opaque fill, or the window opacity,
+    Acrylic and Mica would only show around the edges."""
+    return """
+        QTextEdit, QListWidget { background-color: transparent; }
+        QDialog { background-color: transparent; }
+        QSplitter { background: transparent; }
+    """
+
+
+def build_stylesheet(theme: Dict[str, str], transparent_surfaces: bool = False) -> str:
     """Build the QSS used across every Quick Notes window/dialog from a
     resolved theme palette (see ``app.settings.resolve_theme``).
+
+    ``transparent_surfaces`` is for windows that use ``ui.backdrop.BackdropMixin``.
     """
+    return _build_stylesheet(theme) + (surface_overrides() if transparent_surfaces else "")
+
+
+def _build_stylesheet(theme: Dict[str, str]) -> str:
     bg = theme["background_color"]
     fg = theme["text_color"]
     sec_bg = theme["secondary_background"]

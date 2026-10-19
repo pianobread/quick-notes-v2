@@ -39,6 +39,7 @@ from pdfexport.options import PAPER_LABELS
 from ui.custom_preset_dialog import CustomPresetDialog
 from ui.dialog_lifetime import run_modal
 from ui.theme import build_stylesheet, detect_dark_system
+from utils import win_backdrop
 
 
 class SettingsWindow(QDialog):
@@ -124,9 +125,24 @@ class SettingsWindow(QDialog):
 
         # ── Background style ──────────────────────────────────────────────
         self._bg_style = QComboBox()
-        self._bg_style.addItems(["solid", "acrylic", "mica"])
+        styles = win_backdrop.supported_styles()
+        if settings.background_style not in styles:
+            styles.append(settings.background_style)   # keep what is saved, even if this PC cannot show it
+        self._bg_style.addItems(styles)
         self._bg_style.setCurrentText(settings.background_style)
+        self._bg_style.setToolTip(
+            "Solid: plain translucent colour (see Window opacity).\n"
+            "Acrylic: blurred see-through background (see Backdrop tint).\n"
+            "Mica: Windows 11 material from your wallpaper; ignores opacity and tint."
+        )
         form.addRow("Background style:", self._bg_style)
+
+        self._backdrop_tint = QSpinBox()
+        self._backdrop_tint.setRange(0, 100)
+        self._backdrop_tint.setSuffix(" %")
+        self._backdrop_tint.setValue(int(round(settings.backdrop_tint * 100)))
+        self._backdrop_tint.setToolTip("Acrylic only: how strongly the window colour tints the blur.")
+        form.addRow("Backdrop tint:", self._backdrop_tint)
 
         # ── Colour overrides ──────────────────────────────────────────────
         self._background_button = self._make_color_button(
@@ -477,7 +493,8 @@ class SettingsWindow(QDialog):
             self._shortcut_prev.keySequence().toString()
             or self._base_settings.shortcut_previous_note
         )
-        return Settings(
+        return dataclasses.replace(
+            self._base_settings,
             shortcut_new_note=new_shortcut_new,
             shortcut_previous_note=new_shortcut_prev,
             shortcut_move_up=self._shortcut_move_up.keySequence().toString(),
@@ -502,8 +519,6 @@ class SettingsWindow(QDialog):
             corner_radius=self._corner_radius.value(),
             appearance_mode=self._appearance.currentText(),
             background_style=self._bg_style.currentText(),
+            backdrop_tint=self._backdrop_tint.value() / 100.0,
             custom_presets=self._custom_presets,
-            equation_favorites=self._base_settings.equation_favorites,
-            equation_last_mode=self._base_settings.equation_last_mode,
-            equation_palette_open=self._base_settings.equation_palette_open,
         ).clamped()
