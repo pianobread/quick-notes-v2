@@ -18,6 +18,9 @@ from PySide6.QtWidgets import QApplication
 # easy to read, and list/tab surfaces are the most transparent.
 BUTTON_ALPHA = 50
 BUTTON_HOVER_ALPHA = 175
+BUTTON_PRESSED_ALPHA = 190
+CHECKED_ALPHA = 200
+CHECKED_HOVER_ALPHA = 230
 FIELD_ALPHA = 50
 SURFACE_ALPHA = 55
 
@@ -37,6 +40,15 @@ def with_alpha(color: str, alpha: int) -> str:
     if not c.isValid():
         return str(color)
     return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
+
+def contrast_color(color: str) -> str:
+    """Return '#000000' or '#ffffff' for readable text contrast against ``color``."""
+    c = QColor(str(color).strip())
+    if not c.isValid():
+        return "#ffffff"
+    luma = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+    return "#000000" if luma > 155 else "#ffffff"
 
 
 def detect_dark_system() -> bool:
@@ -82,16 +94,26 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
     checked_border = theme["checked_border"]
     selection_bg = theme["selection_bg"]
 
+    checked_fg = contrast_color(accent)
+
     # Control fills. On a window that shows its backdrop they are partly transparent, so
     # Acrylic / the opacity setting show through buttons and fields as well; on a solid
     # window they are the plain theme colours.
+    # Checked toggle buttons stay boldly filled with the accent colour so they never fade
+    # into the background.
     if translucent:
         btn_bg = with_alpha(sec_bg, BUTTON_ALPHA)
         btn_hover_bg = with_alpha(sec_bg, BUTTON_HOVER_ALPHA)
+        btn_pressed_bg = with_alpha(accent, BUTTON_PRESSED_ALPHA)
+        btn_checked_bg = with_alpha(accent, CHECKED_ALPHA)
+        btn_checked_hover_bg = with_alpha(accent, CHECKED_HOVER_ALPHA)
         field_bg = with_alpha(sec_bg, FIELD_ALPHA)
         surface_bg = with_alpha(sec_bg, SURFACE_ALPHA)
     else:
         btn_bg, btn_hover_bg, field_bg, surface_bg = sec_bg, hover_bg, sec_bg, bg
+        btn_pressed_bg = with_alpha(accent, 190)
+        btn_checked_bg = accent
+        btn_checked_hover_bg = with_alpha(accent, 230)
 
     return f"""
         QWidget {{
@@ -142,7 +164,8 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border: 1px solid {accent};
         }}
         QPushButton:pressed {{
-            background-color: {checked_bg};
+            background-color: {btn_pressed_bg};
+            color: {checked_fg};
         }}
         QPushButton:disabled {{
             opacity: 0.5;
@@ -184,13 +207,15 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border-radius: 6px;
         }}
         QToolButton:checked, QPushButton:checked {{
-            background-color: {checked_bg};
-            border: 1px solid {checked_border};
+            background-color: {btn_checked_bg};
+            border: 1px solid {accent};
+            color: {checked_fg};
             border-radius: 6px;
         }}
         QToolButton:checked:hover, QPushButton:checked:hover {{
-            background-color: {checked_bg};
+            background-color: {btn_checked_hover_bg};
             border: 1px solid {accent};
+            color: {checked_fg};
         }}
         QComboBox {{
             color: {fg};
@@ -310,8 +335,9 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             background-color: {btn_hover_bg};
         }}
         QTabBar::tab:selected {{
-            background-color: {checked_bg};
-            border-color: {checked_border};
+            background-color: {btn_checked_bg};
+            border-color: {accent};
+            color: {checked_fg};
         }}
         QSlider::groove:horizontal {{
             height: 4px;

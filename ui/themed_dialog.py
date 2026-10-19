@@ -61,9 +61,12 @@ class _TitleStrip(QWidget):
 
 
 class ThemedDialog(ThemedWindowMixin, QDialog):
-    def __init__(self, parent=None, *, title: str = ""):
+    def __init__(self, parent=None, *, title: str = "", stays_on_top: bool = False):
         super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        flags = Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
+        if stays_on_top:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
         self.setWindowTitle(title)
 
         outer = QVBoxLayout(self)

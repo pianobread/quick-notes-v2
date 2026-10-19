@@ -88,8 +88,8 @@ class DataDialog(ThemedDialog):
     #: Emitted when a restore was queued and the app should close to apply it.
     quit_requested = Signal()
 
-    def __init__(self, app, current_note_id: Optional[int], parent=None):
-        super().__init__(parent, title="Quick Notes: Data, Trash and Backups")
+    def __init__(self, app, current_note_id: Optional[int], parent=None, *, stays_on_top: bool = False):
+        super().__init__(parent, title="Quick Notes: Data, Trash and Backups", stays_on_top=stays_on_top)
         self._app = app
         self._note_id = current_note_id
         self._jobs: List[_Job] = []
@@ -447,17 +447,16 @@ class DataDialog(ThemedDialog):
         self._run(work, listed)
 
     def _pick_remote(self, backups: List[RemoteBackup]) -> None:
-        picker = QDialog(self)
-        picker.setWindowTitle("Choose an off-site backup")
+        picker = ThemedDialog(self, title="Choose an off-site backup")
         picker.resize(480, 320)
-        v = QVBoxLayout(picker)
+        v = picker.body_layout()
         lst = QListWidget()
         for b in backups:
             item = QListWidgetItem(f"{b.created_utc[:16].replace('T', ' ')} UTC  -  {b.label or 'backup'}  -  {b.note_count} notes")
             item.setData(Qt.ItemDataRole.UserRole, b)
             lst.addItem(item)
         lst.setCurrentRow(0)
-        v.addWidget(lst)
+        v.addWidget(lst, 1)
         go = QPushButton("Download and restore...")
         v.addWidget(go)
 

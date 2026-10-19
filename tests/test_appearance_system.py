@@ -65,6 +65,17 @@ def test_popups_stay_opaque_for_readability():
     assert "rgba(" not in menu
 
 
+def test_toggle_buttons_stay_boldly_filled_when_checked():
+    theme = appearance().theme
+    css = build_stylesheet(theme, transparent_surfaces=True)
+    block = css[css.index("QPushButton:checked {"):].split("}")[0]
+    accent = theme["accent_color"]
+    # Checked button must have prominent fill (not the faint alpha-80 background)
+    assert f"border: 1px solid {accent}" in block
+    assert "color: " in block
+    assert "background-color: rgba(" in block
+
+
 # ---- the manager ----------------------------------------------------------------------
 def test_manager_emits_only_on_a_real_change():
     m = AppearanceManager()
@@ -100,6 +111,9 @@ def test_stragglers_are_on_the_system():
     parent = Plain(title="p")
     for dlg in (CustomPresetDialog(parent), ThemedMessageBox(parent)):
         assert isinstance(dlg, ThemedWindowMixin)
+    from ui.color_dialog import ThemedColorDialog
+    from PySide6.QtWidgets import QColorDialog
+    assert issubclass(ThemedColorDialog, ThemedWindowMixin) and issubclass(ThemedColorDialog, QColorDialog)
     from ui.data_dialog import DataDialog
     assert issubclass(DataDialog, ThemedDialog)
     assert issubclass(SettingsWindow, ThemedDialog) and issubclass(EquationDialog, ThemedDialog)
@@ -177,3 +191,17 @@ def test_custom_buttons_and_clicked_button():
     QTimer.singleShot(50, opened.click)
     box.exec()
     assert box.clickedButton() is opened
+
+
+# ---- color dialog and popups -----------------------------------------------------------
+def test_themed_color_dialog_follows_appearance():
+    from ui.color_dialog import ThemedColorDialog
+    from PySide6.QtGui import QColor
+    appearance_manager().set(appearance(background_style="acrylic", window_opacity=0.75))
+    dlg = ThemedColorDialog(QColor("#123456"), title="Test Picker")
+    assert dlg.property("themedWindow") is True
+    assert dlg._bd.style == "acrylic"
+    assert dlg._bd.opacity == 0.75
+    assert dlg.currentColor().name() == "#123456"
+    assert dlg.styleSheet() == appearance_manager().current.stylesheet
+

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Dict, Optional
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 
 from ui.backdrop import BackdropConfig, is_dark
 from ui.theme import build_stylesheet, detect_dark_system
