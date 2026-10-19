@@ -150,7 +150,7 @@ class EquationDialog(ThemedDialog):
         self.setModal(False)
         self._foreground = foreground
         self._font_size = font_size
-        self._theme = {**DEFAULT_THEME, **(theme or {})}
+        self._theme = {**DEFAULT_THEME, **self.appearance.theme, **(theme or {})}
         self._prefs_changed = prefs_changed
         self._provider = layout_provider
         self._latex = ""
@@ -255,6 +255,7 @@ class EquationDialog(ThemedDialog):
         root.addLayout(bar)
 
         self.setMinimumSize(380, 300)
+        self._ui_ready = True
         self._apply_theme()
         self.set_mode(self._mode, carry=False, notify=False)
         self._apply_size(bool(palette_open))
@@ -365,12 +366,17 @@ class EquationDialog(ThemedDialog):
             mix = QColor(*(round(fg.getRgb()[i] * 0.62 + bg.getRgb()[i] * 0.38) for i in range(3)))
             self._hint.setStyleSheet(f"color: {mix.name()};")
         self._status.setStyleSheet("color: #e5534b;")
-        self.apply_appearance(t)
 
     def set_theme(self, theme: Dict[str, str]) -> None:
-        """Re-apply the app theme (colours, opacity, background style) to an open window."""
+        """Use these colours for the window's own widgets (the symbol list, the fields)."""
         self._theme = {**DEFAULT_THEME, **(theme or {})}
         self._apply_theme()
+
+    def on_appearance_changed(self, appearance) -> None:
+        """The app's look changed (Settings): follow it. The window frame, stylesheet and
+        backdrop are handled by ``ThemedWindowMixin``; this is the part drawn by hand."""
+        if getattr(self, "_ui_ready", False):
+            self.set_theme(appearance.theme)
 
     # ---- size -----------------------------------------------------------------
     def _apply_size(self, with_palette: bool) -> None:

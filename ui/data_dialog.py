@@ -28,9 +28,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPushButton,
     QRadioButton,
+    QMessageBox,
     QTabWidget,
     QTextBrowser,
     QVBoxLayout,
@@ -41,7 +41,9 @@ from models.note import derive_display_name
 from storage.notes_repository import TRASH_RETENTION
 from storage.offsite import OffsiteConfig, OffsiteError, RemoteBackup
 from storage.safety import list_snapshots
+from ui import message_box
 from ui.dialog_lifetime import run_modal
+from ui.themed_dialog import ThemedDialog
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ def _local(ts: datetime) -> str:
     return ts.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
-class DataDialog(QDialog):
+class DataDialog(ThemedDialog):
     #: Emitted after something changed that the main window should redraw.
     data_changed = Signal()
     #: Emitted after the open note's content was replaced from history.
@@ -87,7 +89,7 @@ class DataDialog(QDialog):
     quit_requested = Signal()
 
     def __init__(self, app, current_note_id: Optional[int], parent=None):
-        super().__init__(parent)
+        super().__init__(parent, title="Quick Notes: Data, Trash and Backups")
         self._app = app
         self._note_id = current_note_id
         self._jobs: List[_Job] = []
@@ -95,7 +97,7 @@ class DataDialog(QDialog):
         self.setWindowTitle("Quick Notes: Data, Trash and Backups")
         self.resize(560, 520)
 
-        layout = QVBoxLayout(self)
+        layout = self.body_layout()
         self._tabs = QTabWidget()
         layout.addWidget(self._tabs)
         self._build_trash_tab()
@@ -132,7 +134,7 @@ class DataDialog(QDialog):
         super().done(result)
 
     def _confirm(self, text: str) -> bool:
-        return QMessageBox.question(self, "Quick Notes", text) == QMessageBox.StandardButton.Yes
+        return message_box.question(self, "Quick Notes", text) == QMessageBox.StandardButton.Yes
 
     # -------------------------------------------------------------------- trash
 
@@ -396,7 +398,7 @@ class DataDialog(QDialog):
         def finished(_result, exc):
             self._drive_connect.setEnabled(True)
             if exc is not None:
-                QMessageBox.warning(self, "Quick Notes", f"Could not connect to Google Drive:\n\n{exc}")
+                message_box.warning(self, "Quick Notes", f"Could not connect to Google Drive:\n\n{exc}")
             self._refresh_offsite_ui()
 
         self._run(self._app.connect_drive, finished)
@@ -428,10 +430,10 @@ class DataDialog(QDialog):
         def listed(backups, exc):
             self._refresh_offsite_ui()
             if exc is not None:
-                QMessageBox.warning(self, "Quick Notes", f"Could not read the off-site backups:\n\n{exc}")
+                message_box.warning(self, "Quick Notes", f"Could not read the off-site backups:\n\n{exc}")
                 return
             if not backups:
-                QMessageBox.information(self, "Quick Notes", "No off-site backups were found.")
+                message_box.information(self, "Quick Notes", "No off-site backups were found.")
                 return
             self._pick_remote(backups)
 
@@ -470,7 +472,7 @@ class DataDialog(QDialog):
             def downloaded(snap, exc):
                 picker.accept()
                 if exc is not None:
-                    QMessageBox.warning(self, "Quick Notes", f"Could not download that backup:\n\n{exc}")
+                    message_box.warning(self, "Quick Notes", f"Could not download that backup:\n\n{exc}")
                     return
                 self._reload_snapshots()
                 self._queue_restore(snap.path.name, f"the off-site backup from {backup.created_utc[:16].replace('T', ' ')} UTC ({snap.note_count} notes)")

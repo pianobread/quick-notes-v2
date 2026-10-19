@@ -20,11 +20,12 @@ from PySide6.QtWidgets import (
 
 from app.settings import Settings, resolve_theme
 from models.note import Note
-from ui.backdrop import BackdropConfig, BackdropMixin, is_dark
 from ui.editor import NoteEditor
 from ui.editor_toolbar import EditorToolbar
 from ui.note_list import NoteListPanel
-from ui.theme import build_stylesheet, detect_dark_system
+from ui.appearance import Appearance, appearance_manager
+from ui.theme import detect_dark_system
+from ui.themed_window import ThemedWindowMixin
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class _DragStrip(QWidget):
         self._drag_offset = None
 
 
-class MainWindow(BackdropMixin, QWidget):
+class MainWindow(ThemedWindowMixin, QWidget):
     new_note_requested = Signal()
     note_selected = Signal(int)
     delete_requested = Signal(list)
@@ -74,8 +75,6 @@ class MainWindow(BackdropMixin, QWidget):
             | Qt.WindowType.Tool  # keeps it off the taskbar, like a utility panel
             | Qt.WindowType.WindowStaysOnTopHint
         )
-        self.init_backdrop()
-
         self._settings = settings
         self._resolved_bg = settings.background_color
         self._resolved_border = "#3e3e3e"
@@ -84,6 +83,7 @@ class MainWindow(BackdropMixin, QWidget):
         self._geometry_timer.setSingleShot(True)
         self._geometry_timer.setInterval(500)
         self._geometry_timer.timeout.connect(self._commit_geometry)
+        self.init_themed()
         self._build_ui()
         self._move_shortcuts = self._create_move_shortcuts()
         self.apply_settings(settings)
@@ -265,15 +265,6 @@ class MainWindow(BackdropMixin, QWidget):
         
         eq_color = settings.equation_color or fg
         self.editor.set_equation_appearance(eq_color, settings.equation_font_size)
-        # The equation editor window looks like this window: same colours, opacity,
-        # background style and corner radius.
-        self.editor.set_equation_theme({
-            **theme,
-            "window_opacity": settings.window_opacity,
-            "background_style": settings.background_style,
-            "backdrop_tint": settings.backdrop_tint,
-            "corner_radius": settings.corner_radius,
-        })
         self.editor.set_equation_prefs(
             settings.equation_favorites, settings.equation_last_mode,
             settings.equation_palette_open,
@@ -285,29 +276,18 @@ class MainWindow(BackdropMixin, QWidget):
         self.editor.set_accent_color(accent)
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
 
-        self.configure_backdrop(BackdropConfig(
-            style=settings.background_style,
-            background=bg,
-            border=theme["border_color"],
-            opacity=settings.window_opacity,
-            tint=settings.backdrop_tint,
-            radius=settings.corner_radius,
-            dark=is_dark(bg),
-        ))
+        # Publish the look. Every themed window (this one, Settings, the equation editor,
+        # the Data window...) follows it, see ui/appearance.py.
+        appearance_manager().set(Appearance.from_settings(settings, is_dark_system))
 
         self._move_shortcuts["up"].setKey(QKeySequence(settings.shortcut_move_up))
         self._move_shortcuts["down"].setKey(QKeySequence(settings.shortcut_move_down))
         self._move_shortcuts["left"].setKey(QKeySequence(settings.shortcut_move_left))
         self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
 
-        stylesheet = build_stylesheet(theme, transparent_surfaces=True)
-        self.editor.set_dialog_stylesheet(stylesheet)
-        self.setStyleSheet(stylesheet)
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        self.paint_backdrop()
-        super().paintEvent(event)
+    def on_appearance_changed(self, appearance: Appearance) -> None:
+        self._resolved_bg = appearance.background
+        self._resolved_border = str(appearance.theme.get("border_color", "#3e3e3e"))
 
     # -- remembered size and position ----------------------------------------
 

@@ -5,10 +5,38 @@ CustomPresetDialog, EquationDialog).
 """
 from __future__ import annotations
 
+import re
 from typing import Dict
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
+
+# How see-through the controls are in a window that shows its backdrop (Acrylic or a
+# translucent background). 0-255; the control's own colour is the theme's
+# ``secondary_background``. Fields are a little firmer than buttons so typed text stays
+# easy to read, and list/tab surfaces are the most transparent.
+BUTTON_ALPHA = 50
+BUTTON_HOVER_ALPHA = 175
+FIELD_ALPHA = 50
+SURFACE_ALPHA = 55
+
+_RGBA_RE = re.compile(
+    r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)(%?)\s*)?\)", re.IGNORECASE)
+
+
+def with_alpha(color: str, alpha: int) -> str:
+    """``color`` (``#rrggbb``, a colour name or ``rgb[a](...)``) as ``rgba(r,g,b,alpha)``.
+    A colour that cannot be read is returned unchanged."""
+    alpha = max(0, min(255, int(alpha)))
+    m = _RGBA_RE.fullmatch(str(color).strip())
+    if m:
+        r, g, b = (min(255, int(m.group(i))) for i in (1, 2, 3))
+        return f"rgba({r},{g},{b},{alpha})"
+    c = QColor(str(color))
+    if not c.isValid():
+        return str(color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
 
 
 def detect_dark_system() -> bool:
@@ -28,7 +56,7 @@ def surface_overrides() -> str:
     Acrylic and Mica would only show around the edges."""
     return """
         QTextEdit, QListWidget { background-color: transparent; }
-        QDialog { background-color: transparent; }
+        QDialog[themedWindow="true"] { background-color: transparent; }
         QSplitter { background: transparent; }
     """
 
@@ -39,10 +67,11 @@ def build_stylesheet(theme: Dict[str, str], transparent_surfaces: bool = False) 
 
     ``transparent_surfaces`` is for windows that use ``ui.backdrop.BackdropMixin``.
     """
-    return _build_stylesheet(theme) + (surface_overrides() if transparent_surfaces else "")
+    return (_build_stylesheet(theme, translucent=transparent_surfaces)
+            + (surface_overrides() if transparent_surfaces else ""))
 
 
-def _build_stylesheet(theme: Dict[str, str]) -> str:
+def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
     bg = theme["background_color"]
     fg = theme["text_color"]
     sec_bg = theme["secondary_background"]
@@ -52,6 +81,17 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
     checked_bg = theme["checked_bg"]
     checked_border = theme["checked_border"]
     selection_bg = theme["selection_bg"]
+
+    # Control fills. On a window that shows its backdrop they are partly transparent, so
+    # Acrylic / the opacity setting show through buttons and fields as well; on a solid
+    # window they are the plain theme colours.
+    if translucent:
+        btn_bg = with_alpha(sec_bg, BUTTON_ALPHA)
+        btn_hover_bg = with_alpha(sec_bg, BUTTON_HOVER_ALPHA)
+        field_bg = with_alpha(sec_bg, FIELD_ALPHA)
+        surface_bg = with_alpha(sec_bg, SURFACE_ALPHA)
+    else:
+        btn_bg, btn_hover_bg, field_bg, surface_bg = sec_bg, hover_bg, sec_bg, bg
 
     return f"""
         QWidget {{
@@ -91,14 +131,14 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
         }}
         QPushButton {{
             color: {fg};
-            background-color: {sec_bg};
+            background-color: {btn_bg};
             border: 1px solid {border};
             border-radius: 6px;
             padding: 4px 10px;
             min-height: 20px;
         }}
         QPushButton:hover {{
-            background-color: {hover_bg};
+            background-color: {btn_hover_bg};
             border: 1px solid {accent};
         }}
         QPushButton:pressed {{
@@ -154,7 +194,7 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
         }}
         QComboBox {{
             color: {fg};
-            background-color: {sec_bg};
+            background-color: {btn_bg};
             border: 1px solid {border};
             border-radius: 6px;
             padding: 4px 8px;
@@ -211,7 +251,7 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
             color: {fg};
         }}
         QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {{
-            background-color: {sec_bg};
+            background-color: {field_bg};
             color: {fg};
             border: 1px solid {border};
             border-radius: 6px;
@@ -224,7 +264,7 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
             border-radius: 6px;
         }}
         QListWidget {{
-            background-color: {bg};
+            background-color: {surface_bg};
             color: {fg};
             border: 1px solid {border};
             border-radius: 6px;
@@ -246,8 +286,88 @@ def _build_stylesheet(theme: Dict[str, str]) -> str:
         QSplitter::handle {{
             background-color: {border};
         }}
-        QCheckBox {{
+        QCheckBox, QRadioButton {{
             color: {fg};
+            background: transparent;
+        }}
+        QTabWidget::pane {{
+            border: 1px solid {border};
+            border-radius: 6px;
+            background-color: {surface_bg};
+            top: -1px;
+        }}
+        QTabBar::tab {{
+            color: {fg};
+            background-color: {btn_bg};
+            border: 1px solid {border};
+            border-bottom: none;
+            border-top-left-radius: 6px;
+            border-top-right-radius: 6px;
+            padding: 4px 12px;
+            margin-right: 2px;
+        }}
+        QTabBar::tab:hover {{
+            background-color: {btn_hover_bg};
+        }}
+        QTabBar::tab:selected {{
+            background-color: {checked_bg};
+            border-color: {checked_border};
+        }}
+        QSlider::groove:horizontal {{
+            height: 4px;
+            border-radius: 2px;
+            background-color: {field_bg};
+            border: 1px solid {border};
+        }}
+        QSlider::sub-page:horizontal {{
+            height: 4px;
+            border-radius: 2px;
+            background-color: {accent};
+        }}
+        QSlider::handle:horizontal {{
+            width: 14px;
+            margin: -6px 0;
+            border-radius: 7px;
+            background-color: {accent};
+            border: 1px solid {border};
+        }}
+        QProgressBar {{
+            color: {fg};
+            background-color: {field_bg};
+            border: 1px solid {border};
+            border-radius: 6px;
+            text-align: center;
+        }}
+        QProgressBar::chunk {{
+            background-color: {accent};
+            border-radius: 5px;
+        }}
+        QPlainTextEdit, QTextBrowser {{
+            background-color: {field_bg};
+            color: {fg};
+            selection-background-color: {selection_bg};
+            border: 1px solid {border};
+            border-radius: 6px;
+        }}
+        QTableView, QTreeView {{
+            background-color: {surface_bg};
+            color: {fg};
+            border: 1px solid {border};
+            border-radius: 6px;
+            selection-background-color: {selection_bg};
+            alternate-background-color: transparent;
+        }}
+        QHeaderView::section {{
+            background-color: {btn_bg};
+            color: {fg};
+            border: none;
+            padding: 3px 6px;
+        }}
+        QToolTip {{
+            background-color: {sec_bg};
+            color: {fg};
+            border: 1px solid {border};
+            padding: 3px;
         }}
         QScrollBar:vertical {{
             background: transparent;

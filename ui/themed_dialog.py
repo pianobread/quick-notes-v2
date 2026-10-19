@@ -5,20 +5,20 @@ background (opacity / Acrylic / Mica, see ``ui/backdrop.py``) and a size grip.
 It is meant to be shown *non-modally* (``show()``), so the main window can still be
 moved and used while it is open.
 
-Subclasses put their widgets in ``body_layout()`` and call ``apply_appearance(theme)``
-with the resolved theme dict (the keys ``window_opacity``, ``background_style``,
-``backdrop_tint`` and ``corner_radius`` are optional).
+Subclasses put their widgets in ``body_layout()``. Nothing else is needed for the look:
+``ThemedWindowMixin`` makes the dialog follow the app's appearance (``ui/appearance.py``)
+from the moment it is created, and keep following it while it is open.
 """
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Optional
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QPushButton, QSizeGrip, QVBoxLayout, QWidget,
 )
 
-from ui.backdrop import BackdropConfig, BackdropMixin, is_dark
+from ui.themed_window import ThemedWindowMixin
 
 
 class _TitleStrip(QWidget):
@@ -60,11 +60,10 @@ class _TitleStrip(QWidget):
         self._offset = None
 
 
-class ThemedDialog(BackdropMixin, QDialog):
+class ThemedDialog(ThemedWindowMixin, QDialog):
     def __init__(self, parent=None, *, title: str = ""):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.init_backdrop()
         self.setWindowTitle(title)
 
         outer = QVBoxLayout(self)
@@ -81,6 +80,7 @@ class ThemedDialog(BackdropMixin, QDialog):
         grip_row.addStretch(1)
         grip_row.addWidget(QSizeGrip(self))
         outer.addLayout(grip_row)
+        self.init_themed()
 
     def body_layout(self) -> QVBoxLayout:
         return self._body_layout
@@ -90,19 +90,3 @@ class ThemedDialog(BackdropMixin, QDialog):
         strip = getattr(self, "_strip", None)
         if strip is not None:
             strip.label.setText(title)
-
-    def apply_appearance(self, theme: Dict[str, object]) -> None:
-        bg = str(theme.get("background_color", "#1e1e1e"))
-        self.configure_backdrop(BackdropConfig(
-            style=str(theme.get("background_style", "solid")),
-            background=bg,
-            border=str(theme.get("border_color", "#3e3e3e")),
-            opacity=float(theme.get("window_opacity", 0.92)),
-            tint=float(theme.get("backdrop_tint", 0.55)),
-            radius=int(theme.get("corner_radius", 10)),
-            dark=is_dark(bg),
-        ))
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        self.paint_backdrop()
-        super().paintEvent(event)

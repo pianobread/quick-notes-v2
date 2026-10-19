@@ -43,7 +43,9 @@ from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
 from storage.gdrive import GoogleClient, GoogleDriveProvider, TokenStore, authorize
 from storage.offsite import FolderProvider, OffsiteManager
 from ui.data_dialog import DataDialog
+from ui import message_box
 from ui.dialog_lifetime import run_modal
+from ui.message_box import ThemedMessageBox
 from utils.paths import (
     get_google_client_path,
     get_google_token_path,
@@ -199,7 +201,7 @@ class QuickNotesApp:
         )
 
         if failed:
-            QMessageBox.warning(
+            message_box.warning(
                 self.window,
                 "Quick Notes",
                 "These global shortcuts could not be registered - they may "
@@ -331,7 +333,7 @@ class QuickNotesApp:
             self._show_transient_error(f"Could not export notes: {exc}")
             return
 
-        QMessageBox.information(
+        message_box.information(
             self.window,
             "Quick Notes",
             f"Exported {len(notes)} note{'s' if len(notes) != 1 else ''} to {path.name}.",
@@ -411,9 +413,7 @@ class QuickNotesApp:
             return
         QApplication.restoreOverrideCursor()
 
-        box = QMessageBox(self.window)
-        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        box.setWindowTitle("Quick Notes")
+        box = ThemedMessageBox(self.window)
         box.setIcon(QMessageBox.Icon.Information)
         if len(written) == 1:
             box.setText(f"Exported to {written[0].name}.")
@@ -448,7 +448,7 @@ class QuickNotesApp:
         imported = self.note_manager.import_notes(entries)
         self._refresh_note_list()
         if imported:
-            QMessageBox.information(
+            message_box.information(
                 self.window, "Quick Notes", f"Imported {imported} note{'s' if imported != 1 else ''}."
             )
         else:
@@ -730,4 +730,4 @@ class QuickNotesApp:
         QMessageBox.critical(None, "Quick Notes", f"Quick Notes could not start:\n\n{message}")
 
     def _show_transient_error(self, message: str) -> None:
-        QMessageBox.warning(self.window, "Quick Notes", message)
+        message_box.warning(self.window, "Quick Notes", message)

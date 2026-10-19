@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.settings import DEFAULT_PRESETS
+from ui.themed_dialog import ThemedDialog
 
 
 _COLOUR_FIELDS: list[tuple[str, str]] = [
@@ -32,7 +33,7 @@ _COLOUR_FIELDS: list[tuple[str, str]] = [
 ]
 
 
-class CustomPresetDialog(QDialog):
+class CustomPresetDialog(ThemedDialog):
     """Add or edit a custom colour preset."""
 
     def __init__(
@@ -42,14 +43,13 @@ class CustomPresetDialog(QDialog):
         palette: Optional[Dict[str, str]] = None,
         existing_custom_presets: Optional[Dict[str, Dict[str, str]]] = None,
     ):
-        super().__init__(parent)
-        self.setWindowTitle("Custom Preset" if not preset_name else f"Edit '{preset_name}'")
+        super().__init__(parent, title="Custom Preset" if not preset_name else f"Edit '{preset_name}'")
         self.setMinimumWidth(360)
 
         self._palette: Dict[str, str] = dict(palette or DEFAULT_PRESETS["dark"])
         self._existing = existing_custom_presets or {}
 
-        outer = QVBoxLayout(self)
+        outer = self.body_layout()
 
         # ── "Duplicate from" row ──────────────────────────────────────────
         dup_row = QHBoxLayout()

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
+from ui import message_box
 from ui.editor import NoteEditor
 
 
@@ -136,4 +137,4 @@ class EditorToolbar(QToolBar):
             "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)",
         )
         if path and not self._editor.insert_image_from_file(path):
-            QMessageBox.warning(self, "Insert Image", "Couldn't read that file as an image.")
+            message_box.warning(self, "Insert Image", "Couldn't read that file as an image.")

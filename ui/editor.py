@@ -69,8 +69,6 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             QTextFormat.ObjectTypes.ImageObject, self._image_handler
         )
         self._accent_color = "#4c9ffe"
-        self._dialog_stylesheet = ""
-        self._equation_theme: dict = {}
         self._equation_prefs: dict = {}
         self._equation_dialog: Optional[EquationDialog] = None
         self._equation_target: Optional[QTextCursor] = None   # where the dialog inserts
@@ -130,9 +128,6 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             return
         self._accent_color = color
         self._refresh_link_colors()
-
-    def set_dialog_stylesheet(self, stylesheet: str) -> None:
-        self._dialog_stylesheet = stylesheet
 
     def _refresh_link_colors(self) -> None:
         color = QColor(self._accent_color)
@@ -635,14 +630,6 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
                 initial = extract_latex(selected) or selected
         self._open_equation_dialog(initial_latex=initial, cursor_to_replace=None, mode=None)
 
-    def set_equation_theme(self, theme: dict) -> None:
-        """Colours the equation editor dialog uses so its fields match the app."""
-        self._equation_theme = dict(theme)
-        dialog = self._equation_dialog
-        if dialog is not None:
-            dialog.setStyleSheet(self._dialog_stylesheet)
-            dialog.set_theme(self._equation_theme)
-
     def set_equation_prefs(self, favorites, last_mode: str, palette_open: bool, **extra) -> None:
         """Saved symbol-list favourites, last used mode and list visibility
         (``extra``: window size and section state, used by the equation window)."""
@@ -688,7 +675,6 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             foreground=self._equation_foreground,
             font_size=self._equation_font_size,
             mode=mode or prefs.get("last_mode") or "visual",
-            theme=self._equation_theme,
             favorite_items=prefs.get("favorites"),
             palette_open=bool(prefs.get("palette_open", True)),
             prefs_changed=self._on_equation_prefs,
@@ -697,7 +683,6 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             fav_collapsed=bool(prefs.get("fav_collapsed", False)),
             all_collapsed=bool(prefs.get("all_collapsed", False)),
         )
-        dialog.setStyleSheet(self._dialog_stylesheet)
         # The insert position is remembered as a cursor: Qt keeps it correct while the
         # user keeps typing elsewhere in the note.
         self._equation_target = QTextCursor(cursor_to_replace if cursor_to_replace is not None

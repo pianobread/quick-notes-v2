@@ -27,9 +27,11 @@ from PySide6.QtWidgets import (
 
 from app.settings import DEFAULT_PRESETS, RESERVED_PRESET_KEYS, Settings, resolve_theme, resolve_theme_palette
 from app.settings_schema import CATEGORIES, Field, fields_for, shortcut_conflicts
+from ui import message_box
 from ui.custom_preset_dialog import CustomPresetDialog
 from ui.dialog_lifetime import run_modal
-from ui.theme import build_stylesheet, detect_dark_system
+from ui.appearance import Appearance, appearance_manager
+from ui.theme import detect_dark_system
 from ui.themed_dialog import ThemedDialog
 from utils import win_backdrop
 
@@ -601,14 +603,9 @@ class SettingsWindow(ThemedDialog):
             f"lazy dog. <span style='color:{t['accent_color']}'>An accent link</span></span>")
 
     def _restyle(self) -> None:
-        theme = self._resolved_theme()
-        self.setStyleSheet(build_stylesheet(theme, transparent_surfaces=True))
-        self.apply_appearance({
-            **theme,
-            "window_opacity": self._current.window_opacity,
-            "background_style": self._current.background_style,
-            "corner_radius": self._current.corner_radius,
-        })
+        """Show the look being edited right away, in this window and every other one
+        (they all follow ``appearance_manager()``, see ui/appearance.py)."""
+        appearance_manager().set(Appearance.from_settings(self._current))
 
     # ================================================================== custom themes
     def _refresh_preset_widgets(self) -> None:
@@ -644,7 +641,6 @@ class SettingsWindow(ThemedDialog):
 
     def _run_preset_dialog(self, **kwargs) -> Optional[Tuple[str, Dict[str, str]]]:
         dialog = CustomPresetDialog(self, existing_custom_presets=self._custom_presets, **kwargs)
-        dialog.setStyleSheet(self.styleSheet())
         result: list = []
         run_modal(dialog, lambda dlg: result.append(dlg.result_preset()) if dlg.result() else None)
         return result[0] if result else None
@@ -692,7 +688,7 @@ class SettingsWindow(ThemedDialog):
                 with open(path, "w", encoding="utf-8") as fh:
                     json.dump(self._custom_presets[key], fh, indent=2)
             except OSError as exc:
-                QMessageBox.warning(self, "Quick Notes", f"Could not save the theme: {exc}")
+                message_box.warning(self, "Quick Notes", f"Could not save the theme: {exc}")
 
     def _import_preset(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import theme", "", "Theme (*.json)")
@@ -708,7 +704,7 @@ class SettingsWindow(ThemedDialog):
                 if not QColor(palette.get(required, "")).isValid():
                     raise ValueError(f"missing or invalid {required}")
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Quick Notes", f"Could not read that theme: {exc}")
+            message_box.warning(self, "Quick Notes", f"Could not read that theme: {exc}")
             return
         name = palette.get("name") or "Imported"
         palette = {**DEFAULT_PRESETS["dark"], **palette, "name": name}     # fill any missing colour
