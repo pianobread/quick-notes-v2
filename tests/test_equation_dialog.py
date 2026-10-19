@@ -227,22 +227,31 @@ def editor(qt_app):
 
 
 @pytest.fixture
-def dialog_script(monkeypatch):
+def dialog_script(editor):
+    """Runs the real non-modal dialog: each ``open`` types the scripted text, then presses
+    OK (``result`` 1) or Cancel (``result`` 0)."""
     state = {"typed": None, "result": 1, "seen": [], "mode": None}
+    real_open = editor._open_equation_dialog
 
-    def fake_exec(self):
-        state["seen"].append(self)
+    def open_and_finish(initial_latex, cursor_to_replace, mode):
+        real_open(initial_latex, cursor_to_replace, mode)
+        d = editor.equation_dialog
+        state["seen"].append(d)
         if state["mode"]:
-            self.set_mode(state["mode"])
+            d.set_mode(state["mode"])
         if state["typed"] is not None:
-            if self.mode == "visual":
-                QTest.keyClicks(self.editor, state["typed"])
+            if d.mode == "visual":
+                QTest.keyClicks(d.editor, state["typed"])
             else:
-                self.text_field.setText(state["typed"])
-                self._update_preview()
-        return state["result"]
+                d.text_field.setText(state["typed"])
+                d._update_preview()
+        if state["result"]:
+            d.accept()
+        else:
+            d.reject()
+        QApplication.processEvents()
 
-    monkeypatch.setattr(EquationDialog, "exec", fake_exec)
+    editor._open_equation_dialog = open_and_finish
     return state
 
 
@@ -334,3 +343,116 @@ def test_no_old_editor_machinery_is_left():
     with pytest.raises(ImportError):
         __import__("ui.advanced_equation_dialog")
     assert not hasattr(ed, "is_representable_as_basic")
+
+
+# ---- the non-modal window -------------------------------------------------------------
+
+def test_window_is_not_modal_and_keeps_the_note_usable(editor):
+    editor.open_equation_dialog()
+    d = editor.equation_dialog
+    assert d is not None and not d.isModal() and d.isVisible()
+    editor.insertPlainText("typed while the window is open ")
+    d.editor.set_latex("x^{2}")
+    d.accept()
+    QApplication.processEvents()
+    assert editor.equation_dialog is None
+    assert "typed while the window is open" in editor.toPlainText()
+    assert [r.latex for r in equations_in(editor)] == ["x^{2}"]
+
+
+def test_insert_lands_where_the_caret_was_when_the_window_opened(editor):
+    editor.insertPlainText("abc")
+    cursor = editor.textCursor()
+    cursor.setPosition(1)
+    editor.setTextCursor(cursor)
+    editor.open_equation_dialog()
+    # the user keeps typing at the start of the note while the window is open
+    c = editor.textCursor()
+    c.setPosition(0)
+    editor.setTextCursor(c)
+    editor.insertPlainText("ZZ")
+    d = editor.equation_dialog
+    d.editor.set_latex("y")
+    d.accept()
+    QApplication.processEvents()
+    text = editor.toPlainText()
+    assert text.index("\ufffc") == 3 and text.startswith("ZZa") and text.endswith("bc")
+
+
+def test_second_open_raises_the_same_window(editor):
+    editor.open_equation_dialog()
+    first = editor.equation_dialog
+    editor.open_equation_dialog()
+    assert editor.equation_dialog is first
+    first.reject()
+    QApplication.processEvents()
+    assert editor.equation_dialog is None
+
+
+def test_loading_another_note_closes_the_window_without_inserting(editor):
+    editor.open_equation_dialog()
+    d = editor.equation_dialog
+    d.editor.set_latex("x")
+    editor.set_html("<p>other note</p>")
+    QApplication.processEvents()
+    assert editor.equation_dialog is None and equations_in(editor) == []
+
+
+def test_replacing_does_nothing_if_the_equation_was_deleted_meanwhile(editor):
+    editor.insert_equation("a", editor="advanced")
+    (res,) = equations_in(editor)
+    cursor = _select_equation(editor)
+    editor._open_equation_editor_for(res, cursor)
+    d = editor.equation_dialog
+    d.editor.set_latex("b")
+    c = QTextCursor(editor.document())
+    c.select(QTextCursor.SelectionType.Document)
+    c.removeSelectedText()
+    d.accept()
+    QApplication.processEvents()
+    assert equations_in(editor) == []
+
+
+def test_mode_is_saved_when_toggled_even_if_cancelled():
+    seen = []
+    d = EquationDialog(prefs_changed=seen.append)
+    d.show()
+    d._btn_text.click()
+    assert {"last_mode": "text"} in seen
+    d.reject()
+
+
+def test_size_is_saved_per_list_state_and_restored():
+    seen = []
+    d = EquationDialog(prefs_changed=seen.append, dialog_size=[800, 500], dialog_size_compact=[540, 400])
+    d.show()
+    assert (d.width(), d.height()) == (800, 500)
+    d._palette_btn.setChecked(False)
+    assert (d.width(), d.height()) == (540, 400)
+    d.resize(560, 410)
+    d.reject()
+    sizes = [p for p in seen if "dialog_size" in p][-1]
+    assert sizes["dialog_size"] == [800, 500] and sizes["dialog_size_compact"] == [560, 410]
+
+
+def test_hint_bar_is_one_line_and_errors_replace_it():
+    d = EquationDialog(mode="text")
+    d.show()
+    d.resize(380, 300)
+    QApplication.processEvents()
+    assert d._msg_stack.currentWidget() is d._hint
+    assert d._hint.text().startswith("Ctrl+Enter") and d._hint.width() <= d._msg_stack.width()
+    assert d.minimumSizeHint().width() < 700             # a long hint must not force the window wide
+    d.text_field.setText(r"\badcommand")
+    d._update_preview()
+    assert d._msg_stack.currentWidget() is d._status and d._status.text()
+    d.text_field.setText("x")
+    d._update_preview()
+    assert d._msg_stack.currentWidget() is d._hint
+
+
+def test_section_collapse_state_is_reported():
+    seen = []
+    d = EquationDialog(prefs_changed=seen.append)
+    d.palette.set_collapsed("fav", True)
+    assert {"fav_collapsed": True} in seen

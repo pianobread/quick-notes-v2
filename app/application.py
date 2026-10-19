@@ -23,6 +23,7 @@ import pdfexport
 
 from app.note_manager import NoteManager
 from app.settings import SettingsManager
+from app.window_group import WindowGroup
 from models.note import NoteSummary
 from storage.database import Database, StorageError
 from storage.notes_repository import NotesRepository
@@ -133,8 +134,10 @@ class QuickNotesApp:
         self.window = MainWindow(self.settings)
         self.window.setWindowIcon(icon)
         self.tray = TrayIcon(icon)
+        self.windows = WindowGroup(self.window, show_main=self.window.show_and_focus)
 
         self._shortcut_manager = None  # created once the window has a native handle
+        self._settings_window = None
 
         self._connect_signals()
         self._open_most_recent_or_new()
@@ -154,6 +157,8 @@ class QuickNotesApp:
         self.window.hide_requested.connect(self.hide_window)
         self.window.content_edited.connect(self.save_current_note)
         self.window.equation_prefs_changed.connect(self.save_equation_prefs)
+        self.window.geometry_committed.connect(self.save_window_geometry)
+        self.window.editor.equation_dialog_opened.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
         self.tray.new_note_requested.connect(self.create_new_note)
@@ -189,7 +194,7 @@ class QuickNotesApp:
         bind("new_note", self.settings.shortcut_new_note, self.create_new_note)
         bind(
             "toggle_window",
-            self.settings.shortcut_previous_note,
+            self.settings.shortcut_toggle_window,
             self.handle_toggle_window_shortcut,
         )
 
@@ -462,9 +467,15 @@ class QuickNotesApp:
     # -- shortcut behaviors -------------------------------------------------
 
     def handle_toggle_window_shortcut(self) -> None:
+        if self.windows.raise_modal_if_any():
+            return      # a modal dialog is open: bring it forward, never hide it (that cancels it)
         if self.window.isVisible():
             self.window.flush_pending_edits()
-            if self.note_manager.is_current_note_empty() and self.note_manager.current_note is not None:
+            # An open equation window inserts into this very note: it is "in use", so the
+            # empty-note clean-up (which would delete it) is skipped.
+            in_use = self.window.editor.equation_dialog is not None
+            if (not in_use and self.note_manager.is_current_note_empty()
+                    and self.note_manager.current_note is not None):
                 self.note_manager.delete_note(self.note_manager.current_note.id)
                 self._open_most_recent_or_new()
             self.hide_window()
@@ -472,31 +483,79 @@ class QuickNotesApp:
             self.show_window()
 
     def show_window(self) -> None:
-        self.window.show_and_focus()
+        self.windows.show_all()
 
     def hide_window(self) -> None:
         self.window.flush_pending_edits()
-        self.window.hide()
+        self.windows.hide_all()
 
     # -- settings ------------------------------------------------------------
 
     def open_settings(self) -> None:
+        """The Settings window is non-modal and applies every change live."""
+        existing = self._settings_window
+        if existing is not None:
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
         dialog = SettingsWindow(self.settings, self.window)
         dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        # Read the result before the dialog is destroyed on close.
-        chosen: list = []
-        run_modal(dialog, lambda dlg: chosen.append(dlg.result_settings()) if dlg.result() else None)
-        if chosen:
-            new_settings = chosen[0]
+        dialog.settings_changed.connect(self.apply_setting_changes)
+        dialog.data_requested.connect(self.open_data_dialog)
+        dialog.finished.connect(lambda _r, d=dialog: self._settings_window_closed(d))
+        self._settings_window = dialog
+        self.windows.register(dialog)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _settings_window_closed(self, dialog) -> None:
+        if self._settings_window is dialog:
+            self._settings_window = None
+        dialog.deleteLater()
+
+    def apply_setting_changes(self, changes: dict) -> None:
+        """Apply and save the settings the Settings window changed (only those keys, so
+        nothing changed meanwhile, such as the window position, is overwritten)."""
+        try:
+            new_settings = dataclasses.replace(self.settings, **changes).clamped()
+        except (TypeError, ValueError):
+            logger.exception("Ignoring invalid settings change: %r", changes)
+            return
+        shortcut_keys = {"shortcut_new_note", "shortcut_toggle_window"}
+        shortcuts_changed = bool(shortcut_keys & set(changes))
+        try:
             self.settings_manager.save(new_settings)
-            self.settings = new_settings
-            self.window.apply_settings(new_settings)
+        except Exception:  # noqa: BLE001 - keep the live change even if the save fails
+            logger.exception("Could not save the settings")
+        self.settings = new_settings
+        self.window.apply_settings(new_settings)
+        if shortcuts_changed:
             self._apply_shortcut_bindings()
+
+    def save_window_geometry(self, width: int, height: int, x: int, y: int) -> None:
+        """Remember where the note window is and how big (called after a short pause)."""
+        try:
+            new_settings = dataclasses.replace(
+                self.settings, window_width=width, window_height=height, window_x=x, window_y=y
+            ).clamped()
+            if new_settings == self.settings:
+                return
+            self.settings_manager.save(new_settings)
+        except Exception:  # noqa: BLE001 - never lose an edit over a preference
+            logger.exception("Could not save the window size and position")
+            return
+        self.settings = new_settings
 
     def save_equation_prefs(self, prefs: dict) -> None:
         """Remember symbol-list favourites, the last editor mode and list visibility."""
         mapping = {"favorites": "equation_favorites", "last_mode": "equation_last_mode",
-                   "palette_open": "equation_palette_open"}
+                   "palette_open": "equation_palette_open",
+                   "dialog_size": "equation_dialog_size",
+                   "dialog_size_compact": "equation_dialog_size_compact",
+                   "fav_collapsed": "equation_fav_collapsed",
+                   "all_collapsed": "equation_all_collapsed"}
         changes = {mapping[k]: v for k, v in prefs.items() if k in mapping}
         if not changes:
             return

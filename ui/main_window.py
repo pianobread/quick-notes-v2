@@ -65,6 +65,7 @@ class MainWindow(BackdropMixin, QWidget):
     hide_requested = Signal()
     content_edited = Signal(str)  # emits current HTML after a debounce
     equation_prefs_changed = Signal(dict)  # symbol favourites / last mode / list visibility
+    geometry_committed = Signal(int, int, int, int)  # width, height, x, y after the user resized / moved it
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -78,9 +79,15 @@ class MainWindow(BackdropMixin, QWidget):
         self._settings = settings
         self._resolved_bg = settings.background_color
         self._resolved_border = "#3e3e3e"
+        self._settings_size = None        # the (w, h) the settings asked for last time
+        self._geometry_timer = QTimer(self)
+        self._geometry_timer.setSingleShot(True)
+        self._geometry_timer.setInterval(500)
+        self._geometry_timer.timeout.connect(self._commit_geometry)
         self._build_ui()
         self._move_shortcuts = self._create_move_shortcuts()
         self.apply_settings(settings)
+        self._restore_position(settings)
 
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
@@ -234,7 +241,13 @@ class MainWindow(BackdropMixin, QWidget):
         # No setWindowOpacity(): that fades the text too and turns the window into a
         # "layered" one, which Windows' backdrop effects do not work with. The opacity
         # setting is the background's alpha (ui/backdrop.py).
-        self.resize(settings.window_width, settings.window_height)
+        # Resize only when the *settings* asked for a different size (first apply, or the
+        # user changed it in Settings). Re-applying other settings must not undo a resize
+        # the user did by dragging the grip.
+        wanted = (settings.window_width, settings.window_height)
+        if wanted != self._settings_size:
+            self._settings_size = wanted
+            self.resize(*wanted)
 
         is_dark_system = detect_dark_system()
         theme = resolve_theme(settings, is_dark_system)
@@ -270,6 +283,7 @@ class MainWindow(BackdropMixin, QWidget):
             all_collapsed=settings.equation_all_collapsed,
         )
         self.editor.set_accent_color(accent)
+        self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
 
         self.configure_backdrop(BackdropConfig(
             style=settings.background_style,
@@ -294,6 +308,35 @@ class MainWindow(BackdropMixin, QWidget):
     def paintEvent(self, event) -> None:
         self.paint_backdrop()
         super().paintEvent(event)
+
+    # -- remembered size and position ----------------------------------------
+
+    def _restore_position(self, settings: Settings) -> None:
+        x, y = settings.window_x, settings.window_y
+        if x is None or y is None:
+            return
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QGuiApplication
+        # Only if the saved spot is still on a screen (a monitor may have been unplugged).
+        for screen in QGuiApplication.screens():
+            if screen.availableGeometry().adjusted(0, 0, -40, -40).contains(QPoint(x, y)):
+                self.move(x, y)
+                return
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.isVisible():
+            self._geometry_timer.start()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if self.isVisible():
+            self._geometry_timer.start()
+
+    def _commit_geometry(self) -> None:
+        if not self.isVisible():
+            return
+        self.geometry_committed.emit(self.width(), self.height(), self.x(), self.y())
 
     # -- autosave debouncing -------------------------------------------------
 

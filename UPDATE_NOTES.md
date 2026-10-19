@@ -21,3 +21,26 @@ See dev_tools/backdrop_spike.py (keys 1-5, or `--app mica` / `--app acrylic`) an
 
 ## Not done yet
 Hide shortcut for sub-windows, paste/copy of LaTeX, settings redesign (see the plan doc).
+
+## Update 3 (this session)
+Mica was left alone on purpose.
+
+- **Equation window**: the zip you sent still had the OLD modal `ui/equation_dialog.py`, so it was rebuilt:
+  frameless/themed, non-modal, one-line bottom hint bar (`?` = full key list, errors replace the hint
+  in the same slot), size remembered per list state, mode saved on toggle, collapsible sections saved.
+  `NoteEditor` keeps the insert position as a cursor; loading another note closes the window.
+- **Acrylic**: "Window opacity" now drives the Acrylic tint. The separate Backdrop tint box is gone.
+- **Hide shortcut**: `app/window_group.py`. The note window, equation window and Settings hide and
+  return together. An open equation window protects the empty note from being deleted. A modal dialog
+  is raised instead of hidden.
+- **Main window**: size and position are saved (debounced) and restored (only if still on a screen);
+  applying other settings no longer resets the size.
+- **LaTeX paste/copy**: `equations/latex_detect.py`, `ui/equation_clipboard.py`. Paste converts
+  `$..$ $$..$$ \[..\] \(..\) \begin{equation|align|..} ```latex [\ .. \]` (RaTeX-checked) in one undo step,
+  chip offers Keep as text; bare LaTeX lines are offered via the chip only. Ctrl+Shift+V = plain.
+  Copy writes text with LaTeX, HTML with pictures, a lossless Quick Notes format and (single equation) an image.
+  Right-click: Copy equation as LaTeX / Markdown / Image, Convert to equation. Ctrl+Shift+E with selected
+  text opens the window prefilled. New settings `latex_paste_mode`, `latex_copy_format`.
+- **Settings window**: rebuilt (`ui/settings_window.py`, `app/settings_schema.py`): categories, search,
+  live apply, Revert all, Reset page, theme tiles + preview, custom theme import/export, shortcut conflict
+  check. `shortcut_previous_note` renamed `shortcut_toggle_window` (old files migrate).

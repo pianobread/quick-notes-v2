@@ -527,6 +527,8 @@ class WysiwygEquationEditor(QWidget):
     def _paste(self) -> None:
         txt = QGuiApplication.clipboard().text()
         if txt:
+            from equations.latex_detect import extract_latex
+            txt = extract_latex(txt) or txt        # $..$, \\[..\\], \\begin{equation} ... are stripped
             self._model.insert_text(txt, typed=False)
 
     # ------------------------------------------------------------ input method

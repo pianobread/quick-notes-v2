@@ -33,8 +33,8 @@ class BackdropConfig:
     style: str = "solid"            # solid | acrylic | mica
     background: str = "#1e1e1e"
     border: str = "#3e3e3e"
-    opacity: float = 0.92           # solid style: background alpha
-    tint: float = 0.55              # acrylic style: tint strength 0..1
+    opacity: float = 0.92           # background alpha (solid) / tint alpha (acrylic)
+    tint: float = 0.55              # legacy, unused: acrylic now follows opacity
     radius: int = 10
     dark: bool = True
 
@@ -97,7 +97,8 @@ class BackdropMixin:
         c = QColor(self._bd.background)
         if not c.isValid():
             c = QColor("#1e1e1e")
-        alpha = int(max(0.0, min(1.0, self._bd.tint)) * 255)
+        # Acrylic's tint alpha is the window opacity, so one slider controls both styles.
+        alpha = int(max(0.0, min(1.0, self._bd.opacity)) * 255)
         result = win_backdrop.apply(
             hwnd, self._bd_effective, dark=self._bd.dark,
             tint_rgba=(c.red(), c.green(), c.blue(), alpha),

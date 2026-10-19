@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
 from equations.model import EquationResource
-from ui.dialog_lifetime import run_modal
+from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
 from ui.inline_images import InlineImageHandler, is_equation_name
 
@@ -35,11 +35,12 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
-class NoteEditor(QTextEdit):
+class NoteEditor(EquationClipboardMixin, QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
-    equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open: ...}
+    equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
+    equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
 
     # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600
@@ -52,6 +53,7 @@ class NoteEditor(QTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._init_equation_clipboard()
         self.setAcceptRichText(True)
         self.setFrameStyle(0)
         # Let the window background (opacity / Acrylic / Mica) show through the text area.
@@ -70,6 +72,9 @@ class NoteEditor(QTextEdit):
         self._dialog_stylesheet = ""
         self._equation_theme: dict = {}
         self._equation_prefs: dict = {}
+        self._equation_dialog: Optional[EquationDialog] = None
+        self._equation_target: Optional[QTextCursor] = None   # where the dialog inserts
+        self._equation_replacing = False
         self.textChanged.connect(self.content_changed)
 
     # -- persistence helpers --------------------------------------------
@@ -78,6 +83,10 @@ class NoteEditor(QTextEdit):
         return self.toHtml()
 
     def set_html(self, html: str) -> None:
+        # Loading a note invalidates every cursor: an open equation window has nowhere
+        # valid to insert any more, so it is closed (discarding what was typed).
+        self.close_equation_dialog()
+        self._hide_paste_chip()
         was_blocked = self.blockSignals(True)
         self.setHtml(html)
         self._normalize_equation_formats()
@@ -382,6 +391,8 @@ class NoteEditor(QTextEdit):
         return super().canInsertFromMimeData(source)
 
     def insertFromMimeData(self, source: QMimeData) -> None:
+        if source.hasFormat(QUICK_MIME) and self._insert_latex_paste(source):
+            return       # copied from a note: lossless
         if source.hasImage():
             image_data = source.imageData()
             if isinstance(image_data, QImage) and not image_data.isNull():
@@ -402,6 +413,8 @@ class NoteEditor(QTextEdit):
             if inserted_any:
                 return
 
+        if self._insert_latex_paste(source):      # LaTeX in plain text becomes equations
+            return
         super().insertFromMimeData(source)
 
     @staticmethod
@@ -451,7 +464,8 @@ class NoteEditor(QTextEdit):
         fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
         return fmt
 
-    def insert_equation(self, latex: str, editor: Optional[str] = None) -> bool:
+    def insert_equation(self, latex: str, editor: Optional[str] = None,
+                        cursor: Optional[QTextCursor] = None) -> bool:
         """Insert ``latex`` (real LaTeX -- both editors converge on it) as
         an inline equation at the cursor.
 
@@ -468,7 +482,8 @@ class NoteEditor(QTextEdit):
         if text_format.isImageFormat():
             text_format = QTextCharFormat()
 
-        cursor = self.textCursor()
+        if cursor is None:
+            cursor = self.textCursor()
         cursor.insertImage(self._equation_format(resource_name))
         self.setTextCursor(cursor)
         self.setCurrentCharFormat(text_format)
@@ -609,12 +624,24 @@ class NoteEditor(QTextEdit):
         self.content_changed.emit()
 
     def open_equation_dialog(self) -> None:
-        """Open the equation editor for a new equation (Ctrl+Shift+E)."""
-        self._open_equation_dialog(initial_latex="", cursor_to_replace=None, mode=None)
+        """Open the equation editor for a new equation (Ctrl+Shift+E). With text selected,
+        the window opens with that text (delimiters stripped) and replaces it."""
+        initial = ""
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            selected = cursor.selection().toPlainText().strip()
+            if selected and "\ufffc" not in selected:
+                from equations.latex_detect import extract_latex
+                initial = extract_latex(selected) or selected
+        self._open_equation_dialog(initial_latex=initial, cursor_to_replace=None, mode=None)
 
     def set_equation_theme(self, theme: dict) -> None:
         """Colours the equation editor dialog uses so its fields match the app."""
         self._equation_theme = dict(theme)
+        dialog = self._equation_dialog
+        if dialog is not None:
+            dialog.setStyleSheet(self._dialog_stylesheet)
+            dialog.set_theme(self._equation_theme)
 
     def set_equation_prefs(self, favorites, last_mode: str, palette_open: bool, **extra) -> None:
         """Saved symbol-list favourites, last used mode and list visibility
@@ -626,9 +653,34 @@ class NoteEditor(QTextEdit):
         self._equation_prefs.update(prefs)
         self.equation_prefs_changed.emit(dict(prefs))
 
+    @property
+    def equation_dialog(self) -> Optional[EquationDialog]:
+        """The open equation window, if any."""
+        return self._equation_dialog
+
+    def close_equation_dialog(self) -> None:
+        """Discard an open equation window (its insert position is no longer valid)."""
+        dialog = self._equation_dialog
+        if dialog is not None:
+            dialog.reject()
+
     def _open_equation_dialog(
         self, initial_latex: str, cursor_to_replace: Optional[QTextCursor], mode: Optional[str]
     ) -> None:
+        existing = self._equation_dialog
+        if existing is not None:
+            # One window at a time: bring it forward. Choosing "Edit" on another equation
+            # points the open window at that one instead.
+            if cursor_to_replace is not None:
+                self._equation_target = QTextCursor(cursor_to_replace)
+                self._equation_replacing = True
+                existing.set_initial_latex(initial_latex)
+                if mode:
+                    existing.set_mode(mode)
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
         prefs = self._equation_prefs
         dialog = EquationDialog(
             self,
@@ -640,26 +692,50 @@ class NoteEditor(QTextEdit):
             favorite_items=prefs.get("favorites"),
             palette_open=bool(prefs.get("palette_open", True)),
             prefs_changed=self._on_equation_prefs,
+            dialog_size=prefs.get("dialog_size"),
+            dialog_size_compact=prefs.get("dialog_size_compact"),
+            fav_collapsed=bool(prefs.get("fav_collapsed", False)),
+            all_collapsed=bool(prefs.get("all_collapsed", False)),
         )
         dialog.setStyleSheet(self._dialog_stylesheet)
-        # Read everything needed out of the dialog, then let it be destroyed
-        # (it is a child of the editor and would otherwise live forever).
-        outcome: dict = {}
+        # The insert position is remembered as a cursor: Qt keeps it correct while the
+        # user keeps typing elsewhere in the note.
+        self._equation_target = QTextCursor(cursor_to_replace if cursor_to_replace is not None
+                                            else self.textCursor())
+        self._equation_replacing = cursor_to_replace is not None
+        self._equation_dialog = dialog
+        dialog.finished.connect(lambda result, d=dialog: self._on_equation_dialog_finished(d, result))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        self.equation_dialog_opened.emit(dialog)
 
-        def collect(dlg) -> None:
-            outcome["latex"] = dlg.equation_text()
-            outcome["editor"] = dlg.editor_kind
+    def _on_equation_dialog_finished(self, dialog: EquationDialog, result: int) -> None:
+        if dialog is not self._equation_dialog:
+            dialog.deleteLater()
+            return
+        target, replacing = self._equation_target, self._equation_replacing
+        self._equation_dialog = None
+        self._equation_target = None
+        try:
+            if result:
+                latex = dialog.equation_text()
+                kind = dialog.editor_kind
+                if latex and target is not None and target.document() is self.document():
+                    if replacing:
+                        if self._is_equation_selection(target):
+                            self._replace_equation_at_cursor(target, latex, editor=kind)
+                    else:
+                        self.insert_equation(latex, editor=kind, cursor=target)
+        finally:
+            dialog.deleteLater()
 
-        accepted = run_modal(dialog, collect)
-        if not accepted:
-            return
-        latex = outcome.get("latex")
-        if not latex:
-            return
-        if cursor_to_replace is not None:
-            self._replace_equation_at_cursor(cursor_to_replace, latex, editor=outcome["editor"])
-        else:
-            self.insert_equation(latex, editor=outcome["editor"])
+    def _is_equation_selection(self, cursor: QTextCursor) -> bool:
+        """True while ``cursor`` still selects an equation (the note may have changed)."""
+        if not cursor.hasSelection() or cursor.selectionEnd() - cursor.selectionStart() != 1:
+            return False
+        fmt = cursor.charFormat()
+        return fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name())
 
     # -- internal -----------------------------------------------------------
 
@@ -684,6 +760,19 @@ class NoteEditor(QTextEdit):
                 self._build_picture_menu(menu, cursor, image_format)
             menu.exec(event.globalPos())
             return
+        text_cursor = self.textCursor()
+        if text_cursor.hasSelection():
+            menu = self.createStandardContextMenu(event.globalPos())
+            menu.addSeparator()
+            if self._selection_equations(text_cursor):
+                menu.addAction("Copy as Markdown ($...$)").triggered.connect(
+                    lambda _=False, c=QTextCursor(text_cursor): self.copy_equation_as(c, "markdown"))
+            elif self.selection_has_math_text():
+                menu.addAction("Convert to equation").triggered.connect(self.convert_selection_to_equations)
+            else:
+                menu.addAction("Turn into equation...").triggered.connect(self.open_equation_dialog)
+            menu.exec(event.globalPos())
+            return
         super().contextMenuEvent(event)
 
     def _build_equation_menu(
@@ -695,6 +784,10 @@ class NoteEditor(QTextEdit):
         menu.addAction("Edit Equation...").triggered.connect(
             lambda _=False, c=cursor, r=resource: self._open_equation_editor_for(r, c)
         )
+        copy_menu = menu.addMenu("Copy equation as")
+        for caption, how in (("LaTeX", "latex"), ("Markdown ($...$)", "markdown"), ("Image", "image")):
+            copy_menu.addAction(caption).triggered.connect(
+                lambda _=False, c=QTextCursor(cursor), h=how: self.copy_equation_as(c, h))
         size_menu = menu.addMenu(f"Equation Size ({size_text})")
         size_menu.addAction("Larger").triggered.connect(
             lambda _=False, c=cursor: self._resize_equation(c, self._EQUATION_SIZE_STEP)
@@ -789,6 +882,12 @@ class NoteEditor(QTextEdit):
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+
+        if ctrl and shift and not alt and key == Qt.Key.Key_V:
+            self.paste_plain_text()          # never converts LaTeX
+            event.accept()
+            return
+        self._hide_paste_chip()
 
         if ctrl and not alt:
             if key == Qt.Key.Key_B and not shift:

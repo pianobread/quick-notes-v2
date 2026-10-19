@@ -19,9 +19,9 @@ from typing import Callable, Dict, List, Optional
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
-    QMenu, QPushButton, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
-    QWidgetAction,
+    QApplication, QButtonGroup, QComboBox, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
+    QMenu, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
+    QWidget, QWidgetAction,
 )
 
 from equations import renderer
@@ -31,16 +31,25 @@ from equations.resources import clear_preview_cache, render_equation_image
 from equations.wysiwyg import catalog, favorites, matrix
 from ui.equation_palette import SymbolPalette
 from ui.latex_line_edit import LatexLineEdit
+from ui.themed_dialog import ThemedDialog
 
 logger = logging.getLogger(__name__)
 
 VISUAL, TEXT = "visual", "text"
 
-_VISUAL_HINT = (
-    "Enter: new line   Ctrl+Enter: insert   \\ : symbol list   / : fraction   ^ _ : scripts   "
-    "sqrt  cbrt : roots   Tab : next matrix cell"
+_VISUAL_HINT = "Ctrl+Enter: insert  \u00b7  Esc: cancel  \u00b7  \\ : symbols  \u00b7  / : fraction  \u00b7  ^ _ : scripts"
+_TEXT_HINT = "Ctrl+Enter: insert  \u00b7  Esc: cancel  \u00b7  LaTeX (\\theta, x^2) or simple forms (a/b, sqrt(x))"
+_VISUAL_HELP = (
+    "Enter: new line\nCtrl+Enter: insert the equation\nEsc: cancel\n"
+    "\\ : open the symbol list\n/ : fraction\n^  _ : superscript / subscript\n"
+    "sqrt  cbrt : roots\nTab : next matrix cell"
 )
-_TEXT_HINT = r"Type LaTeX (\theta, x^2) or simple forms (a/b, sqrt(x)).   Ctrl+Enter: insert"
+_TEXT_HELP = (
+    "Type LaTeX (\\theta, x^2, \\frac{a}{b}) or simple forms (a/b, sqrt(x)).\n"
+    "Ctrl+Enter: insert the equation\nEsc: cancel"
+)
+DEFAULT_SIZE = (760, 460)
+COMPACT_SIZE = (520, 380)
 _NO_ENGINE_NOTICE = (
     "The visual editor needs the updated RaTeX bridge (quick_notes_ratex_bridge.dll with "
     "layout support); until it is rebuilt you can type the LaTeX directly."
@@ -52,12 +61,44 @@ DEFAULT_THEME: Dict[str, str] = {
 }
 
 
+class _ElidedLabel(QLabel):
+    """A one-line label that shortens its text with an ellipsis instead of widening the
+    window (a plain QLabel's minimum width is its full text)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._full = text or ""
+        self.setToolTip(self._full)
+        self._elide()
+
+    def text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._elide()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(0, self.width()))
+        super().setText(shown)
+
+
 class _GridPicker(QWidget):
     """Hover a size, click to pick it: the 'insert matrix' grid."""
 
-    def __init__(self, on_pick: Callable[[int, int], None], rows: int = 6, cols: int = 6, parent=None):
+    def __init__(self, on_pick: Callable[[int, int], None], rows: int = 6, cols: int = 6, parent=None,
+                 accent: str = "#4c9ffe"):
         super().__init__(parent)
         self._on_pick = on_pick
+        self._accent = accent
         self._buttons: List[List[QPushButton]] = []
         self._label = QLabel("Choose a size")
         grid = QGridLayout()
@@ -81,10 +122,12 @@ class _GridPicker(QWidget):
         self._label.setText(f"{r + 1} x {c + 1}")
         for i, row in enumerate(self._buttons):
             for j, b in enumerate(row):
-                b.setStyleSheet("background: #4c9ffe;" if i <= r and j <= c else "")
+                b.setStyleSheet(f"background: {self._accent};" if i <= r and j <= c else "")
 
 
-class EquationDialog(QDialog):
+class EquationDialog(ThemedDialog):
+    """Non-modal equation editor. Use ``show()``; connect ``accepted`` / ``rejected``."""
+
     def __init__(
         self,
         parent=None,
@@ -98,10 +141,13 @@ class EquationDialog(QDialog):
         palette_open: bool = True,
         prefs_changed: Optional[Callable[[dict], None]] = None,
         layout_provider: Optional[Callable[[str], object]] = None,
+        dialog_size=None,
+        dialog_size_compact=None,
+        fav_collapsed: bool = False,
+        all_collapsed: bool = False,
     ):
-        super().__init__(parent)
-        self.setWindowTitle("Insert Equation")
-        self.setModal(True)
+        super().__init__(parent, title="Insert Equation")
+        self.setModal(False)
         self._foreground = foreground
         self._font_size = font_size
         self._theme = {**DEFAULT_THEME, **(theme or {})}
@@ -111,8 +157,11 @@ class EquationDialog(QDialog):
         self._visual_available = layout_provider is not None or renderer.layout_available()
         self._mode = VISUAL if (mode != TEXT and self._visual_available) else TEXT
         self._editor = None
+        self._sizes = {True: _clean_size(dialog_size, DEFAULT_SIZE),
+                       False: _clean_size(dialog_size_compact, COMPACT_SIZE)}
+        self._size_saved_for: Optional[bool] = None
 
-        root = QVBoxLayout(self)
+        root = self.body_layout()
 
         # ---- top bar: the mode toggle, matrix size, symbol list toggle -------
         top = QHBoxLayout()
@@ -149,6 +198,7 @@ class EquationDialog(QDialog):
 
         # ---- body: editor pages | symbol list ----------------------------------
         self._split = QSplitter(Qt.Horizontal)
+        self._split.setChildrenCollapsible(False)
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -156,33 +206,58 @@ class EquationDialog(QDialog):
         self._stack.addWidget(self._build_visual_page(initial_text, font_size))
         self._stack.addWidget(self._build_text_page(initial_text))
         ll.addWidget(self._stack, 1)
-        self._hint = QLabel("")
-        self._hint.setWordWrap(True)
-        ll.addWidget(self._hint)
+        left.setMinimumWidth(200)
         self._split.addWidget(left)
 
-        self._palette = SymbolPalette(favorite_items)
+        self._palette = SymbolPalette(favorite_items, fav_collapsed=bool(fav_collapsed),
+                                      all_collapsed=bool(all_collapsed))
         self._palette.setVisible(bool(palette_open))
         self._palette.insertRequested.connect(self._insert_entry)
         self._palette.favoritesChanged.connect(self._on_favorites_changed)
+        self._palette.sectionCollapsed.connect(
+            lambda which, c: self._emit_prefs(**{"fav_collapsed" if which == "fav" else "all_collapsed": c}))
         self._split.addWidget(self._palette)
         self._split.setStretchFactor(0, 3)
         self._split.setStretchFactor(1, 2)
         root.addWidget(self._split, 1)
 
-        self._status = QLabel("")
-        self._status.setStyleSheet("color: #d9534f;")
-        self._status.setWordWrap(True)
-        root.addWidget(self._status)
-
+        # ---- bottom bar: one fixed-height row: hint | ? | OK Cancel ---------------
+        # The status (error) text replaces the hint in the same slot, so nothing jumps.
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 2, 0, 2)
+        bar.setSpacing(6)
+        self._hint = _ElidedLabel()
+        self._status = _ElidedLabel()
+        self._msg_stack = QStackedWidget()
+        self._msg_stack.addWidget(self._hint)
+        self._msg_stack.addWidget(self._status)
+        self._msg_stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._msg_stack.setMinimumWidth(0)
+        bar.addWidget(self._msg_stack, 1)
+        self._help_btn = QToolButton()
+        self._help_btn.setText("?")
+        self._help_btn.setToolTip("Show all keys")
+        self._help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._help_btn.setPopupMode(QToolButton.InstantPopup)
+        self._help_btn.setStyleSheet("QToolButton::menu-indicator { image: none; } QToolButton { padding: 2px 8px; }")
+        help_menu = QMenu(self._help_btn)
+        self._help_label = QLabel()
+        self._help_label.setContentsMargins(10, 8, 10, 8)
+        help_action = QWidgetAction(help_menu)
+        help_action.setDefaultWidget(self._help_label)
+        help_menu.addAction(help_action)
+        self._help_btn.setMenu(help_menu)
+        bar.addWidget(self._help_btn)
         self._buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
-        root.addWidget(self._buttons)
+        bar.addWidget(self._buttons)
+        root.addLayout(bar)
 
+        self.setMinimumSize(380, 300)
         self._apply_theme()
-        self.resize(900, 560)
-        self.set_mode(self._mode, carry=False)
+        self.set_mode(self._mode, carry=False, notify=False)
+        self._apply_size(bool(palette_open))
 
     # ---- construction ---------------------------------------------------------
     def _build_visual_page(self, initial_latex: str, font_size: float) -> QWidget:
@@ -262,7 +337,7 @@ class EquationDialog(QDialog):
         for env, label in matrix.MATRIX_KINDS:
             self._new_env.addItem(label, env)
         hl.addWidget(self._new_env)
-        hl.addWidget(_GridPicker(self._insert_matrix))
+        hl.addWidget(_GridPicker(self._insert_matrix, accent=self._theme.get('accent_color', '#4c9ffe')))
         action = QWidgetAction(menu)
         action.setDefaultWidget(holder)
         menu.addAction(action)
@@ -283,6 +358,33 @@ class EquationDialog(QDialog):
         self._palette.setStyleSheet(
             f"QLabel {{ color: {t['text_color']}; }}"
         )
+        # Muted hint: the text colour mixed towards the background (a solid colour, so it
+        # does not depend on how a stylesheet reads rgba()).
+        fg, bg = QColor(t["text_color"]), QColor(t["background_color"])
+        if fg.isValid() and bg.isValid():
+            mix = QColor(*(round(fg.getRgb()[i] * 0.62 + bg.getRgb()[i] * 0.38) for i in range(3)))
+            self._hint.setStyleSheet(f"color: {mix.name()};")
+        self._status.setStyleSheet("color: #e5534b;")
+        self.apply_appearance(t)
+
+    def set_theme(self, theme: Dict[str, str]) -> None:
+        """Re-apply the app theme (colours, opacity, background style) to an open window."""
+        self._theme = {**DEFAULT_THEME, **(theme or {})}
+        self._apply_theme()
+
+    # ---- size -----------------------------------------------------------------
+    def _apply_size(self, with_palette: bool) -> None:
+        w, h = self._sizes[with_palette]
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            w, h = min(w, avail.width()), min(h, avail.height())
+        self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
+        self._size_saved_for = with_palette
+
+    def _remember_size(self) -> None:
+        with_palette = self._palette_btn.isChecked() if self._size_saved_for is None else self._size_saved_for
+        self._sizes[with_palette] = (self.width(), self.height())
 
     # ---- modes -----------------------------------------------------------------
     @property
@@ -311,7 +413,7 @@ class EquationDialog(QDialog):
         """The marker stored with the equation: ``advanced`` (visual) / ``basic`` (LaTeX field)."""
         return "advanced" if self._mode == VISUAL else "basic"
 
-    def set_mode(self, mode: str, carry: bool = True) -> None:
+    def set_mode(self, mode: str, carry: bool = True, notify: bool = True) -> None:
         if mode == VISUAL and not self._visual_available:
             mode = TEXT
         if carry and mode != self._mode:
@@ -324,6 +426,9 @@ class EquationDialog(QDialog):
         self._btn_text.setChecked(mode == TEXT)
         self._stack.setCurrentIndex(0 if mode == VISUAL else 1)
         self._hint.setText(_VISUAL_HINT if mode == VISUAL else _TEXT_HINT)
+        self._help_label.setText(_VISUAL_HELP if mode == VISUAL else _TEXT_HELP)
+        if notify:
+            self._emit_prefs(last_mode=mode)       # remembered even if the window is cancelled
         if mode == TEXT:
             self._update_preview()
             self._field.setFocus()
@@ -345,16 +450,19 @@ class EquationDialog(QDialog):
         if self._mode == VISUAL and self._editor is not None:
             m = self._editor.model
             if m.text.strip() and (m.stale or m.error is not None):
-                self._status.setText("This LaTeX is not valid yet; the last valid version is shown.")
-            elif m.pending:
-                self._status.setText("")
+                self._show_status("This LaTeX is not valid yet; the last valid version is shown.")
             else:
-                self._status.setText("")
+                self._show_status("")
             self._update_context()
         elif self._mode == TEXT and self._field.text().strip() and not self._latex:
-            self._status.setText("Could not render this equation")
+            self._show_status("Could not render this equation")
         else:
-            self._status.setText("")
+            self._show_status("")
+
+    def _show_status(self, text: str) -> None:
+        """An error replaces the hint in the same slot; an empty text brings the hint back."""
+        self._status.setText(text)
+        self._msg_stack.setCurrentWidget(self._status if text else self._hint)
 
     def _update_context(self) -> None:
         if self._editor is None:
@@ -450,7 +558,10 @@ class EquationDialog(QDialog):
         self._emit_prefs(favorites=items)
 
     def _on_palette_toggled(self, on: bool) -> None:
+        # The window keeps a size for each state, so hiding the list really shrinks it.
+        self._remember_size()
         self._palette.setVisible(on)
+        self._apply_size(on)
         self._emit_prefs(palette_open=on)
 
     def _emit_prefs(self, **prefs) -> None:
@@ -483,6 +594,11 @@ class EquationDialog(QDialog):
             self._update_preview()
 
     def done(self, result: int) -> None:
+        # Runs for OK, Cancel, Esc and the close button: remember the size.
+        self._remember_size()
+        w, h = self._sizes[True]
+        cw, ch = self._sizes[False]
+        self._emit_prefs(dialog_size=[w, h], dialog_size_compact=[cw, ch])
         # The previews typed while the dialog was open are useless once it
         # closes; don't keep one image per distinct string for the session.
         clear_preview_cache()
@@ -494,6 +610,16 @@ class EquationDialog(QDialog):
             return
         self._emit_prefs(last_mode=self._mode)
         super().accept()
+
+
+def _clean_size(value, default) -> tuple:
+    try:
+        w, h = int(value[0]), int(value[1])
+        if w >= 200 and h >= 150:
+            return (w, h)
+    except (TypeError, ValueError, IndexError):
+        pass
+    return tuple(default)
 
 
 def initial_text_to_latex(text: str) -> str:

@@ -71,6 +71,8 @@ def _strip_math_delimiters(text: str) -> str:
         return text[2:-2].strip()
     if text.startswith(r"\[") and text.endswith(r"\]") and len(text) >= 4:
         return text[2:-2].strip()
+    if text.startswith(r"\(") and text.endswith(r"\)") and len(text) >= 4:
+        return text[2:-2].strip()
     if text.startswith("$") and text.endswith("$") and len(text) >= 2:
         return text[1:-1].strip()
     return text

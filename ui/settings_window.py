@@ -1,524 +1,717 @@
-"""Settings dialog: minimal controls for the handful of things Quick
-Notes lets the user customize (spec section 7)."""
+"""The Settings window: a themed, non-modal window with a category list on the left and a
+page on the right.
+
+* Every change is applied to the note window straight away (``settings_changed`` carries
+  only the keys that changed, after a short pause), so opacity, fonts and colours can be
+  judged live. There is no OK / Cancel: **Revert** restores what was set when the window
+  opened, and each page has **Reset page**.
+* The pages are generated from ``app/settings_schema.py``; the theme tiles, the custom
+  theme list and the data page are the only hand-built parts.
+* The window never holds the whole ``Settings`` object back to the application, so it
+  cannot overwrite things changed meanwhile (window position, equation window size ...).
+"""
 from __future__ import annotations
 
 import dataclasses
-from typing import Dict, Optional
+import json
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QColorDialog,
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QDoubleSpinBox,
-    QFontComboBox,
-    QFormLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QKeySequenceEdit,
-    QLabel,
-    QListWidget,
-    QPushButton,
-    QScrollArea,
-    QSpinBox,
-    QVBoxLayout,
-    QWidget,
+    QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
+    QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from app.settings import (
-    RESERVED_PRESET_KEYS,
-    Settings,
-    resolve_theme,
-    resolve_theme_palette,
-)
-from pdfexport.options import PAPER_LABELS
+from app.settings import DEFAULT_PRESETS, RESERVED_PRESET_KEYS, Settings, resolve_theme, resolve_theme_palette
+from app.settings_schema import CATEGORIES, Field, fields_for, shortcut_conflicts
 from ui.custom_preset_dialog import CustomPresetDialog
 from ui.dialog_lifetime import run_modal
 from ui.theme import build_stylesheet, detect_dark_system
+from ui.themed_dialog import ThemedDialog
 from utils import win_backdrop
 
+BUILTIN_THEMES = ("system", "light", "dark", "sepia", "nord")
 
-class SettingsWindow(QDialog):
+
+class _Row:
+    """One setting row: its label, its control, and the text the search matches."""
+
+    def __init__(self, field: Optional[Field], label: QWidget, control: QWidget, text: str, getter, setter):
+        self.field = field
+        self.label = label
+        self.control = control
+        self.text = text.lower()
+        self.get = getter
+        self.set = setter
+
+    def set_visible(self, visible: bool) -> None:
+        self.label.setVisible(visible)
+        self.control.setVisible(visible)
+
+
+class _ThemeTile(QToolButton):
+    """A small preview of one theme; checkable, one at a time."""
+
+    def __init__(self, key: str, caption: str, palette: Dict[str, str]):
+        super().__init__()
+        self.key = key
+        self.setCheckable(True)
+        self.setAutoExclusive(True)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setText(caption)
+        self.setIconSize(QSize(64, 40))
+        self.setFixedSize(82, 74)
+        self.setIcon(QIcon(self._paint(palette)))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(caption)
+
+    @staticmethod
+    def _paint(palette: Dict[str, str]) -> QPixmap:
+        pm = QPixmap(64, 40)
+        pm.fill(QColor(palette.get("background_color", "#1e1e1e")))
+        p = QPainter(pm)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(palette.get("text_color", "#f0f0f0")))
+        p.drawRoundedRect(8, 10, 34, 5, 2, 2)
+        p.drawRoundedRect(8, 20, 46, 5, 2, 2)
+        p.setBrush(QColor(palette.get("accent_color", "#4c9ffe")))
+        p.drawRoundedRect(8, 30, 22, 5, 2, 2)
+        p.end()
+        return pm
+
+
+class SettingsWindow(ThemedDialog):
+    #: ``{setting key: new value}`` of what changed, after a short pause.
+    settings_changed = Signal(dict)
+    data_requested = Signal()
+
     def __init__(self, settings: Settings, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Quick Notes Settings")
-        self.setMinimumSize(440, 300)
+        super().__init__(parent, title="Settings")
+        self.setModal(False)
+        self.setMinimumSize(560, 380)
+        self.resize(740, 540)
 
-        screen = QApplication.primaryScreen()
-        max_height = 540
-        if screen is not None:
-            max_height = min(540, int(screen.availableGeometry().height() * 0.82))
-        self.resize(480, max_height)
-
-        self._base_settings = settings
-        # Working copy of custom presets so edits are only committed on OK
+        self._original = settings
+        self._current = settings
+        self._pending: Dict[str, Any] = {}
+        self._rows: List[_Row] = []
+        self._rows_by_key: Dict[str, _Row] = {}
+        self._pages: Dict[str, Tuple[int, List[_Row]]] = {}
+        self._loading = False
+        self._tiles: Dict[str, _ThemeTile] = {}
         self._custom_presets: Dict[str, Dict[str, str]] = dict(settings.custom_presets)
 
-        # Colour override state – empty string means "use preset default"
-        self._background_color = settings.background_color
-        self._text_color = settings.text_color
-        self._accent_color = settings.accent_color
-        self._equation_color = settings.equation_color
+        self._emit_timer = QTimer(self)
+        self._emit_timer.setSingleShot(True)
+        self._emit_timer.setInterval(250)
+        self._emit_timer.timeout.connect(self._flush)
 
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-        outer_layout.setSpacing(0)
+        body = self.body_layout()
 
-        scroll_content = QWidget()
-        form = QFormLayout(scroll_content)
-        form.setContentsMargins(12, 12, 12, 12)
+        # ---- top: search
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Search settings...")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._on_search)
+        body.addWidget(self._search)
 
-        scroll_area = QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll_area.setWidget(scroll_content)
-        outer_layout.addWidget(scroll_area, 1)
+        # ---- middle: categories | pages
+        middle = QHBoxLayout()
+        middle.setSpacing(10)
+        self._categories = QListWidget()
+        self._categories.setFixedWidth(150)
+        self._categories.setFrameShape(QFrame.Shape.NoFrame)
+        self._categories.currentRowChanged.connect(self._on_category)
+        middle.addWidget(self._categories)
+        self._stack = QStackedWidget()
+        middle.addWidget(self._stack, 1)
+        body.addLayout(middle, 1)
 
-        self._shortcut_new = QKeySequenceEdit(QKeySequence(settings.shortcut_new_note))
-        form.addRow("New note shortcut:", self._shortcut_new)
+        for category in CATEGORIES:
+            page = self._build_page(category)
+            index = self._stack.addWidget(page)
+            self._pages[category] = (index, self._page_rows(category))
+            self._categories.addItem(QListWidgetItem(category))
 
-        self._shortcut_prev = QKeySequenceEdit(QKeySequence(settings.shortcut_previous_note))
-        form.addRow("Show/hide window shortcut:", self._shortcut_prev)
+        # ---- bottom: revert / reset page / status
+        bottom = QHBoxLayout()
+        self._status = QLabel("")
+        self._status.setWordWrap(True)
+        bottom.addWidget(self._status, 1)
+        self._reset_btn = QPushButton("Reset page")
+        self._reset_btn.setToolTip("Put the settings on this page back to their defaults")
+        self._reset_btn.clicked.connect(self._reset_page)
+        bottom.addWidget(self._reset_btn)
+        self._revert_btn = QPushButton("Revert all")
+        self._revert_btn.setToolTip("Go back to the settings from when this window was opened")
+        self._revert_btn.clicked.connect(self._revert)
+        bottom.addWidget(self._revert_btn)
+        body.addLayout(bottom)
 
-        self._opacity = QDoubleSpinBox()
-        self._opacity.setRange(0.35, 1.0)
-        self._opacity.setSingleStep(0.05)
-        self._opacity.setValue(settings.window_opacity)
-        form.addRow("Window opacity:", self._opacity)
+        self._load_all(settings)
+        self._categories.setCurrentRow(0)
+        self._restyle()
 
-        self._width = QSpinBox()
-        self._width.setRange(260, 2000)
-        self._width.setValue(settings.window_width)
-        form.addRow("Window width:", self._width)
+    # ================================================================== building
+    def _page_rows(self, category: str) -> List[_Row]:
+        keys = {f.key for f in fields_for(category)}
+        return [r for r in self._rows if r.field is not None and r.field.key in keys]
 
-        self._height = QSpinBox()
-        self._height.setRange(200, 2000)
-        self._height.setValue(settings.window_height)
-        form.addRow("Window height:", self._height)
+    def _build_page(self, category: str) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        outer = QVBoxLayout(content)
+        outer.setContentsMargins(4, 0, 12, 8)
+        if category == "Appearance":
+            outer.addWidget(self._build_theme_section())
+        elif category == "Data & backup":
+            outer.addWidget(self._build_data_section())
+        form: Optional[QFormLayout] = None
+        group = None
+        for field in fields_for(category):
+            if form is None or field.group != group:
+                group = field.group
+                if group:
+                    heading = QLabel(group)
+                    heading.setObjectName("settingsGroup")
+                    f = heading.font()
+                    f.setBold(True)
+                    heading.setFont(f)
+                    outer.addSpacing(8)
+                    outer.addWidget(heading)
+                form = QFormLayout()
+                form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+                form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+                outer.addLayout(form)
+            row = self._make_row(field)
+            form.addRow(row.label, row.control)
+            self._rows.append(row)
+            self._rows_by_key[field.key] = row
+        if category == "Appearance":
+            note = QLabel("The window's size and position are remembered automatically.")
+            note.setWordWrap(True)
+            note.setEnabled(False)
+            outer.addSpacing(10)
+            outer.addWidget(note)
+        outer.addStretch(1)
+        scroll.setWidget(content)
+        return scroll
 
-        self._text_size = QSpinBox()
-        self._text_size.setRange(8, 48)
-        self._text_size.setValue(settings.text_size)
-        form.addRow("Text size:", self._text_size)
+    # ---- one row per schema field ------------------------------------------------------
+    def _make_row(self, field: Field) -> _Row:
+        label = QLabel(field.label)
+        if field.description:
+            label.setToolTip(field.description)
+        kind = field.kind
+        if kind == "bool":
+            w = QCheckBox(field.description or field.label)
+            label.setText("")
+            w.toggled.connect(lambda v, k=field.key: self._changed(k, bool(v)))
+            return _Row(field, label, w, field.label + " " + field.description,
+                        w.isChecked, lambda v, w=w: self._quiet(w.setChecked, bool(v)))
+        if kind == "int":
+            w = QSpinBox()
+            w.setRange(int(field.minimum), int(field.maximum))
+            w.setSuffix(field.suffix)
+            w.valueChanged.connect(lambda v, k=field.key: self._changed(k, int(v)))
+            return self._row(field, label, w, w.value, lambda v, w=w: self._quiet(w.setValue, int(round(v))))
+        if kind == "float":
+            w = QDoubleSpinBox()
+            w.setRange(field.minimum, field.maximum)
+            w.setSingleStep(field.step)
+            w.setSuffix(field.suffix)
+            w.valueChanged.connect(lambda v, k=field.key: self._changed(k, float(v)))
+            return self._row(field, label, w, w.value, lambda v, w=w: self._quiet(w.setValue, float(v)))
+        if kind == "slider":
+            box = QWidget()
+            lay = QHBoxLayout(box)
+            lay.setContentsMargins(0, 0, 0, 0)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(int(field.minimum), int(field.maximum))
+            value_label = QLabel()
+            value_label.setMinimumWidth(48)
+            lay.addWidget(slider, 1)
+            lay.addWidget(value_label)
 
-        self._font = QFontComboBox()
-        self._font.setCurrentFont(QFont(settings.editor_font))
-        form.addRow("Editor font:", self._font)
+            def moved(v: int, f=field, vl=value_label) -> None:
+                vl.setText(f"{v}{f.suffix}")
+                self._changed(f.key, v / f.scale if f.scale != 1.0 else int(v))
 
-        self._corner_radius = QSpinBox()
-        self._corner_radius.setRange(0, 40)
-        self._corner_radius.setValue(settings.corner_radius)
-        form.addRow("Corner radius:", self._corner_radius)
+            slider.valueChanged.connect(moved)
+            return self._row(field, label, box, lambda s=slider, f=field: s.value() / f.scale,
+                             lambda v, s=slider, vl=value_label, f=field: self._set_slider(s, vl, f, v))
+        if kind == "choice":
+            w = QComboBox()
+            for value, caption in field.choices:
+                w.addItem(caption, value)
+            w.currentIndexChanged.connect(lambda _i, k=field.key, w=w: self._changed(k, w.currentData()))
+            return self._row(field, label, w, w.currentData, lambda v, w=w, f=field: self._set_choice(w, f, v))
+        if kind == "font":
+            w = QFontComboBox()
+            w.currentFontChanged.connect(lambda font, k=field.key: self._changed(k, font.family()))
+            return self._row(field, label, w, lambda w=w: w.currentFont().family(),
+                             lambda v, w=w: self._quiet(w.setCurrentFont, QFont(str(v))))
+        if kind == "color":
+            return self._make_color_row(field, label)
+        if kind == "shortcut":
+            return self._make_shortcut_row(field, label)
+        raise ValueError(f"unknown setting kind {kind!r}")
 
-        # ── Appearance preset ─────────────────────────────────────────────
-        self._appearance = QComboBox()
-        self._rebuild_appearance_combo()
-        if settings.appearance_mode in [self._appearance.itemText(i) for i in range(self._appearance.count())]:
-            self._appearance.setCurrentText(settings.appearance_mode)
-        form.addRow("Appearance:", self._appearance)
+    def _row(self, field: Field, label: QWidget, control: QWidget, getter, setter) -> _Row:
+        if field.description:
+            control.setToolTip(field.description)
+        return _Row(field, label, control, field.label + " " + field.description, getter, setter)
 
-        # ── Background style ──────────────────────────────────────────────
-        self._bg_style = QComboBox()
-        styles = win_backdrop.supported_styles()
-        if settings.background_style not in styles:
-            styles.append(settings.background_style)   # keep what is saved, even if this PC cannot show it
-        self._bg_style.addItems(styles)
-        self._bg_style.setCurrentText(settings.background_style)
-        self._bg_style.setToolTip(
-            "Solid: plain translucent colour (see Window opacity).\n"
-            "Acrylic: blurred see-through background (see Backdrop tint).\n"
-            "Mica: Windows 11 material from your wallpaper; ignores opacity and tint."
-        )
-        form.addRow("Background style:", self._bg_style)
+    def _set_slider(self, slider: QSlider, value_label: QLabel, f: Field, v) -> None:
+        shown = int(round(float(v) * f.scale)) if f.scale != 1.0 else int(round(float(v)))
+        self._quiet(slider.setValue, shown)
+        value_label.setText(f"{slider.value()}{f.suffix}")
 
-        self._backdrop_tint = QSpinBox()
-        self._backdrop_tint.setRange(0, 100)
-        self._backdrop_tint.setSuffix(" %")
-        self._backdrop_tint.setValue(int(round(settings.backdrop_tint * 100)))
-        self._backdrop_tint.setToolTip("Acrylic only: how strongly the window colour tints the blur.")
-        form.addRow("Backdrop tint:", self._backdrop_tint)
+    def _set_choice(self, combo: QComboBox, f: Field, v) -> None:
+        index = combo.findData(v)
+        if index < 0 and v:
+            combo.addItem(f"{v} (not available here)", v)       # keep a saved value we cannot show
+            index = combo.findData(v)
+        self._quiet(combo.setCurrentIndex, max(0, index))
 
-        # ── Colour overrides ──────────────────────────────────────────────
-        self._background_button = self._make_color_button(
-            "background", "Background color override", settings.background_color or "#1e1e1e"
-        )
-        form.addRow("BG override:", self._background_button)
+    def _quiet(self, fn: Callable, *args) -> None:
+        was = self._loading
+        self._loading = True
+        try:
+            fn(*args)
+        finally:
+            self._loading = was
 
-        self._text_color_button = self._make_color_button(
-            "text", "Text color override", settings.text_color or "#f0f0f0"
-        )
-        form.addRow("Text override:", self._text_color_button)
+    # ---- colour -----------------------------------------------------------------------
+    def _make_color_row(self, field: Field, label: QWidget) -> _Row:
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        swatch = QPushButton()
+        swatch.setMinimumWidth(150)
+        swatch.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset = QPushButton("Follow theme")
+        reset.setToolTip("Remove the override")
+        lay.addWidget(swatch)
+        lay.addWidget(reset)
+        lay.addStretch(1)
+        state = {"value": ""}
 
-        self._accent_button = self._make_color_button(
-            "accent", "Accent color override", settings.accent_color or "#4c9ffe"
-        )
-        form.addRow("Accent override:", self._accent_button)
+        def refresh() -> None:
+            value = state["value"]
+            shown = value or self._theme_colour(field.key)
+            pix = QPixmap(18, 18)
+            pix.fill(QColor(shown))
+            swatch.setIcon(QIcon(pix))
+            swatch.setText(value or f"{shown}  (from theme)")
+            reset.setEnabled(bool(value))
 
-        self._clear_overrides_btn = QPushButton("Clear colour overrides")
-        self._clear_overrides_btn.setToolTip(
-            "Remove all custom colour overrides and use the preset colours"
-        )
-        self._clear_overrides_btn.clicked.connect(self._clear_overrides)
-        form.addRow("", self._clear_overrides_btn)
+        def pick() -> None:
+            start = QColor(state["value"] or self._theme_colour(field.key))
+            chosen = QColorDialog.getColor(start, self, field.label)
+            if chosen.isValid():
+                state["value"] = chosen.name()
+                refresh()
+                self._changed(field.key, state["value"])
 
-        # ── Equation appearance ──────────────────────────────────────────────
-        self._equation_font_size = QSpinBox()
-        self._equation_font_size.setRange(8, 96)
-        self._equation_font_size.setValue(settings.equation_font_size)
-        self._equation_font_size.setSuffix(" pt")
-        self._equation_font_size.setToolTip(
-            "Default size of equations, in points like text. Resize an individual "
-            "equation with Ctrl+= / Ctrl+- (or right-click it); equations you "
-            "haven't resized follow this setting."
-        )
-        form.addRow("Equation font size:", self._equation_font_size)
+        def clear() -> None:
+            state["value"] = ""
+            refresh()
+            self._changed(field.key, "")
 
-        self._equation_color_button = self._make_color_button(
-            "equation", "Equation color override", settings.equation_color or "#f0f0f0"
-        )
-        form.addRow("Equation color:", self._equation_color_button)
+        swatch.clicked.connect(pick)
+        reset.clicked.connect(clear)
 
-        # ── PDF export ───────────────────────────────────────────────────────
-        self._pdf_paper = QComboBox()
-        for key, label in PAPER_LABELS.items():
-            self._pdf_paper.addItem(label, key)
-        self._pdf_paper.setCurrentIndex(max(0, self._pdf_paper.findData(settings.pdf_paper)))
-        form.addRow("PDF paper size:", self._pdf_paper)
+        def setter(v) -> None:
+            state["value"] = str(v or "")
+            refresh()
 
-        self._pdf_font_size = QDoubleSpinBox()
-        self._pdf_font_size.setRange(7.0, 24.0)
-        self._pdf_font_size.setSingleStep(0.5)
-        self._pdf_font_size.setSuffix(" pt")
-        self._pdf_font_size.setValue(settings.pdf_font_size)
-        self._pdf_font_size.setToolTip(
-            "Size of normal text in exported PDFs. Headings, resized text, "
-            "equations and pictures scale along with it."
-        )
-        form.addRow("PDF text size:", self._pdf_font_size)
+        row = self._row(field, label, box, lambda: state["value"], setter)
+        row.refresh = refresh          # type: ignore[attr-defined]
+        return row
 
-        self._pdf_margin = QSpinBox()
-        self._pdf_margin.setRange(5, 50)
-        self._pdf_margin.setSuffix(" mm")
-        self._pdf_margin.setValue(int(round(settings.pdf_margin_mm)))
-        form.addRow("PDF page margin:", self._pdf_margin)
+    def _theme_colour(self, key: str) -> str:
+        palette = self._palette_now()
+        return {"background_color": palette["background_color"], "text_color": palette["text_color"],
+                "accent_color": palette["accent_color"],
+                "equation_color": palette["text_color"]}.get(key, "#888888")
 
-        self._pdf_page_numbers = QCheckBox("Show page numbers")
-        self._pdf_page_numbers.setChecked(settings.pdf_page_numbers)
-        form.addRow("", self._pdf_page_numbers)
+    def _palette_now(self) -> Dict[str, str]:
+        return resolve_theme_palette(self._current.appearance_mode, detect_dark_system(), self._custom_presets)
 
-        # ── Move-window shortcuts ────────────────────────────────────────────
-        move_group = QGroupBox("Move window (while focused)")
-        move_layout = QFormLayout(move_group)
-        move_hint = QLabel(
-            "Reposition the window without a mouse (default: the Windows "
-            "key + an arrow). Only works while Quick Notes is focused - "
-            "leave a field blank to disable that direction. "
-            "\u201cMeta\u201d in a shortcut means the Windows key."
-        )
-        move_hint.setWordWrap(True)
-        move_layout.addRow(move_hint)
+    # ---- shortcut ----------------------------------------------------------------------
+    def _make_shortcut_row(self, field: Field, label: QWidget) -> _Row:
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        edit = QKeySequenceEdit()
+        edit.setMaximumSequenceLength(1)
+        clear = QPushButton("Clear")
+        clear.setToolTip("No shortcut")
+        clear.setVisible(not field.global_shortcut)
+        reset = QPushButton("Reset")
+        reset.setToolTip("Default shortcut")
+        warn = QLabel("")
+        warn.setStyleSheet("color: #e5534b;")
+        lay.addWidget(edit)
+        lay.addWidget(clear)
+        lay.addWidget(reset)
+        lay.addWidget(warn, 1)
+        default = getattr(Settings(), field.key)
+        accepted = {"value": ""}
 
-        self._shortcut_move_up = self._make_shortcut_edit(settings.shortcut_move_up)
-        move_layout.addRow("Move up:", self._wrap_with_clear(self._shortcut_move_up))
+        def commit() -> None:
+            if self._loading:
+                return
+            value = edit.keySequence().toString()
+            if not value and field.global_shortcut:
+                warn.setText("A shortcut is required")
+                return
+            clashes = shortcut_conflicts({**self._shortcut_values(), field.key: value})
+            if field.key in clashes:
+                other = self._rows_by_key.get(clashes[field.key])
+                warn.setText(f"Already used by \"{other.field.label}\"" if other else "Already in use")
+                return
+            warn.setText("")
+            accepted["value"] = value
+            self._changed(field.key, value)
 
-        self._shortcut_move_down = self._make_shortcut_edit(settings.shortcut_move_down)
-        move_layout.addRow("Move down:", self._wrap_with_clear(self._shortcut_move_down))
+        edit.editingFinished.connect(commit)
+        clear.clicked.connect(lambda: (edit.clear(), commit()))
+        reset.clicked.connect(lambda: (edit.setKeySequence(QKeySequence(default)), commit()))
 
-        self._shortcut_move_left = self._make_shortcut_edit(settings.shortcut_move_left)
-        move_layout.addRow("Move left:", self._wrap_with_clear(self._shortcut_move_left))
+        def setter(v) -> None:
+            self._quiet(edit.setKeySequence, QKeySequence(str(v)) if v else QKeySequence())
+            accepted["value"] = str(v or "")
+            warn.setText("")
 
-        self._shortcut_move_right = self._make_shortcut_edit(settings.shortcut_move_right)
-        move_layout.addRow("Move right:", self._wrap_with_clear(self._shortcut_move_right))
+        return self._row(field, label, box, lambda: accepted["value"], setter)
 
-        self._move_step = QSpinBox()
-        self._move_step.setRange(5, 500)
-        self._move_step.setSuffix(" px")
-        self._move_step.setValue(settings.window_move_step)
-        move_layout.addRow("Move step:", self._move_step)
+    def _shortcut_values(self) -> Dict[str, str]:
+        return {r.field.key: r.get() for r in self._rows if r.field and r.field.kind == "shortcut"}
 
-        form.addRow(move_group)
+    # ---- hand-built sections -----------------------------------------------------------
+    def _build_theme_section(self) -> QWidget:
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        heading = QLabel("Theme")
+        f = heading.font()
+        f.setBold(True)
+        heading.setFont(f)
+        lay.addWidget(heading)
+        self._tile_row = QHBoxLayout()
+        self._tile_row.setSpacing(6)
+        tile_holder = QWidget()
+        tile_holder.setLayout(self._tile_row)
+        scroller = QScrollArea()
+        scroller.setWidgetResizable(True)
+        scroller.setFrameShape(QFrame.Shape.NoFrame)
+        scroller.setFixedHeight(100)
+        scroller.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroller.setWidget(tile_holder)
+        lay.addWidget(scroller)
+        self._rebuild_tiles()
 
-        # ── Custom preset management ──────────────────────────────────────
-        preset_group = QGroupBox("Custom presets")
-        preset_layout = QVBoxLayout(preset_group)
+        self._preview = QLabel()
+        self._preview.setMinimumHeight(64)
+        self._preview.setWordWrap(True)
+        self._preview.setTextFormat(Qt.TextFormat.RichText)
+        self._preview.setMargin(10)
+        lay.addWidget(self._preview)
 
-        self._preset_list = QListWidget()
-        self._preset_list.setFixedHeight(90)
-        self._refresh_preset_list()
-        preset_layout.addWidget(self._preset_list)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Your themes:"))
+        self._preset_combo = QComboBox()
+        self._preset_combo.setMinimumWidth(130)
+        row.addWidget(self._preset_combo)
+        for caption, slot in (("Add...", self._add_preset), ("Edit...", self._edit_preset),
+                              ("Delete", self._delete_preset), ("Export...", self._export_preset),
+                              ("Import...", self._import_preset)):
+            b = QPushButton(caption)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+            if caption in ("Edit...", "Delete", "Export..."):
+                setattr(self, "_preset_btn_" + caption[:3].lower(), b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self._refresh_preset_widgets()
+        return box
 
-        btn_row = QHBoxLayout()
-        self._add_preset_btn = QPushButton("Add")
-        self._edit_preset_btn = QPushButton("Edit")
-        self._del_preset_btn = QPushButton("Delete")
-        self._add_preset_btn.clicked.connect(self._add_preset)
-        self._edit_preset_btn.clicked.connect(self._edit_preset)
-        self._del_preset_btn.clicked.connect(self._delete_preset)
-        self._preset_list.currentRowChanged.connect(self._update_preset_buttons)
-        btn_row.addWidget(self._add_preset_btn)
-        btn_row.addWidget(self._edit_preset_btn)
-        btn_row.addWidget(self._del_preset_btn)
-        preset_layout.addLayout(btn_row)
-        self._update_preset_buttons(-1)
-        form.addRow(preset_group)
+    def _rebuild_tiles(self) -> None:
+        while self._tile_row.count():
+            item = self._tile_row.takeAt(0)
+            old = item.widget()
+            if old is not None:
+                old.hide()
+                old.setParent(None)
+                old.deleteLater()
+        self._tiles = {}
+        dark = detect_dark_system()
+        for key in list(BUILTIN_THEMES) + list(self._custom_presets):
+            palette = resolve_theme_palette(key, dark, self._custom_presets)
+            caption = self._custom_presets[key].get("name", key) if key in self._custom_presets else key.capitalize()
+            tile = _ThemeTile(key, caption, palette)
+            tile.clicked.connect(lambda _=False, k=key: self._pick_theme(k))
+            self._tile_row.addWidget(tile)
+            self._tiles[key] = tile
+        self._tile_row.addStretch(1)
+        self._check_tile(self._current.appearance_mode)
 
-        # ── Connections ───────────────────────────────────────────────────
-        self._appearance.activated.connect(self._on_appearance_user_selected)
-        self._appearance.currentTextChanged.connect(self._on_appearance_changed)
-        self._on_appearance_changed(self._appearance.currentText())
+    def _check_tile(self, key: str) -> None:
+        for k, t in self._tiles.items():
+            t.setChecked(k == key)
 
-        # ── OK / Cancel (pinned outside the scroll area) ───────────────────
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        button_bar = QWidget()
-        button_layout = QHBoxLayout(button_bar)
-        button_layout.setContentsMargins(12, 8, 12, 12)
-        button_layout.addWidget(buttons)
-        outer_layout.addWidget(button_bar)
+    def _pick_theme(self, key: str) -> None:
+        self._changed("appearance_mode", key)
+        self._check_tile(key)
 
-    # ── Theming ───────────────────────────────────────────────────────────────
+    def _build_data_section(self) -> QWidget:
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        text = QLabel("Backups, the Trash, history and off-site copies are managed in the Data window.")
+        text.setWordWrap(True)
+        lay.addWidget(text)
+        button = QPushButton("Open Data, Trash && Backups...")
+        button.clicked.connect(self.data_requested)
+        lay.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        return box
 
-    def _apply_live_theme(self) -> None:
-        """Restyle this dialog to match whatever appearance/colour choices are selected."""
-        snapshot = dataclasses.replace(
-            self._base_settings,
-            appearance_mode=self._appearance.currentText(),
-            background_color=self._background_color,
-            text_color=self._text_color,
-            accent_color=self._accent_color,
-            custom_presets=self._custom_presets,
-        )
-        theme = resolve_theme(snapshot, detect_dark_system())
-        self.setStyleSheet(build_stylesheet(theme))
+    # ================================================================== state
+    def _load_all(self, settings: Settings) -> None:
+        self._loading = True
+        self._current = settings
+        try:
+            self._custom_presets = dict(settings.custom_presets)
+            for row in self._rows:
+                if row.field is None:
+                    continue
+                row.set(getattr(settings, row.field.key))
+            self._rebuild_tiles()
+            self._refresh_preset_widgets()
+            self._refresh_colour_rows()
+            self._update_preview()
+        finally:
+            self._loading = False
 
-    # ── Shortcut helpers ─────────────────────────────────────────────────────
+    def _refresh_colour_rows(self) -> None:
+        for row in self._rows:
+            refresh = getattr(row, "refresh", None)
+            if refresh is not None:
+                refresh()
 
-    def _make_shortcut_edit(self, initial: str) -> QKeySequenceEdit:
-        return QKeySequenceEdit(QKeySequence(initial) if initial else QKeySequence())
+    def _changed(self, key: str, value: Any) -> None:
+        if self._loading:
+            return
+        if getattr(self._current, key) == value:
+            return
+        self._current = dataclasses.replace(self._current, **{key: value})
+        self._pending[key] = value
+        if key in ("appearance_mode", "background_color", "text_color", "accent_color", "custom_presets"):
+            self._refresh_colour_rows()
+        self._update_preview()
+        self._restyle()
+        self._emit_timer.start()
 
-    def _wrap_with_clear(self, edit: QKeySequenceEdit) -> QWidget:
-        container = QWidget()
-        row = QHBoxLayout(container)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(edit, 1)
-        clear_btn = QPushButton("Clear")
-        clear_btn.setFixedWidth(50)
-        clear_btn.clicked.connect(edit.clear)
-        row.addWidget(clear_btn)
-        return container
+    def _flush(self) -> None:
+        if not self._pending:
+            return
+        changes, self._pending = self._pending, {}
+        # The application clamps; echo what it will keep so the controls match.
+        self.settings_changed.emit(changes)
+        self._status.setText("Applied")
+        QTimer.singleShot(1500, lambda: self._status.setText("") if not self._pending else None)
 
-    # ── Appearance combo helpers ──────────────────────────────────────────────
+    def current_settings(self) -> Settings:
+        """The settings as edited (clamped)."""
+        return self._current.clamped()
 
-    def _rebuild_appearance_combo(self) -> None:
-        current = self._appearance.currentText() if hasattr(self, "_appearance") else ""
-        self._appearance.blockSignals(True)
-        self._appearance.clear()
-        self._appearance.addItems(["system", "light", "dark", "sepia", "nord"])
-        for key in self._custom_presets:
-            self._appearance.addItem(key)
-        if current:
-            idx = self._appearance.findText(current)
-            self._appearance.setCurrentIndex(max(idx, 0))
-        self._appearance.blockSignals(False)
+    # kept for callers written against the old modal dialog
+    result_settings = current_settings
 
-    def _on_appearance_user_selected(self, index: int) -> None:
-        # User explicitly switched appearance in the dropdown: reset custom overrides
-        self._background_color = ""
-        self._text_color = ""
-        self._accent_color = ""
-        self._equation_color = ""
-        self._on_appearance_changed(self._appearance.currentText())
+    def _revert(self) -> None:
+        changes = {}
+        for f in dataclasses.fields(Settings):
+            if getattr(self._current, f.name) != getattr(self._original, f.name):
+                changes[f.name] = getattr(self._original, f.name)
+        self._current = self._original
+        self._load_all(self._original)
+        self._pending.update(changes)
+        self._restyle()
+        self._flush()
+        self._status.setText("Reverted")
 
-    def _on_appearance_changed(self, mode: str) -> None:
-        """Update colour button labels to match the selected preset."""
-        is_system = mode == "system"
-        self._background_button.setEnabled(not is_system)
-        self._text_color_button.setEnabled(not is_system)
-        self._accent_button.setEnabled(True)
-        self._clear_overrides_btn.setEnabled(True)
+    def _reset_page(self) -> None:
+        row = self._categories.currentRow()
+        if row < 0:
+            return
+        category = CATEGORIES[row]
+        defaults = Settings()
+        for field in fields_for(category):
+            self._rows_by_key[field.key].set(getattr(defaults, field.key))
+            self._changed(field.key, getattr(defaults, field.key))
+        if category == "Appearance":
+            self._pick_theme(defaults.appearance_mode)
+            self._changed("custom_presets", dict(self._custom_presets))   # themes are kept
+        self._refresh_colour_rows()
 
-        all_custom = self._custom_presets
-        palette = resolve_theme_palette(mode, True, all_custom)
-        self._background_button.setText(
-            self._background_color or f"{palette['background_color']} (preset)"
-        )
-        self._text_color_button.setText(
-            self._text_color or f"{palette['text_color']} (preset)"
-        )
-        self._accent_button.setText(
-            self._accent_color or f"{palette['accent_color']} (preset)"
-        )
-        self._equation_color_button.setText(
-            self._equation_color or f"{palette['text_color']} (preset)"
-        )
-        self._apply_live_theme()
+    # ================================================================== search / navigation
+    def _on_category(self, row: int) -> None:
+        if 0 <= row < len(CATEGORIES):
+            self._stack.setCurrentIndex(self._pages[CATEGORIES[row]][0])
+            self._reset_btn.setEnabled(CATEGORIES[row] not in ("Data & backup",))
 
-    # ── Colour override helpers ───────────────────────────────────────────────
+    def _on_search(self, text: str) -> None:
+        query = text.strip().lower()
+        first_hit: Optional[int] = None
+        for i, category in enumerate(CATEGORIES):
+            hits = 0
+            for row in self._pages[category][1]:
+                visible = not query or query in row.text
+                row.set_visible(visible)
+                hits += 1 if visible else 0
+            item = self._categories.item(i)
+            matches = hits > 0 or not query or query in category.lower()
+            item.setHidden(not matches)
+            if query and matches and first_hit is None:
+                first_hit = i
+        if first_hit is not None and self._categories.item(self._categories.currentRow()).isHidden():
+            self._categories.setCurrentRow(first_hit)
 
-    def _make_color_button(self, kind: str, title: str, initial_hex: str) -> QPushButton:
-        button = QPushButton(initial_hex)
+    # ================================================================== appearance preview / style
+    def _resolved_theme(self) -> Dict[str, str]:
+        return resolve_theme(self._current, detect_dark_system())
 
-        def pick_color() -> None:
-            palette = resolve_theme_palette(
-                self._appearance.currentText(), True, self._custom_presets
-            )
-            current = {
-                "background": self._background_color or palette["background_color"],
-                "text": self._text_color or palette["text_color"],
-                "accent": self._accent_color or palette["accent_color"],
-                "equation": self._equation_color or palette["text_color"],
-            }[kind]
-            color = QColorDialog.getColor(QColor(current), self, title)
-            if color.isValid():
-                hex_color = color.name()
-                button.setText(hex_color)
-                if kind == "background":
-                    self._background_color = hex_color
-                elif kind == "text":
-                    self._text_color = hex_color
-                elif kind == "accent":
-                    self._accent_color = hex_color
-                else:
-                    self._equation_color = hex_color
-                self._apply_live_theme()
+    def _update_preview(self) -> None:
+        if not hasattr(self, "_preview"):
+            return
+        t = self._resolved_theme()
+        self._preview.setStyleSheet(
+            f"background: {t['background_color']}; color: {t['text_color']};"
+            f" border: 1px solid {t['border_color']}; border-radius: {max(0, self._current.corner_radius // 2)}px;")
+        self._preview.setText(
+            f"<span style='font-size:{self._current.text_size}pt'>Preview: the quick brown fox jumps over the "
+            f"lazy dog. <span style='color:{t['accent_color']}'>An accent link</span></span>")
 
-        button.clicked.connect(pick_color)
-        return button
+    def _restyle(self) -> None:
+        theme = self._resolved_theme()
+        self.setStyleSheet(build_stylesheet(theme, transparent_surfaces=True))
+        self.apply_appearance({
+            **theme,
+            "window_opacity": self._current.window_opacity,
+            "background_style": self._current.background_style,
+            "corner_radius": self._current.corner_radius,
+        })
 
-    def _clear_overrides(self) -> None:
-        """Reset all colour overrides to empty (use preset defaults)."""
-        self._background_color = ""
-        self._text_color = ""
-        self._accent_color = ""
-        self._equation_color = ""
-        self._on_appearance_changed(self._appearance.currentText())
-
-    # ── Custom preset management ──────────────────────────────────────────────
-
-    def _refresh_preset_list(self) -> None:
-        self._preset_list.clear()
+    # ================================================================== custom themes
+    def _refresh_preset_widgets(self) -> None:
+        if not hasattr(self, "_preset_combo"):
+            return
+        self._preset_combo.clear()
         for key, preset in self._custom_presets.items():
-            self._preset_list.addItem(preset.get("name", key))
+            self._preset_combo.addItem(preset.get("name", key), key)
+        has = self._preset_combo.count() > 0
+        for attr in ("_preset_btn_edi", "_preset_btn_del", "_preset_btn_exp"):
+            getattr(self, attr).setEnabled(has)
 
-    def _update_preset_buttons(self, row: int) -> None:
-        has_selection = row >= 0
-        self._edit_preset_btn.setEnabled(has_selection)
-        self._del_preset_btn.setEnabled(has_selection)
+    def _selected_preset_key(self) -> Optional[str]:
+        data = self._preset_combo.currentData()
+        return str(data) if data else None
 
     def _unique_preset_key(self, name: str, exclude: Optional[str] = None) -> str:
         base = name.lower().replace(" ", "_") or "preset"
-        taken = set(RESERVED_PRESET_KEYS) | (
-            set(self._custom_presets.keys()) - ({exclude} if exclude else set())
-        )
-        key = base
-        suffix = 2
+        taken = set(RESERVED_PRESET_KEYS) | (set(self._custom_presets) - ({exclude} if exclude else set()))
+        key, n = base, 2
         while key in taken:
-            key = f"{base}_{suffix}"
-            suffix += 1
+            key, n = f"{base}_{n}", n + 1
         return key
 
-    def _add_preset(self) -> None:
-        dialog = CustomPresetDialog(
-            self,
-            existing_custom_presets=self._custom_presets,
-        )
+    def _commit_presets(self, select: Optional[str] = None) -> None:
+        self._rebuild_tiles()
+        self._refresh_preset_widgets()
+        if select:
+            self._changed("custom_presets", dict(self._custom_presets))
+            self._pick_theme(select)
+        else:
+            self._changed("custom_presets", dict(self._custom_presets))
+
+    def _run_preset_dialog(self, **kwargs) -> Optional[Tuple[str, Dict[str, str]]]:
+        dialog = CustomPresetDialog(self, existing_custom_presets=self._custom_presets, **kwargs)
         dialog.setStyleSheet(self.styleSheet())
         result: list = []
         run_modal(dialog, lambda dlg: result.append(dlg.result_preset()) if dlg.result() else None)
-        if result:
-            name, palette = result[0]
+        return result[0] if result else None
+
+    def _add_preset(self) -> None:
+        picked = self._run_preset_dialog()
+        if picked:
+            name, palette = picked
             key = self._unique_preset_key(name)
             self._custom_presets[key] = palette
-            self._refresh_preset_list()
-            self._rebuild_appearance_combo()
-            self._on_appearance_changed(self._appearance.currentText())
+            self._commit_presets(select=key)
 
     def _edit_preset(self) -> None:
-        row = self._preset_list.currentRow()
-        if row < 0:
+        key = self._selected_preset_key()
+        if not key or key not in self._custom_presets:
             return
-        key = list(self._custom_presets.keys())[row]
         palette = self._custom_presets[key]
-        dialog = CustomPresetDialog(
-            self,
-            preset_name=palette.get("name", key),
-            palette=palette,
-            existing_custom_presets=self._custom_presets,
-        )
-        dialog.setStyleSheet(self.styleSheet())
-        result: list = []
-        run_modal(dialog, lambda dlg: result.append(dlg.result_preset()) if dlg.result() else None)
-        if result:
-            name, new_palette = result[0]
+        picked = self._run_preset_dialog(preset_name=palette.get("name", key), palette=palette)
+        if picked:
+            name, new_palette = picked
             new_key = self._unique_preset_key(name, exclude=key)
-            was_selected = self._appearance.currentText() == key
+            was_selected = self._current.appearance_mode == key
             del self._custom_presets[key]
             self._custom_presets[new_key] = new_palette
-            self._refresh_preset_list()
-            self._rebuild_appearance_combo()
+            self._commit_presets()
             if was_selected:
-                self._appearance.setCurrentText(new_key)
-            self._on_appearance_changed(self._appearance.currentText())
+                self._pick_theme(new_key)
 
     def _delete_preset(self) -> None:
-        row = self._preset_list.currentRow()
-        if row < 0:
+        key = self._selected_preset_key()
+        if not key or key not in self._custom_presets:
             return
-        key = list(self._custom_presets.keys())[row]
-        if self._appearance.currentText() == key:
-            self._appearance.setCurrentText("system")
+        if self._current.appearance_mode == key:
+            self._pick_theme("system")
         del self._custom_presets[key]
-        self._refresh_preset_list()
-        self._rebuild_appearance_combo()
-        self._update_preset_buttons(-1)
-        self._on_appearance_changed(self._appearance.currentText())
+        self._commit_presets()
 
-    # ── Result ────────────────────────────────────────────────────────────────
+    def _export_preset(self) -> None:
+        key = self._selected_preset_key()
+        if not key:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export theme", f"{key}.json", "Theme (*.json)")
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(self._custom_presets[key], fh, indent=2)
+            except OSError as exc:
+                QMessageBox.warning(self, "Quick Notes", f"Could not save the theme: {exc}")
 
-    def result_settings(self) -> Settings:
-        new_shortcut_new = (
-            self._shortcut_new.keySequence().toString()
-            or self._base_settings.shortcut_new_note
-        )
-        new_shortcut_prev = (
-            self._shortcut_prev.keySequence().toString()
-            or self._base_settings.shortcut_previous_note
-        )
-        return dataclasses.replace(
-            self._base_settings,
-            shortcut_new_note=new_shortcut_new,
-            shortcut_previous_note=new_shortcut_prev,
-            shortcut_move_up=self._shortcut_move_up.keySequence().toString(),
-            shortcut_move_down=self._shortcut_move_down.keySequence().toString(),
-            shortcut_move_left=self._shortcut_move_left.keySequence().toString(),
-            shortcut_move_right=self._shortcut_move_right.keySequence().toString(),
-            window_move_step=self._move_step.value(),
-            window_opacity=self._opacity.value(),
-            window_width=self._width.value(),
-            window_height=self._height.value(),
-            text_size=self._text_size.value(),
-            editor_font=self._font.currentFont().family(),
-            background_color=self._background_color,
-            text_color=self._text_color,
-            accent_color=self._accent_color,
-            equation_font_size=self._equation_font_size.value(),
-            equation_color=self._equation_color,
-            pdf_paper=self._pdf_paper.currentData() or "a4",
-            pdf_font_size=self._pdf_font_size.value(),
-            pdf_margin_mm=float(self._pdf_margin.value()),
-            pdf_page_numbers=self._pdf_page_numbers.isChecked(),
-            corner_radius=self._corner_radius.value(),
-            appearance_mode=self._appearance.currentText(),
-            background_style=self._bg_style.currentText(),
-            backdrop_tint=self._backdrop_tint.value() / 100.0,
-            custom_presets=self._custom_presets,
-        ).clamped()
+    def _import_preset(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import theme", "", "Theme (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError("not a theme file")
+            palette = {str(k): str(v) for k, v in data.items() if isinstance(v, (str, int, float))}
+            for required in ("background_color", "text_color", "accent_color"):
+                if not QColor(palette.get(required, "")).isValid():
+                    raise ValueError(f"missing or invalid {required}")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Quick Notes", f"Could not read that theme: {exc}")
+            return
+        name = palette.get("name") or "Imported"
+        palette = {**DEFAULT_PRESETS["dark"], **palette, "name": name}     # fill any missing colour
+        key = self._unique_preset_key(name)
+        self._custom_presets[key] = palette
+        self._commit_presets(select=key)

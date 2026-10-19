@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class Settings:
     # Global shortcuts (parsed by shortcuts/global_shortcut.py)
     shortcut_new_note: str = "Ctrl+Alt+N"
-    shortcut_previous_note: str = "Ctrl+Alt+P"
+    shortcut_toggle_window: str = "Ctrl+Alt+P"     # show / hide the note window (was shortcut_previous_note)
 
     # Move-window shortcuts (local, active only when window has focus)
     shortcut_move_up: str = "Meta+Up"
@@ -35,6 +35,8 @@ class Settings:
     window_opacity: float = 0.92
     window_width: int = 420
     window_height: int = 480
+    window_x: Optional[int] = None        # last position of the note window (None = let the system place it)
+    window_y: Optional[int] = None
     corner_radius: int = 10
     backdrop_tint: float = 0.55       # Acrylic: how strongly the window colour tints the blur (0-1)
 
@@ -59,6 +61,8 @@ class Settings:
     equation_dialog_size_compact: Optional[List[int]] = None  # [w, h] with it hidden
     equation_fav_collapsed: bool = False
     equation_all_collapsed: bool = False
+    latex_paste_mode: str = "auto"          # "auto" convert pasted LaTeX | "ask" (chip) | "never"
+    latex_copy_format: str = "dollar"       # how equations are written in copied text: dollar | paren | bare | fenced
 
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
@@ -78,6 +82,8 @@ class Settings:
             window_opacity=min(max(self.window_opacity, 0.35), 1.0),
             window_width=min(max(self.window_width, 260), 2000),
             window_height=min(max(self.window_height, 200), 2000),
+            window_x=_clean_coord(self.window_x),
+            window_y=_clean_coord(self.window_y),
             corner_radius=min(max(self.corner_radius, 0), 40),
             text_size=min(max(self.text_size, 8), 48),
             window_move_step=min(max(self.window_move_step, 5), 500),
@@ -93,6 +99,8 @@ class Settings:
             equation_dialog_size_compact=_clean_size(self.equation_dialog_size_compact),
             equation_fav_collapsed=bool(self.equation_fav_collapsed),
             equation_all_collapsed=bool(self.equation_all_collapsed),
+            latex_paste_mode=self.latex_paste_mode if self.latex_paste_mode in ("auto", "ask", "never") else "auto",
+            latex_copy_format=self.latex_copy_format if self.latex_copy_format in ("dollar", "paren", "bare", "fenced") else "dollar",
             backdrop_tint=min(max(float(self.backdrop_tint), 0.0), 1.0),
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
@@ -101,6 +109,13 @@ class Settings:
             if self.background_style in valid_styles
             else "solid",
         )
+
+
+def _clean_coord(raw: Any) -> Optional[int]:
+    """A saved window coordinate, or None. Negative values are valid (second monitor)."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return int(min(max(raw, -20000), 20000))
 
 
 def _clean_size(raw: Any) -> Optional[List[int]]:
@@ -297,6 +312,9 @@ class SettingsManager:
         if not isinstance(raw, dict):
             raise ValueError("settings file did not contain a JSON object")
         known_fields = {f.name for f in dataclasses.fields(Settings)}
+        # One-time migration: the show/hide shortcut used to be called shortcut_previous_note.
+        if "shortcut_previous_note" in raw and "shortcut_toggle_window" not in raw:
+            raw = {**raw, "shortcut_toggle_window": raw["shortcut_previous_note"]}
         filtered: Dict[str, Any] = {k: v for k, v in raw.items() if k in known_fields}
         merged = {**dataclasses.asdict(DEFAULTS), **filtered}
         return Settings(**merged).clamped()
