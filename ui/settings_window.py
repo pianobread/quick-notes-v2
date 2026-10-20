@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
+    QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
     QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
 from app.settings import DEFAULT_PRESETS, RESERVED_PRESET_KEYS, Settings, resolve_theme, resolve_theme_palette
 from app.settings_schema import CATEGORIES, Field, fields_for, shortcut_conflicts
 from ui import message_box
-from ui.color_dialog import ThemedColorDialog
 from ui.custom_preset_dialog import CustomPresetDialog
 from ui.dialog_lifetime import run_modal
 from ui.appearance import Appearance, appearance_manager
@@ -317,7 +316,7 @@ class SettingsWindow(ThemedDialog):
 
         def pick() -> None:
             start = QColor(state["value"] or self._theme_colour(field.key))
-            chosen = ThemedColorDialog.getColor(start, self, field.label)
+            chosen = QColorDialog.getColor(start, self, field.label)
             if chosen.isValid():
                 state["value"] = chosen.name()
                 refresh()

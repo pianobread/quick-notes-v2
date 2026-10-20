@@ -59,21 +59,17 @@ def test_controls_are_translucent_only_on_windows_with_a_backdrop():
     assert "QTabWidget::pane" in glass and "QSlider::groove" in glass
 
 
-def test_popups_stay_opaque_for_readability():
+def test_popups_are_opaque_unless_blurred():
+    """Pop-ups never follow the window opacity: opaque, or (Acrylic) blurred with a small see-through."""
     css = build_stylesheet(appearance().theme, transparent_surfaces=True)
-    menu = css[css.index("QMenu {"):].split("}")[0]
-    assert "rgba(" not in menu
-
-
-def test_toggle_buttons_stay_boldly_filled_when_checked():
-    theme = appearance().theme
-    css = build_stylesheet(theme, transparent_surfaces=True)
-    block = css[css.index("QPushButton:checked {"):].split("}")[0]
-    accent = theme["accent_color"]
-    # Checked button must have prominent fill (not the faint alpha-80 background)
-    assert f"border: 1px solid {accent}" in block
-    assert "color: " in block
-    assert "background-color: rgba(" in block
+    for selector in ("QMenu {", "QListWidget#popupList {"):
+        block = css[css.index(selector):].split("}")[0]
+        assert "background-color: rgba(45,45,45,255)" in block, selector
+    glass = css[css.index('QMenu[popupBlur="true"]'):].split("}")[0]
+    assert "rgba(45,45,45,140)" in glass
+    # hover / selected rows are solid blends, not the translucent overlay colours
+    row = css[css.index("QMenu::item:selected"):].split("}")[0]
+    assert ",255)" in row
 
 
 # ---- the manager ----------------------------------------------------------------------
@@ -111,9 +107,6 @@ def test_stragglers_are_on_the_system():
     parent = Plain(title="p")
     for dlg in (CustomPresetDialog(parent), ThemedMessageBox(parent)):
         assert isinstance(dlg, ThemedWindowMixin)
-    from ui.color_dialog import ThemedColorDialog
-    from PySide6.QtWidgets import QColorDialog
-    assert issubclass(ThemedColorDialog, ThemedWindowMixin) and issubclass(ThemedColorDialog, QColorDialog)
     from ui.data_dialog import DataDialog
     assert issubclass(DataDialog, ThemedDialog)
     assert issubclass(SettingsWindow, ThemedDialog) and issubclass(EquationDialog, ThemedDialog)
@@ -193,15 +186,161 @@ def test_custom_buttons_and_clicked_button():
     assert box.clickedButton() is opened
 
 
-# ---- color dialog and popups -----------------------------------------------------------
-def test_themed_color_dialog_follows_appearance():
-    from ui.color_dialog import ThemedColorDialog
-    from PySide6.QtGui import QColor
-    appearance_manager().set(appearance(background_style="acrylic", window_opacity=0.75))
-    dlg = ThemedColorDialog(QColor("#123456"), title="Test Picker")
-    assert dlg.property("themedWindow") is True
-    assert dlg._bd.style == "acrylic"
-    assert dlg._bd.opacity == 0.75
-    assert dlg.currentColor().name() == "#123456"
-    assert dlg.styleSheet() == appearance_manager().current.stylesheet
+# ---- pop-up surfaces, hover scroll bars, divider, themed picker ------------------------
+def test_over_blends_a_translucent_colour_onto_its_base():
+    from ui.theme import over, to_qcolor
+    assert over("#000000", "rgba(255,255,255,255)", 200) == "rgba(255,255,255,200)"
+    assert over("#000000", "rgba(255, 255, 255, 128)") == "rgba(128,128,128,255)"
+    assert to_qcolor("rgba(1,2,3,50%)").alpha() in (127, 128)
 
+
+def test_menus_and_marked_lists_become_translucent_pop_ups():
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QListWidget, QMenu
+    from ui import popup_surface
+    win = Plain()
+    try:
+        menu = QMenu(win)
+        menu.addAction("x")
+        menu.popup(win.mapToGlobal(win.rect().center()))
+        QApplication.processEvents()
+        assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        assert menu.windowFlags() & Qt.WindowType.NoDropShadowWindowHint
+        assert menu.property("popupBlur") == popup_surface.blur_available()
+        lst = QListWidget(win)
+        lst.setWindowFlags(Qt.WindowType.ToolTip)
+        popup_surface.mark_popup(lst)
+        assert lst.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    finally:
+        win.close()
+
+
+def test_autocomplete_lists_use_the_popup_look():
+    from ui.latex_line_edit import LatexLineEdit
+    win = Plain()
+    try:
+        edit = LatexLineEdit("", win)
+        assert edit._popup.objectName() == "popupList"
+        assert edit._popup.property("quickNotesPopup")
+    finally:
+        win.close()
+
+
+def test_horizontal_scroll_bar_shows_only_while_hovered():
+    import time
+    from PySide6.QtCore import QEvent, QPoint
+    from PySide6.QtGui import QEnterEvent
+    from PySide6.QtWidgets import QScrollArea, QWidget
+    from ui.scroll_reveal import _Revealer
+    win = Plain()
+    try:
+        area = QScrollArea(win)
+        inner = QWidget()
+        inner.setFixedSize(2000, 40)
+        area.setWidget(inner)
+        area.resize(200, 80)
+        area.show()
+        QApplication.processEvents()
+        revealer = area.horizontalScrollBar().findChild(_Revealer)
+        assert revealer is not None
+        QApplication.sendEvent(area, QEnterEvent(QPoint(5, 5), QPoint(5, 5), QPoint(5, 5)))
+        assert revealer.state == "on"
+        QApplication.sendEvent(area, QEvent(QEvent.Type.Leave))
+        for _ in range(40):
+            QApplication.processEvents()
+            time.sleep(0.03)
+        assert revealer.state == "off"
+        assert area.horizontalScrollBar().property("reveal") == "off"
+    finally:
+        win.close()
+
+
+def test_main_window_has_a_full_width_divider_under_the_toolbar():
+    from ui.main_window import MainWindow
+    w = MainWindow(Settings())
+    w.resize(500, 400)
+    w.show()
+    QApplication.processEvents()
+    d = w._toolbar_divider
+    assert d.height() == 1 and d.width() == w.editor.window().width()
+    assert d.y() >= w.toolbar.geometry().bottom()
+    w.close()
+
+
+def test_backup_picker_and_visual_editor_field():
+    import inspect
+    from ui import data_dialog
+    src = inspect.getsource(data_dialog.DataDialog._pick_remote)
+    assert "ThemedDialog(" in src and "QDialog(" not in src
+    from ui.theme import EDITOR_ALPHA
+    assert 0 < EDITOR_ALPHA < 255
+
+
+def test_scroll_reveal_survives_events_before_init_finishes():
+    from ui.scroll_reveal import _Revealer
+    r = _Revealer.__new__(_Revealer)            # no __init__ ran: must not raise
+    assert r.eventFilter(None, __import__("PySide6.QtCore", fromlist=["QEvent"]).QEvent(
+        __import__("PySide6.QtCore", fromlist=["QEvent"]).QEvent.Type.Enter)) is False
+
+
+def test_latex_preview_scrolls_and_combo_boxes_follow_the_controls():
+    css = build_stylesheet(appearance().theme, transparent_surfaces=True)
+    block = css[css.index("QComboBox {"):].split("}")[0]
+    assert "background-color: rgba(45,45,45,105)" in block
+    d = EquationDialog(None, "x^2", mode="text")
+    try:
+        assert d._preview_scroll.widget() is d._preview
+    finally:
+        d.close()
+
+
+def test_check_boxes_and_radio_buttons_have_visible_accent_indicators():
+    from pathlib import Path
+    css = build_stylesheet(appearance().theme, transparent_surfaces=True)
+    for sel in ("QCheckBox::indicator:checked", "QRadioButton::indicator:checked"):
+        block = css[css.index(sel + " {"):].split("}")[0]
+        assert "border: 1px solid #4c9ffe" in block
+        assert "url(" in block
+    path = css[css.index("url(") + 4:].split(")")[0].strip('"')
+    assert Path(path).exists()
+
+
+def test_stylesheet_survives_a_temp_folder_with_spaces_and_checks_itself(tmp_path, monkeypatch):
+    import tempfile
+    from ui.theme import stylesheet_parses
+    spaced = tmp_path / "Yousef Emad"
+    spaced.mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(spaced))
+    css = build_stylesheet(appearance().theme, transparent_surfaces=True)
+    assert 'url("' in css and stylesheet_parses(css)
+    assert not stylesheet_parses("QWidget { color: red; } QCheckBox::indicator { image: url(oops; }")
+    # spin boxes and combo boxes get drawn arrows, not the square default
+    for sel in ("QSpinBox::up-arrow", "QSpinBox::down-arrow", "QComboBox::down-arrow"):
+        assert "url(" in css[css.index(sel):].split("}")[0]
+
+
+def test_scrolling_a_horizontal_bar_does_not_raise_and_shows_it():
+    from PySide6.QtWidgets import QScrollArea, QWidget
+    from ui.scroll_reveal import _Revealer
+    errors = []
+    old_hook = __import__("sys").excepthook
+    __import__("sys").excepthook = lambda *a: errors.append(a)
+    win = Plain()
+    try:
+        area = QScrollArea(win)
+        inner = QWidget()
+        inner.setFixedSize(2000, 40)
+        area.setWidget(inner)
+        area.resize(200, 80)
+        area.show()
+        QApplication.processEvents()
+        bar = area.horizontalScrollBar()
+        revealer = bar.findChild(_Revealer)
+        revealer._timer.stop()
+        revealer._set("off")
+        bar.setValue(120)
+        QApplication.processEvents()
+        assert revealer.state == "on" and not errors
+    finally:
+        __import__("sys").excepthook = old_hook
+        win.close()

@@ -16,10 +16,14 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Dict, Optional
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+import logging
+
+from PySide6.QtCore import QObject, Signal
 
 from ui.backdrop import BackdropConfig, is_dark
-from ui.theme import build_stylesheet, detect_dark_system
+from ui.theme import build_stylesheet, detect_dark_system, stylesheet_parses
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,13 @@ class Appearance:
     @cached_property
     def stylesheet(self) -> str:
         """The QSS every themed window uses (translucent controls, see ``ui/theme.py``)."""
-        return build_stylesheet(self.theme, transparent_surfaces=True)
+        css = build_stylesheet(self.theme, transparent_surfaces=True)
+        if not stylesheet_parses(css):
+            # One bad rule makes Qt drop the WHOLE sheet (every window loses its look), so a
+            # sheet that does not parse is rebuilt without the image-based marks.
+            logger.warning("The stylesheet did not parse; rebuilding it without indicator images")
+            css = build_stylesheet(self.theme, transparent_surfaces=True, images=False)
+        return css
 
     @property
     def background(self) -> str:

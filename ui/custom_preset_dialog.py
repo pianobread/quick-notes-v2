@@ -6,6 +6,7 @@ from typing import Dict, Optional, Tuple
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -19,7 +20,6 @@ from PySide6.QtWidgets import (
 )
 
 from app.settings import DEFAULT_PRESETS
-from ui.color_dialog import ThemedColorDialog
 from ui.themed_dialog import ThemedDialog
 
 
@@ -106,7 +106,7 @@ class CustomPresetDialog(ThemedDialog):
 
     def _pick_colour(self, field: str) -> None:
         current = self._palette.get(field, "#000000")
-        color = ThemedColorDialog.getColor(QColor(current), self, f"Choose {field}")
+        color = QColorDialog.getColor(QColor(current), self, f"Choose {field}")
         if color.isValid():
             hex_color = color.name()
             self._palette[field] = hex_color

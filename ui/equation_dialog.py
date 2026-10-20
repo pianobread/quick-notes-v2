@@ -20,7 +20,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
-    QMenu, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
+    QFrame, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
     QWidget, QWidgetAction,
 )
 
@@ -31,6 +31,7 @@ from equations.resources import clear_preview_cache, render_equation_image
 from equations.wysiwyg import catalog, favorites, matrix
 from ui.equation_palette import SymbolPalette
 from ui.latex_line_edit import LatexLineEdit
+from ui.theme import EDITOR_ALPHA
 from ui.themed_dialog import ThemedDialog
 
 logger = logging.getLogger(__name__)
@@ -321,7 +322,12 @@ class EquationDialog(ThemedDialog):
         self._preview = QLabel("Preview will appear here")
         self._preview.setAlignment(Qt.AlignCenter)
         self._preview.setMinimumHeight(110)
-        lay.addWidget(self._preview, 1)
+        # a big equation scrolls (both ways) instead of running off the window
+        self._preview_scroll = QScrollArea()
+        self._preview_scroll.setWidgetResizable(True)
+        self._preview_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._preview_scroll.setWidget(self._preview)
+        lay.addWidget(self._preview_scroll, 1)
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(200)
@@ -354,7 +360,11 @@ class EquationDialog(ThemedDialog):
                 self._editor.set_text_color(fg)
                 self._editor.set_caret_color(fg)
             # same fill and outline as the app's other text fields
-            self._editor.set_frame_colors(t["secondary_background"], t["border_color"], t["accent_color"])
+            field = QColor(t["secondary_background"])
+            if field.isValid():
+                field.setAlpha(EDITOR_ALPHA)     # a little see-through, whatever the window opacity
+            self._editor.set_frame_colors(field if field.isValid() else t["secondary_background"],
+                                          t["border_color"], t["accent_color"])
             self._editor.set_favorites(self._palette.favorite_items())
         self._palette.setStyleSheet(
             f"QLabel {{ color: {t['text_color']}; }}"

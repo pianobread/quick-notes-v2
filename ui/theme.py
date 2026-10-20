@@ -9,20 +9,28 @@ import re
 from typing import Dict
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QApplication
 
 # How see-through the controls are in a window that shows its backdrop (Acrylic or a
 # translucent background). 0-255; the control's own colour is the theme's
 # ``secondary_background``. Fields are a little firmer than buttons so typed text stays
 # easy to read, and list/tab surfaces are the most transparent.
-BUTTON_ALPHA = 50
+BUTTON_ALPHA = 105
 BUTTON_HOVER_ALPHA = 175
-BUTTON_PRESSED_ALPHA = 190
-CHECKED_ALPHA = 200
-CHECKED_HOVER_ALPHA = 230
-FIELD_ALPHA = 50
+FIELD_ALPHA = 125
 SURFACE_ALPHA = 55
+
+# Pop-ups (menus, drop-down lists, autocomplete lists) do NOT follow the window opacity or
+# the backdrop style: they are either blurred (Acrylic, Windows) with a small see-through,
+# or fully opaque. ``POPUP_FILL_ALPHA`` is the fill painted by the stylesheet when the
+# pop-up is blurred (the Acrylic tint, ``POPUP_TINT_ALPHA``, adds to it); without Acrylic the
+# fill is opaque. See ``ui/popup_surface.py``.
+POPUP_FILL_ALPHA = 140
+POPUP_TINT_ALPHA = 120
+# The visual equation editor's field: only a little see-through, whatever the window opacity.
+EDITOR_ALPHA = 200
 
 _RGBA_RE = re.compile(
     r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)(%?)\s*)?\)", re.IGNORECASE)
@@ -42,13 +50,107 @@ def with_alpha(color: str, alpha: int) -> str:
     return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
 
 
-def contrast_color(color: str) -> str:
-    """Return '#000000' or '#ffffff' for readable text contrast against ``color``."""
-    c = QColor(str(color).strip())
-    if not c.isValid():
-        return "#ffffff"
-    luma = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
-    return "#000000" if luma > 155 else "#ffffff"
+def to_qcolor(color: str) -> QColor:
+    """Like ``QColor(color)`` but also reads ``rgb[a](...)`` (alpha 0-255, 0-1 or a percentage)."""
+    text = str(color).strip()
+    m = _RGBA_RE.fullmatch(text)
+    if not m:
+        return QColor(text)
+    r, g, b = (min(255, int(m.group(i))) for i in (1, 2, 3))
+    a = 255
+    if m.group(4) is not None:
+        raw = float(m.group(4))
+        if m.group(5) == "%":
+            a = round(raw * 2.55)
+        elif "." in m.group(4) and raw <= 1.0:
+            a = round(raw * 255)
+        else:
+            a = round(raw)
+    return QColor(r, g, b, max(0, min(255, a)))
+
+
+def over(base: str, overlay: str, alpha: int = 255) -> str:
+    """``overlay`` (e.g. a translucent hover colour) laid over ``base``, as one colour with
+    ``alpha``. A QSS ``:hover`` fill replaces the background instead of laying over it, so
+    rows of a see-through pop-up need the blended colour."""
+    b, o = to_qcolor(base), to_qcolor(overlay)
+    if not b.isValid() or not o.isValid():
+        return str(overlay)
+    k = o.alphaF()
+    mix = [round(o.getRgb()[i] * k + b.getRgb()[i] * (1 - k)) for i in range(3)]
+    return f"rgba({mix[0]},{mix[1]},{mix[2]},{max(0, min(255, int(alpha)))})"
+
+
+_INDICATOR_PX = 16
+
+
+def _indicator_image(kind: str, color: str, on_color: str = "#ffffff") -> str:
+    """A small PNG for a checked check box (``check``) or radio button (``dot``), written once
+    to a cache folder; QSS can only show an indicator mark from a file. Returns its path with
+    forward slashes (what ``url()`` wants), or '' if it could not be written."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+    c, o = to_qcolor(color), to_qcolor(on_color)
+    key = hashlib.sha1(f"{kind}{c.name()}{o.name()}".encode()).hexdigest()[:12]
+    folder = Path(tempfile.gettempdir()) / "quick_notes_ui"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            path = folder / f"{kind}_{key}{suffix}.png"
+            if path.exists():
+                continue
+            px = _INDICATOR_PX * scale
+            img = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(0)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if kind in ("up", "down"):
+                pen = QPen(c)
+                pen.setWidthF(1.8 * scale)
+                pen.setCapStyle(pen.capStyle().RoundCap)
+                pen.setJoinStyle(pen.joinStyle().RoundJoin)
+                p.setPen(pen)
+                s = px / 16.0
+                pts = ((4.5, 9.5), (8, 6), (11.5, 9.5)) if kind == "up" else ((4.5, 6.5), (8, 10), (11.5, 6.5))
+                p.drawPolyline([QPointF(x * s, y * s) for x, y in pts])
+            elif kind == "check":
+                pen = QPen(o)
+                pen.setWidthF(2.0 * scale)
+                pen.setCapStyle(pen.capStyle().RoundCap)
+                pen.setJoinStyle(pen.joinStyle().RoundJoin)
+                p.setPen(pen)
+                s = px / 16.0
+                p.drawPolyline([QPointF(x * s, y * s) for x, y in ((4, 8.5), (7, 11.5), (12, 5))])
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(c)
+                r = 4.5 * scale
+                p.drawEllipse(QRectF(px / 2 - r, px / 2 - r, 2 * r, 2 * r))
+            p.end()
+            img.save(str(path))
+        return str(folder / f"{kind}_{key}.png").replace("\\", "/")
+    except Exception:  # noqa: BLE001 - a missing mark must never break styling
+        return ""
+
+
+def stylesheet_parses(css: str) -> bool:
+    """Whether Qt accepts ``css`` (it logs "Could not parse stylesheet" and ignores all of
+    it otherwise). Needs a QApplication; without one the answer is assumed to be yes."""
+    from PySide6.QtCore import qInstallMessageHandler
+    from PySide6.QtWidgets import QWidget
+    if QApplication.instance() is None:
+        return True
+    seen = []
+    previous = qInstallMessageHandler(lambda _t, _c, message: seen.append(message))
+    try:
+        probe = QWidget()
+        probe.setStyleSheet(css)
+        probe.ensurePolished()
+        probe.deleteLater()
+    finally:
+        qInstallMessageHandler(previous)
+    return not any("parse stylesheet" in m.lower() for m in seen)
 
 
 def detect_dark_system() -> bool:
@@ -73,17 +175,18 @@ def surface_overrides() -> str:
     """
 
 
-def build_stylesheet(theme: Dict[str, str], transparent_surfaces: bool = False) -> str:
+def build_stylesheet(theme: Dict[str, str], transparent_surfaces: bool = False,
+                     images: bool = True) -> str:
     """Build the QSS used across every Quick Notes window/dialog from a
     resolved theme palette (see ``app.settings.resolve_theme``).
 
     ``transparent_surfaces`` is for windows that use ``ui.backdrop.BackdropMixin``.
     """
-    return (_build_stylesheet(theme, translucent=transparent_surfaces)
+    return (_build_stylesheet(theme, translucent=transparent_surfaces, images=images)
             + (surface_overrides() if transparent_surfaces else ""))
 
 
-def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
+def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: bool = True) -> str:
     bg = theme["background_color"]
     fg = theme["text_color"]
     sec_bg = theme["secondary_background"]
@@ -94,26 +197,41 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
     checked_border = theme["checked_border"]
     selection_bg = theme["selection_bg"]
 
-    checked_fg = contrast_color(accent)
-
     # Control fills. On a window that shows its backdrop they are partly transparent, so
     # Acrylic / the opacity setting show through buttons and fields as well; on a solid
     # window they are the plain theme colours.
-    # Checked toggle buttons stay boldly filled with the accent colour so they never fade
-    # into the background.
+    # Pop-ups: opaque unless the pop-up is blurred (``popupBlur`` property, set by
+    # ui/popup_surface.py), then a firmer-than-controls see-through fill.
+    popup_solid = with_alpha(sec_bg, 255)
+    popup_glass = with_alpha(sec_bg, POPUP_FILL_ALPHA)
+    popup_hover = over(sec_bg, hover_bg)
+    popup_sel = over(sec_bg, selection_bg)
+    border_dim = with_alpha(border, 90)
+    divider = with_alpha(fg, 70)
+    # Check boxes / radio buttons: an opaque box with an outline that is visible on every theme
+    # (the text colour partly over the box), the accent when checked or hovered.
+    box_bg = with_alpha(sec_bg, 255)
+    box_edge = over(sec_bg, with_alpha(fg, 150))
+    accent_c = to_qcolor(accent)
+    on_accent = "#ffffff" if accent_c.isValid() and accent_c.lightness() < 150 else "#1b1b1b"
+    arrow = over(sec_bg, with_alpha(fg, 215))
+
+    def img(kind: str, color: str, on_color: str = "#ffffff") -> str:
+        path = _indicator_image(kind, color, on_color) if images else ""
+        return f'image: url("{path}");' if path else ""
+
+    check_rule = img("check", accent, on_accent)
+    dot_rule = img("dot", accent)
+    up_rule = img("up", arrow)
+    down_rule = img("down", arrow)
+
     if translucent:
         btn_bg = with_alpha(sec_bg, BUTTON_ALPHA)
         btn_hover_bg = with_alpha(sec_bg, BUTTON_HOVER_ALPHA)
-        btn_pressed_bg = with_alpha(accent, BUTTON_PRESSED_ALPHA)
-        btn_checked_bg = with_alpha(accent, CHECKED_ALPHA)
-        btn_checked_hover_bg = with_alpha(accent, CHECKED_HOVER_ALPHA)
         field_bg = with_alpha(sec_bg, FIELD_ALPHA)
         surface_bg = with_alpha(sec_bg, SURFACE_ALPHA)
     else:
         btn_bg, btn_hover_bg, field_bg, surface_bg = sec_bg, hover_bg, sec_bg, bg
-        btn_pressed_bg = with_alpha(accent, 190)
-        btn_checked_bg = accent
-        btn_checked_hover_bg = with_alpha(accent, 230)
 
     return f"""
         QWidget {{
@@ -121,7 +239,6 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
         }}
         QDialog {{
             background-color: {bg};
-            border-radius: 8px;
         }}
         QDialog QScrollArea, QDialog QScrollArea > QWidget, QDialog QScrollArea > QWidget > QWidget {{
             background: transparent;
@@ -164,8 +281,7 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border: 1px solid {accent};
         }}
         QPushButton:pressed {{
-            background-color: {btn_pressed_bg};
-            color: {checked_fg};
+            background-color: {checked_bg};
         }}
         QPushButton:disabled {{
             opacity: 0.5;
@@ -207,15 +323,13 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border-radius: 6px;
         }}
         QToolButton:checked, QPushButton:checked {{
-            background-color: {btn_checked_bg};
-            border: 1px solid {accent};
-            color: {checked_fg};
+            background-color: {checked_bg};
+            border: 1px solid {checked_border};
             border-radius: 6px;
         }}
         QToolButton:checked:hover, QPushButton:checked:hover {{
-            background-color: {btn_checked_hover_bg};
+            background-color: {checked_bg};
             border: 1px solid {accent};
-            color: {checked_fg};
         }}
         QComboBox {{
             color: {fg};
@@ -239,14 +353,23 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border-top-right-radius: 6px;
             border-bottom-right-radius: 6px;
         }}
+        QComboBoxPrivateContainer {{
+            background: transparent;
+            border: none;
+            padding: 0px;
+            margin: 0px;
+        }}
         QComboBox QAbstractItemView {{
-            background-color: {sec_bg};
+            background-color: {popup_solid};
             color: {fg};
-            selection-background-color: {selection_bg};
+            selection-background-color: {popup_sel};
             border: 1px solid {border};
-            border-radius: 6px;
+            border-radius: 8px;
             padding: 4px;
             outline: none;
+        }}
+        QComboBoxPrivateContainer[popupBlur="true"] QAbstractItemView {{
+            background-color: {popup_glass};
         }}
         QComboBox QAbstractItemView::item {{
             border-radius: 4px;
@@ -254,25 +377,56 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             min-height: 20px;
         }}
         QComboBox QAbstractItemView::item:hover {{
-            background-color: {hover_bg};
+            background-color: {popup_hover};
         }}
         QComboBox QAbstractItemView::item:selected {{
-            background-color: {selection_bg};
+            background-color: {popup_sel};
             color: {fg};
         }}
         QMenu {{
-            background-color: {sec_bg};
+            background-color: {popup_solid};
             color: {fg};
             border: 1px solid {border};
             border-radius: 8px;
             padding: 4px;
+        }}
+        QMenu[popupBlur="true"] {{
+            background-color: {popup_glass};
         }}
         QMenu::item {{
             border-radius: 4px;
             padding: 4px 16px;
         }}
         QMenu::item:selected {{
-            background-color: {selection_bg};
+            background-color: {popup_sel};
+            color: {fg};
+        }}
+        QMenu::separator {{
+            height: 1px;
+            background: {border};
+            margin: 4px 6px;
+        }}
+        QListWidget#popupList {{
+            background-color: {popup_solid};
+            color: {fg};
+            border: 1px solid {border};
+            border-radius: 8px;
+            padding: 3px;
+            outline: none;
+        }}
+        QListWidget#popupList[popupBlur="true"] {{
+            background-color: {popup_glass};
+        }}
+        QListWidget#popupList::item {{
+            border-radius: 4px;
+            padding: 3px 6px;
+            margin: 0px;
+        }}
+        QListWidget#popupList::item:hover {{
+            background-color: {popup_hover};
+        }}
+        QListWidget#popupList::item:selected {{
+            background-color: {popup_sel};
             color: {fg};
         }}
         QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {{
@@ -282,6 +436,41 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             border-radius: 6px;
             padding: 4px 8px;
             min-height: 20px;
+        }}
+        QComboBox::down-arrow {{
+            {down_rule}
+            width: 12px;
+            height: 12px;
+        }}
+        QSpinBox::up-button, QDoubleSpinBox::up-button {{
+            subcontrol-origin: border;
+            subcontrol-position: top right;
+            width: 20px;
+            border: none;
+            border-top-right-radius: 5px;
+            background: transparent;
+        }}
+        QSpinBox::down-button, QDoubleSpinBox::down-button {{
+            subcontrol-origin: border;
+            subcontrol-position: bottom right;
+            width: 20px;
+            border: none;
+            border-bottom-right-radius: 5px;
+            background: transparent;
+        }}
+        QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+        QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+            background-color: {hover_bg};
+        }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+            {up_rule}
+            width: 12px;
+            height: 12px;
+        }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+            {down_rule}
+            width: 12px;
+            height: 12px;
         }}
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
         QKeySequenceEdit:focus, QComboBox:focus {{
@@ -314,6 +503,36 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
         QCheckBox, QRadioButton {{
             color: {fg};
             background: transparent;
+            spacing: 8px;
+        }}
+        QCheckBox::indicator, QRadioButton::indicator {{
+            width: {_INDICATOR_PX}px;
+            height: {_INDICATOR_PX}px;
+            background-color: {box_bg};
+            border: 1px solid {box_edge};
+        }}
+        QCheckBox::indicator {{
+            border-radius: 4px;
+        }}
+        QRadioButton::indicator {{
+            border-radius: 9px;
+        }}
+        QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
+            border: 1px solid {accent};
+        }}
+        QCheckBox::indicator:checked {{
+            background-color: {accent};
+            border: 1px solid {accent};
+            {check_rule}
+        }}
+        QRadioButton::indicator:checked {{
+            background-color: {box_bg};
+            border: 1px solid {accent};
+            {dot_rule}
+        }}
+        QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+            border: 1px solid {border};
+            background-color: {with_alpha(sec_bg, 120)};
         }}
         QTabWidget::pane {{
             border: 1px solid {border};
@@ -335,9 +554,8 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
             background-color: {btn_hover_bg};
         }}
         QTabBar::tab:selected {{
-            background-color: {btn_checked_bg};
-            border-color: {accent};
-            color: {checked_fg};
+            background-color: {checked_bg};
+            border-color: {checked_border};
         }}
         QSlider::groove:horizontal {{
             height: 4px;
@@ -436,5 +654,17 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False) -> str:
         }}
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
             background: none;
+        }}
+            QScrollBar[reveal="off"]::handle:horizontal {{
+            background: transparent;
+        }}
+        QScrollBar[reveal="dim"]::handle:horizontal {{
+            background: {border_dim};
+        }}
+        QFrame#toolbarDivider {{
+            background-color: {divider};
+            border: none;
+            min-height: 1px;
+            max-height: 1px;
         }}
     """

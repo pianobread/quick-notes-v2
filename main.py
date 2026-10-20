@@ -10,7 +10,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from app.application import QuickNotesApp
 from app.startup import StartupAborted
 from storage.database import StorageError
-from utils.activation import ActivationServer, notify_running_instance
+from utils import build_info
+from utils.activation import ActivationServer, ask_running_instance
 from utils.diagnostics import log_startup_info
 from utils.instance_guard import InstanceGuard, InstanceGuardError
 from utils.logging_setup import configure_logging
@@ -64,7 +65,12 @@ def main() -> int:
 
     if not acquired:
         # Another instance owns this profile: bring it to the front and exit.
-        if notify_running_instance(profile):
+        answered, running = ask_running_instance(profile)
+        if answered:
+            note = build_info.mismatch_message(running)
+            if note:
+                logger.warning("The running copy is not this build: %s", running)
+                QMessageBox.warning(None, "Quick Notes", note)
             return 0
         info = guard.read_info()
         QMessageBox.warning(

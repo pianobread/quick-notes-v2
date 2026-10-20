@@ -173,3 +173,24 @@ def test_completion_popup_and_accept(make_widget):
     assert w.completion_rect() is not None
     QTest.keyClick(w, Qt.Key_Tab)
     assert w.latex() == r"\alpha"
+
+
+def test_long_equation_scrolls_sideways_and_follows_the_caret(make_widget, qapp):
+    w = make_widget("x+" * 80)
+    w.resize(160, 140)
+    qapp.processEvents()
+    bar = w.horizontal_scroll_bar()
+    assert bar.maximum() > 0 and bar.isVisible()          # it no longer runs off the edge
+    # the caret is at the end: scrolled there, and inside the visible width
+    r = w.caret_rect_px()
+    assert bar.value() > 0 and 0 <= r.right() <= w.width()
+    bar.setValue(0)
+    assert w.caret_rect_px().right() > w.width()          # scrolled back: the end is off-screen again
+    w.resize(4000, 140)
+    qapp.processEvents()
+    assert not bar.isVisible() and w.caret_rect_px().left() >= 0
+
+
+def test_short_equation_has_no_scroll_bar(make_widget):
+    w = make_widget("x")
+    assert not w.horizontal_scroll_bar().isVisible()

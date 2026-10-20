@@ -21,7 +21,6 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -88,8 +87,8 @@ class DataDialog(ThemedDialog):
     #: Emitted when a restore was queued and the app should close to apply it.
     quit_requested = Signal()
 
-    def __init__(self, app, current_note_id: Optional[int], parent=None, *, stays_on_top: bool = False):
-        super().__init__(parent, title="Quick Notes: Data, Trash and Backups", stays_on_top=stays_on_top)
+    def __init__(self, app, current_note_id: Optional[int], parent=None):
+        super().__init__(parent, title="Quick Notes: Data, Trash and Backups")
         self._app = app
         self._note_id = current_note_id
         self._jobs: List[_Job] = []
@@ -456,7 +455,7 @@ class DataDialog(ThemedDialog):
             item.setData(Qt.ItemDataRole.UserRole, b)
             lst.addItem(item)
         lst.setCurrentRow(0)
-        v.addWidget(lst, 1)
+        v.addWidget(lst)
         go = QPushButton("Download and restore...")
         v.addWidget(go)
 

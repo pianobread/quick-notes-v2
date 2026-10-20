@@ -9,6 +9,7 @@ from typing import List, Optional
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -151,15 +152,26 @@ class MainWindow(ThemedWindowMixin, QWidget):
 
         editor_container = QWidget()
         editor_layout = QVBoxLayout(editor_container)
-        editor_layout.setContentsMargins(4, 4, 4, 4)
-        editor_layout.setSpacing(2)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.setSpacing(0)
 
         self.editor = NoteEditor()
         self.editor.content_changed.connect(self._on_editor_changed)
         self.editor.equation_prefs_changed.connect(self.equation_prefs_changed)
         self.toolbar = EditorToolbar(self.editor)
+        self.toolbar.setContentsMargins(4, 3, 4, 3)
         editor_layout.addWidget(self.toolbar)
-        editor_layout.addWidget(self.editor)
+        # a thin line, edge to edge, between the controls and the text
+        self._toolbar_divider = QFrame()
+        self._toolbar_divider.setObjectName("toolbarDivider")     # coloured by ui/theme.py
+        self._toolbar_divider.setFixedHeight(1)
+        editor_layout.addWidget(self._toolbar_divider)
+        editor_holder = QWidget()
+        holder_layout = QVBoxLayout(editor_holder)
+        holder_layout.setContentsMargins(4, 4, 4, 4)
+        holder_layout.setSpacing(0)
+        holder_layout.addWidget(self.editor)
+        editor_layout.addWidget(editor_holder, 1)
         self._splitter.addWidget(editor_container)
         self._splitter.setStretchFactor(0, 0)
         self._splitter.setStretchFactor(1, 1)

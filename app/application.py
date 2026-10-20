@@ -617,7 +617,8 @@ class QuickNotesApp:
     def open_data_dialog(self) -> None:
         self.window.flush_pending_edits()
         current = self.note_manager.current_note
-        dialog = DataDialog(self, current.id if current else None, self.window, stays_on_top=True)
+        dialog = DataDialog(self, current.id if current else None, self.window)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         dialog.data_changed.connect(self._refresh_note_list)
         dialog.note_reloaded.connect(self._reload_current_note)
         dialog.quit_requested.connect(self.quit)

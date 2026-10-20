@@ -10,4 +10,3 @@ native/ratex_bridge/target/
 # Rust build output and backup copies
 target/
 *.dll.bak
-.pytest_cache/*

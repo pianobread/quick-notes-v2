@@ -20,6 +20,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QAbstractItemView, QLineEdit, QListWidget
 
 from equations import latex_editing as editing
+from ui.popup_surface import mark_popup
 
 _VISIBLE_ROWS = 8
 
@@ -34,6 +35,8 @@ class LatexLineEdit(QLineEdit):
         # into the line edit while the list is open.
         self._popup = QListWidget(self)
         self._popup.setWindowFlags(Qt.WindowType.ToolTip)
+        self._popup.setObjectName("popupList")      # styled by ui/theme.py
+        mark_popup(self._popup)                      # Acrylic or opaque, never black
         self._popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._popup.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._popup.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

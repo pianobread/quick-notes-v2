@@ -31,6 +31,11 @@ class TrayIcon(QSystemTrayIcon):
         quit_action = menu.addAction("Quit Quick Notes")
         quit_action.triggered.connect(self.quit_requested)
 
+        # The tray menu has no parent window, so it takes the app look from the manager.
+        from ui.appearance import appearance_manager
+        menu.setStyleSheet(appearance_manager().current.stylesheet)
+        appearance_manager().changed.connect(lambda a, m=menu: m.setStyleSheet(a.stylesheet))
+        self._menu = menu
         self.setContextMenu(menu)
         self.activated.connect(self._on_activated)
 

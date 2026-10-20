@@ -16,12 +16,14 @@ The size used for the mapping is the SVG *viewBox* size
 from __future__ import annotations
 
 import logging
+import math
 from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QKeyEvent, QPainter,
                            QPen, QInputMethodEvent)
-from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QSizePolicy, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem, QScrollBar, QSizePolicy,
+                               QWidget)
 
 from .. import renderer
 from . import catalog, favorites as favorites_mod, matrix as matrix_mod
@@ -43,6 +45,15 @@ def default_layout_provider(latex: str):
                                   font_size=REFERENCE_EM, padding=_REFERENCE_PADDING)
 
 
+def _mark_popup(widget) -> None:
+    """Pop-up surface (ui/popup_surface.py); the equation package also runs without the UI."""
+    try:
+        from ui.popup_surface import mark_popup
+    except Exception:  # noqa: BLE001
+        return
+    mark_popup(widget)
+
+
 class _CompletionPopup(QListWidget):
     """The list that opens under the caret while a ``\\command`` is being typed.
 
@@ -54,6 +65,8 @@ class _CompletionPopup(QListWidget):
     def __init__(self, owner: QWidget):
         super().__init__(owner)
         self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setObjectName("popupList")             # styled by ui/theme.py
+        _mark_popup(self)                            # Acrylic or opaque, never black
         self.setFocusPolicy(Qt.NoFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -73,6 +86,13 @@ class WysiwygEquationEditor(QWidget):
                  layout_provider: Optional[LayoutProvider] = None,
                  font_point_size: float = 20.0):
         super().__init__(parent)
+        # A long equation scrolls sideways instead of running off the edge: ``_scroll_x`` shifts
+        # everything (drawing, caret, mouse mapping all go through ``_draw_origin``).
+        self._scroll_x = 0.0
+        self._hbar = QScrollBar(Qt.Horizontal, self)
+        self._hbar.setFocusPolicy(Qt.NoFocus)
+        self._hbar.valueChanged.connect(self._on_hscroll)
+        self._hbar.hide()
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_InputMethodEnabled, True)
         self.setCursor(Qt.IBeamCursor)
@@ -201,12 +221,16 @@ class WysiwygEquationEditor(QWidget):
         s = self._scale()
         if vec is None:
             return 40.0, self.em_px() * 1.3
-        return vec.width * s, vec.height * s
+        w = vec.width * s
+        doc = self._model.doc
+        if doc is not None:       # the caret is placed from the layout: never let it fall outside
+            w = max(w, doc.width * self.em_px() + 2 * _REFERENCE_PADDING * s)
+        return w, vec.height * s
 
     def _draw_origin(self) -> QPointF:
         w, h = self._content_size()
         y = max(_MARGIN, (self.height() - h) / 2.0)
-        return QPointF(_MARGIN, y)
+        return QPointF(_MARGIN - self._scroll_x, y)
 
     def _em_origin(self) -> Tuple[float, float]:
         o = self._draw_origin()
@@ -245,6 +269,62 @@ class WysiwygEquationEditor(QWidget):
     def minimumSizeHint(self) -> QSize:
         return QSize(60, int(_MIN_HEIGHT))
 
+    # ------------------------------------------------------------ scrolling
+    def horizontal_scroll_bar(self) -> QScrollBar:
+        return self._hbar
+
+    def _update_scroll_range(self) -> None:
+        total = self._content_size()[0] + 2 * _MARGIN
+        view = max(1, self.width())
+        top = max(0, int(math.ceil(total - view)))
+        bar = self._hbar
+        bar.blockSignals(True)
+        bar.setRange(0, top)
+        bar.setPageStep(view)
+        bar.setSingleStep(32)
+        bar.setValue(min(bar.value(), top))
+        bar.blockSignals(False)
+        self._scroll_x = float(bar.value())
+        bar.setGeometry(4, self.height() - 11, max(10, self.width() - 8), 9)
+        bar.setVisible(top > 0)
+        bar.raise_()
+
+    def _on_hscroll(self, value: int) -> None:
+        self._scroll_x = float(value)
+        self.update()
+        self._reposition_popup()
+
+    def _ensure_caret_visible(self) -> None:
+        r = self.caret_rect_px()
+        if r is None or not self._hbar.isVisible():
+            return
+        edge = self.width() - _MARGIN - 2
+        if r.right() > edge:
+            self._hbar.setValue(self._hbar.value() + int(math.ceil(r.right() - edge)))
+        elif r.left() < _MARGIN:
+            self._hbar.setValue(self._hbar.value() - int(math.ceil(_MARGIN - r.left())))
+
+    def _reposition_popup(self) -> None:
+        pop = self._popup
+        if pop is not None and pop.isVisible():
+            rect = self.completion_rect()
+            if rect is not None:
+                pop.move(self.mapToGlobal(QPoint(int(rect.left()), int(rect.top()))))
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._update_scroll_range()
+        self._ensure_caret_visible()
+
+    def wheelEvent(self, e) -> None:  # noqa: N802
+        if self._hbar.isVisible():
+            d = e.angleDelta()
+            step = d.x() or d.y()
+            self._hbar.setValue(self._hbar.value() - int(step / 120 * 60))
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
     # ------------------------------------------------------- model callbacks
     def _on_model_changed(self) -> None:
         m = self._model
@@ -260,6 +340,8 @@ class WysiwygEquationEditor(QWidget):
         if self.hasFocus():
             self._blink.start()
         self.updateGeometry()
+        self._update_scroll_range()
+        self._ensure_caret_visible()
         self.update()
         self._refresh_popup()
         self.caretMoved.emit()

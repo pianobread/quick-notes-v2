@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import getpass
 import hashlib
+import json
 import logging
-from typing import Callable, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+from utils import build_info
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,8 @@ class ActivationServer(QObject):
                     self._on_show()
                 except Exception:  # noqa: BLE001
                     logger.exception("Could not show the window on request")
-            sock.write(b"ok")
+            # "ok" + which build this is (a build from before this existed answers just "ok")
+            sock.write(b"ok " + json.dumps(build_info.current()).encode("utf-8"))
             sock.flush()
             sock.disconnectFromServer()
 
@@ -72,19 +76,35 @@ class ActivationServer(QObject):
         sock.disconnected.connect(sock.deleteLater)
 
 
-def notify_running_instance(profile: str, timeout_ms: int = 3000) -> bool:
-    """Ask the running instance to show itself. True only if it answered."""
+def ask_running_instance(profile: str, timeout_ms: int = 3000) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Ask the running instance to show itself. Returns ``(answered, build_info)``;
+    ``build_info`` is None when it answered without saying which build it is (an older build)."""
     sock = QLocalSocket()
     sock.connectToServer(activation_name(profile))
     if not sock.waitForConnected(timeout_ms):
-        return False
+        return False, None
     sock.write(b"show\n")
     sock.flush()
     # waitForBytesWritten() returns False when flush() already sent
     # everything, so it is not a failure signal; the reply is.
     sock.waitForBytesWritten(timeout_ms)
     if not sock.waitForReadyRead(timeout_ms):
-        return False
+        return False, None
     reply = bytes(sock.readAll()).strip()
     sock.disconnectFromServer()
-    return reply == b"ok"
+    if not reply.startswith(b"ok"):
+        return False, None
+    info: Optional[Dict[str, Any]] = None
+    rest = reply[2:].strip()
+    if rest:
+        try:
+            parsed = json.loads(rest.decode("utf-8"))
+            info = parsed if isinstance(parsed, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            info = None
+    return True, info
+
+
+def notify_running_instance(profile: str, timeout_ms: int = 3000) -> bool:
+    """Ask the running instance to show itself. True only if it answered."""
+    return ask_running_instance(profile, timeout_ms)[0]
