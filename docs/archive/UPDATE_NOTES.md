@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** cumulative update notes (19 Oct); see project/history.md.
+
 # Update notes (cumulative: Acrylic/Mica + equation window)
 
 Copy these files over the project (same paths). `utils/win_compositor.py` is replaced by

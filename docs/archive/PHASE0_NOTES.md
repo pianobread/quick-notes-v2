@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** Phase 0 storage safety (16 Oct); current behaviour is in detailed/storage.md.
+
 # Phase 0 storage safety changes
 
 Copy these files over the same paths in `quick_notes` (they keep your Windows line endings).

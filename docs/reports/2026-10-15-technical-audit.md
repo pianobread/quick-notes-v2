@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** snapshot of 15 Oct. Its ranked bugs are fixed. Since then SQLite uses the DELETE journal (not WAL), the show/hide hotkey is Ctrl+Alt+P, and the equation dialog is non-modal.
+
 # Quick Notes — Complete Technical Audit and Architecture Report
 
 **Audit Date:** October 15, 2026  

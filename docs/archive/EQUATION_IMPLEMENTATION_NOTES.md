@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** equation rewrite notes (14 Oct); names ui/advanced_equation_dialog.py, which no longer exists, and says PDF export is not wired in (it is); see detailed/equations.md.
+
 # Equation system rewrite -- implementation notes
 
 This implements the equation architecture plan: a basic editor and an

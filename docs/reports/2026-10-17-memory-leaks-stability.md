@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** snapshot of 17 Oct. Its findings are fixed except those in project/open-issues.md; see the table in project/history.md. Measured numbers remain a useful baseline.
+
 # Notes App — Memory, Leaks & Stability Report
 
 Oct 17, 2026 · @y

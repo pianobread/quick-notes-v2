@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** Phase 2 and off-site backup (17 Oct); current behaviour is in detailed/storage.md.
+
 # Phase 2 + off-site backup: what changed
 
 **Trash.** Deleting a note moves it to the Trash for 30 days (blank notes are

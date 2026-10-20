@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** Acrylic/Mica update (18 Oct); see detailed/ui.md section 4.
+
 # Acrylic / Mica update
 
 Copy these files over the project (same paths); `utils/win_compositor.py` is replaced by

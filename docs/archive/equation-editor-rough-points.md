@@ -1,3 +1,5 @@
+> **Archived note, not maintained:** wish list (18 Oct); every point is implemented and tested, see detailed/equations.md section 11.
+
 1- there is no placement that allows for deleting the base of a power the power ^ and the base overlap so trying to delete the base just makes the power no longer a power
 
 2- matrices pretty rough and aren't intuitive in terms of control 
