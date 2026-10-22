@@ -1,14 +1,14 @@
 # Quick Notes documentation
 
-Checked against the code on 20 Oct 2026 (build 6). Baseline: `QT_QPA_PLATFORM=offscreen python -m pytest -q` gives 592 passed, 137 skipped.
+Checked against the code on 21 Oct 2026 (build 6); PDF export and app shell docs added 21 Oct. Baseline: `QT_QPA_PLATFORM=offscreen python -m pytest -q` gives 592 passed, 137 skipped.
 
 ```
 docs/
   README.md             this index
   briefs/               one page per subsystem, read first
-    ui.md  storage.md  equations.md
+    ui.md  storage.md  equations.md  pdf-export.md  app-shell.md
   detailed/             the full reference for each subsystem
-    ui.md  storage.md  equations.md
+    ui.md  storage.md  equations.md  pdf-export.md  app-shell.md
   guides/               user and operator how-tos
     google-drive-setup.md  pdf-export.md
   reports/              dated measurements and audits (snapshots)
@@ -39,13 +39,15 @@ main.py -> app/application.py (QuickNotesApp)
 | Something looks wrong or black | `briefs/ui.md`, then `detailed/ui.md` |
 | Notes vanished, backups, Trash, database format | `briefs/storage.md`, then `detailed/storage.md` |
 | Equation will not render, visual editor, rebuild the DLL | `briefs/equations.md`, then `detailed/equations.md` |
-| Set up Google Drive backup, export to PDF | `guides/` |
+| PDF looks wrong, a note element is missing in the PDF, add an export option | `briefs/pdf-export.md`, then `detailed/pdf-export.md` |
+| Start-up, quit, second launch, settings file, hotkeys, tray, which note is open | `briefs/app-shell.md`, then `detailed/app-shell.md` |
+| Set up Google Drive backup, how a user exports to PDF | `guides/` |
 | What is still broken or unchecked | `project/open-issues.md` |
 | Why something was done, what is fixed | `project/history.md`, `reports/` |
 
 ## Not documented yet
 
-PDF export as a subsystem (only the guide exists), and the app shell: settings file, global hotkeys, single-instance guard, logging and diagnostics.
+Nothing at subsystem level. Smaller gaps: `dev_tools/notes-app-perf-kit/` (measurement harnesses; has its own README), `native/ratex_bridge/` build steps beyond the equations doc, and `demo/`.
 
 ## Cleaning the project root
 
