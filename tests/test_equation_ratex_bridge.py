@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -13,7 +14,7 @@ def test_default_dll_path_points_at_resources_native():
 
 def test_env_override_is_respected(monkeypatch):
     monkeypatch.setenv("QUICK_NOTES_RATEX_DLL", "/some/custom/path.dll")
-    assert str(default_dll_path()) == "/some/custom/path.dll"
+    assert default_dll_path() == Path("/some/custom/path.dll")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="this checks the non-Windows guard")

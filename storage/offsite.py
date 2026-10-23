@@ -147,7 +147,7 @@ class FolderProvider(Provider):
         tmp = self.folder / f".{name}.part"
         try:
             shutil.copyfile(local, tmp)
-            with open(tmp, "rb") as handle:
+            with open(tmp, "r+b") as handle:   # Windows: fsync needs a writable handle
                 os.fsync(handle.fileno())
             expected = meta.get("sha256") or _sha256(local)
             if _sha256(tmp) != expected:

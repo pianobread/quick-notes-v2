@@ -25,7 +25,7 @@ def test_default_layout_lives_in_the_user_profile_not_appdata(monkeypatch, tmp_p
     assert paths.get_settings_path() == profile / "config" / "settings.json"
     assert paths.get_log_path() == profile / "logs" / "quicknotes.log"
     assert paths.get_backups_dir() == profile / "backups"
-    assert "AppData" not in str(paths.get_database_path())
+    assert "AppData" not in paths.get_database_path().relative_to(tmp_path).parts
 
 
 def test_dev_profile_is_a_separate_store_with_its_own_lock(monkeypatch, tmp_path):

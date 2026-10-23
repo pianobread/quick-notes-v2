@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -205,8 +206,12 @@ def test_menus_and_marked_lists_become_translucent_pop_ups():
         menu.popup(win.mapToGlobal(win.rect().center()))
         QApplication.processEvents()
         assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        assert menu.windowFlags() & Qt.WindowType.NoDropShadowWindowHint
-        assert menu.property("popupBlur") == popup_surface.blur_available()
+        if sys.platform != "win32":   # the Windows plugin rewrites the flags of a shown pop-up
+            assert menu.windowFlags() & Qt.WindowType.NoDropShadowWindowHint
+        # Acrylic needs a real HWND; under the offscreen platform (even on Windows) it fails
+        # and the pop-up correctly falls back to opaque (popupBlur False).
+        real_windows = QApplication.platformName() == "windows"
+        assert menu.property("popupBlur") == (popup_surface.blur_available() and real_windows)
         lst = QListWidget(win)
         lst.setWindowFlags(Qt.WindowType.ToolTip)
         popup_surface.mark_popup(lst)
@@ -296,7 +301,8 @@ def test_latex_preview_scrolls_and_combo_boxes_follow_the_controls():
 
 def test_check_boxes_and_radio_buttons_have_visible_accent_indicators():
     from pathlib import Path
-    css = build_stylesheet(appearance().theme, transparent_surfaces=True)
+    # pin the accent: with none set, "system" mode uses the machine's Windows accent colour
+    css = build_stylesheet(appearance(accent_color="#4c9ffe").theme, transparent_surfaces=True)
     for sel in ("QCheckBox::indicator:checked", "QRadioButton::indicator:checked"):
         block = css[css.index(sel + " {"):].split("}")[0]
         assert "border: 1px solid #4c9ffe" in block

@@ -119,7 +119,8 @@ def test_old_windows_refuses_mica(win):
     assert not res.ok and "too old" in str(res)
 
 
-def test_everything_is_a_noop_off_windows():
+def test_everything_is_a_noop_off_windows(monkeypatch):
+    monkeypatch.setattr(wb, "is_windows", lambda: False)
     res = wb.apply(1, "acrylic", dark=True)
     assert not res.ok and res.steps == ["not on Windows"]
     wb.clear(1)
