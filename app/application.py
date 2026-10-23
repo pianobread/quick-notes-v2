@@ -550,7 +550,7 @@ class QuickNotesApp:
 
     def save_equation_prefs(self, prefs: dict) -> None:
         """Remember symbol-list favourites, the last editor mode and list visibility."""
-        mapping = {"favorites": "equation_favorites", "last_mode": "equation_last_mode",
+        mapping = {"favorites": "equation_favorites", "templates": "equation_templates", "last_mode": "equation_last_mode",
                    "palette_open": "equation_palette_open",
                    "dialog_size": "equation_dialog_size",
                    "dialog_size_compact": "equation_dialog_size_compact",

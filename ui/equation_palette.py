@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
-    QToolButton, QVBoxLayout, QWidget,
+    QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
 from equations.wysiwyg import catalog, favorites
@@ -34,6 +34,7 @@ CELL_W, CELL_H, GAP, PAD, HEADER_H = 40, 34, 2, 4, 24
 class FlowList(QWidget):
     activated = Signal(object)       # catalog.Entry
     changed = Signal()               # the (editable) list was modified
+    entryMenuRequested = Signal(object, QPoint)   # (catalog.Entry, global position) on right-click
 
     def __init__(self, items: List[Dict[str, str]], editable: bool, parent=None):
         super().__init__(parent)
@@ -225,8 +226,21 @@ class FlowList(QWidget):
             return
         super().keyPressEvent(e)
 
+    def event(self, e) -> bool:
+        if e.type() == QEvent.Type.ToolTip:
+            entry = self._entry(self._index_at(e.pos()))
+            if entry is None:
+                QToolTip.hideText()
+            else:
+                QToolTip.showText(e.globalPos(), f"{entry.label}\n{entry.id}", self)
+            return True
+        return super().event(e)
+
     def contextMenuEvent(self, e) -> None:  # noqa: N802
         if not self._editable:
+            entry = self._entry(self._index_at(e.pos()))
+            if entry is not None:
+                self.entryMenuRequested.emit(entry, e.globalPos())
             return
         i = self._index_at(e.pos())
         menu = QMenu(self)
@@ -396,12 +410,15 @@ class _SectionHeader(QWidget):
 class SymbolPalette(QWidget):
     insertRequested = Signal(object)     # catalog.Entry
     favoritesChanged = Signal(list)
+    templatesChanged = Signal(list)       # the user's templates: [{"name", "latex", "alias"}]
     sectionCollapsed = Signal(str, bool)   # ("fav" | "all", collapsed)
 
     def __init__(self, favorite_items=None, parent=None, fav_collapsed: bool = False,
-                 all_collapsed: bool = False):
+                 all_collapsed: bool = False, templates=None):
         super().__init__(parent)
         self.setMinimumWidth(190)
+        # The catalogue must know the templates before the favourites are validated against it.
+        self._templates: List[Dict[str, str]] = catalog.set_user_templates(templates)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
@@ -435,7 +452,10 @@ class SymbolPalette(QWidget):
         self._search.textChanged.connect(self._refilter)
         self._all = FlowList(catalog_items(), editable=False)
         self._all_scroll = self._scroll(self._all)
-        self._all_header = _SectionHeader("All symbols (drag into favorites)", all_collapsed)
+        add_tpl = QPushButton("+ Template")
+        add_tpl.setToolTip("Save your own piece of LaTeX; it shows up here and in the \\ list")
+        add_tpl.clicked.connect(self.add_template)
+        self._all_header = _SectionHeader("All symbols (drag into favorites)", all_collapsed, extras=(add_tpl,))
         self._all_pane = QWidget()
         al = QVBoxLayout(self._all_pane)
         al.setContentsMargins(0, 4, 0, 0)
@@ -451,6 +471,7 @@ class SymbolPalette(QWidget):
 
         for fl_ in (self._fav, self._all):
             fl_.activated.connect(self.insertRequested)
+            fl_.entryMenuRequested.connect(self._entry_menu)
         self._fav.changed.connect(lambda: self.favoritesChanged.emit(self._fav.items()))
         self._fav_header.toggled.connect(lambda c: self._on_section("fav", c))
         self._all_header.toggled.connect(lambda c: self._on_section("all", c))
@@ -505,6 +526,52 @@ class SymbolPalette(QWidget):
     def set_colors(self, fg, bg, accent, hover) -> None:
         for fl in (self._fav, self._all):
             fl.set_colors(fg, bg, accent, hover)
+
+    # ---- the user's templates -----------------------------------------------------------
+    def templates(self) -> List[Dict[str, str]]:
+        return [dict(t) for t in self._templates]
+
+    def set_templates(self, items, notify: bool = False) -> None:
+        """Make ``items`` the user's templates everywhere (``\\`` list, this list, favourites)."""
+        self._templates = catalog.set_user_templates(items)
+        fav = self._fav.items()
+        kept = favorites.normalize(fav)             # a deleted template leaves the favourites too
+        if kept != fav:
+            self._fav.set_items(kept)
+            self.favoritesChanged.emit(kept)
+        else:
+            self._fav.update()
+        self._refilter(self._search.text())
+        if notify:
+            self.templatesChanged.emit(self.templates())
+
+    def _item_for(self, entry) -> Optional[Dict[str, str]]:
+        for t in self._templates:
+            if catalog.template_entry(t).id == entry.id:
+                return t
+        return None
+
+    def add_template(self, initial: Optional[Dict[str, str]] = None) -> None:
+        from ui.equation_template_dialog import TemplateDialog
+        dlg = TemplateDialog(self, initial if isinstance(initial, dict) else None)
+        if dlg.exec() and dlg.result_item() is not None:
+            self.set_templates(self._templates + [dlg.result_item()], notify=True)
+
+    def _edit_template(self, item: Dict[str, str]) -> None:
+        from ui.equation_template_dialog import TemplateDialog
+        dlg = TemplateDialog(self, item)
+        if dlg.exec() and dlg.result_item() is not None:
+            self.set_templates([dlg.result_item() if t is item else t for t in self._templates], notify=True)
+
+    def _entry_menu(self, entry, pos) -> None:
+        item = self._item_for(entry)
+        if item is None:
+            return
+        menu = QMenu(self)
+        menu.addAction("Edit template...", lambda: self._edit_template(item))
+        menu.addAction("Delete template", lambda: self.set_templates(
+            [t for t in self._templates if t is not item], notify=True))
+        menu.exec(pos)
 
     def _refilter(self, text: str) -> None:
         self._all.set_items(catalog_items(text, favorites.ids(self._fav.items())))

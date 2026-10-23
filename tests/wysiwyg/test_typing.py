@@ -25,9 +25,38 @@ CASES = [
     ("sqrt",             list("sqrt"),                     r"\sqrt{}"),
     ("sqrt-content",     list("sqrt") + ["x"],             r"\sqrt{x}"),
     ("alpha",            list("\\alpha"),                  r"\alpha"),
-    ("two-spaces",       ["a", " ", " ", "b"],             r"a \;b"),
-    ("three-spaces",     ["a", " ", " ", " ", "b"],        r"a \;\;b"),
+    ("one-space",        ["a", " ", "b"],                  r"a\;b"),
+    ("two-spaces",       ["a", " ", " ", "b"],             r"a\;\;b"),
+    ("three-spaces",     ["a", " ", " ", " ", "b"],        r"a\;\;\;b"),
+    ("space-after-command", list("\\alpha") + [" ", "x"],   r"\alpha x"),
+    ("brace-open",       ["{"],                            r"\{"),
+    ("brace-pair",       ["{", "x", "}"],                  r"\{x\}"),
+    ("brace-after-backslash", ["\\", "{"],                  r"\{"),
+    ("brace-after-frac", list("\\frac") + ["{", "a"],       r"\frac{a}{}"),
 ]
+
+
+def test_space_inside_text_is_a_plain_space(real_provider):      # the fake layout has no text mode
+    m = make_model(real_provider, r"\text{ab}", 7)               # caret between a and b
+    type_seq(m, [" "])
+    assert m.text == r"\text{a b}" and not m.stale
+
+
+def test_brace_after_script_operator_opens_a_group(provider):
+    m = make_model(provider, "x^", 2)
+    type_seq(m, ["{", "2"])
+    assert m.text == "x^{2}" and not m.stale
+
+
+def test_brace_after_a_catalog_command_completes_its_slots(real_provider):   # fake: no \binom
+    m = type_seq(make_model(real_provider), list("\\binom") + ["{", "n"])
+    assert m.text == r"\binom{n}{}" and not m.stale
+
+
+def test_pasted_braces_stay_verbatim(provider):
+    m = make_model(provider)
+    m.insert_text("{x}", typed=False)
+    assert m.text == "{x}"
 
 
 @pytest.mark.parametrize("name,seq,expected", CASES, ids=[c[0] for c in CASES])

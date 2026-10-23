@@ -682,6 +682,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             dialog_size_compact=prefs.get("dialog_size_compact"),
             fav_collapsed=bool(prefs.get("fav_collapsed", False)),
             all_collapsed=bool(prefs.get("all_collapsed", False)),
+            templates=prefs.get("templates"),
         )
         # The insert position is remembered as a cursor: Qt keeps it correct while the
         # user keeps typing elsewhere in the note.

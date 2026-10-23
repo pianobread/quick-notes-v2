@@ -284,6 +284,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
             dialog_size_compact=settings.equation_dialog_size_compact,
             fav_collapsed=settings.equation_fav_collapsed,
             all_collapsed=settings.equation_all_collapsed,
+            templates=settings.equation_templates,
         )
         self.editor.set_accent_color(accent)
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)

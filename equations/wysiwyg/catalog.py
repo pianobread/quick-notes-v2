@@ -37,8 +37,11 @@ class Entry:
         return self.aliases[0] if self.aliases else ""
 
 
+TEMPLATES_CATEGORY = "My templates"
+CARET_MARK = "\u2038"            # where the caret goes in a template's LaTeX (‸)
+
 CATEGORIES = [
-    "Structures", "Calculus", "Matrices", "Greek", "Greek capitals", "Operators",
+    TEMPLATES_CATEGORY, "Structures", "Calculus", "Matrices", "Greek", "Greek capitals", "Operators",
     "Relations", "Arrows", "Sets & logic", "Functions", "Accents & fonts", "Misc",
 ]
 
@@ -146,8 +149,70 @@ _add(r"^\circ", "Degree", X, aliases=("deg", "degree", "circ"), preview=r"90^\ci
 _add(r"\,", "Thin space", X, preview=r"a\,b", aliases=("thin",))
 _add(r"\quad", "Wide space", X, preview=r"a\quad b", aliases=("quad",))
 
-ENTRIES: List[Entry] = list(_ENTRIES)
+_BUILTIN: List[Entry] = list(_ENTRIES)
+ENTRIES: List[Entry] = list(_BUILTIN)       # built-ins, then the user's templates (kept in place)
 BY_ID: Dict[str, Entry] = {e.id: e for e in ENTRIES}
+
+
+# --- the user's own templates ---------------------------------------------------------
+def template_alias(raw: str) -> str:
+    """A template's shortcut as it can be typed after a backslash: letters only."""
+    return "".join(ch for ch in (raw or "") if ch.isascii() and ch.isalpha())[:24]
+
+
+def clean_template(item: object) -> Optional[Dict[str, str]]:
+    """``{"name", "latex", "alias"}`` with everything trimmed, or None when unusable."""
+    if not isinstance(item, dict) or not isinstance(item.get("latex"), str):
+        return None
+    latex = item["latex"].replace("\r", " ").replace("\n", " ").strip()
+    if not latex.replace(CARET_MARK, "").strip():
+        return None
+    name = item.get("name") if isinstance(item.get("name"), str) else ""
+    alias = item.get("alias") if isinstance(item.get("alias"), str) else ""
+    return {"name": name.strip()[:60] or latex.replace(CARET_MARK, "")[:30],
+            "latex": latex[:2000], "alias": template_alias(alias)}
+
+
+def _template_caret(latex: str) -> Tuple[str, Optional[int]]:
+    """Split the caret mark off; without one the caret goes into the first empty ``{}``."""
+    if CARET_MARK in latex:
+        at = latex.index(CARET_MARK)
+        return latex.replace(CARET_MARK, ""), at
+    at = latex.find("{}")
+    return latex, (at + 1 if at >= 0 else None)
+
+
+def template_entry(item: Dict[str, str]) -> Entry:
+    latex, caret = _template_caret(item["latex"])
+    preview = latex.replace("{}", "{\\square}")
+    aliases = (item["alias"],) if item.get("alias") else ()
+    return Entry(latex, item["name"], TEMPLATES_CATEGORY, caret, preview, aliases)
+
+
+def set_user_templates(items: Optional[Sequence[object]]) -> List[Dict[str, str]]:
+    """Replace the user's templates; returns the cleaned list that was kept.
+
+    They join the ``\\`` list and the symbol list like any built-in. A template whose LaTeX is
+    already in the catalogue (or listed twice) is dropped, since the LaTeX is the entry's id."""
+    builtin_ids = {e.id for e in _BUILTIN}
+    kept, entries = [], []
+    for raw in items or ():
+        item = clean_template(raw)
+        if item is None:
+            continue
+        entry = template_entry(item)
+        if entry.id in builtin_ids or any(e.id == entry.id for e in entries):
+            continue
+        kept.append(item)
+        entries.append(entry)
+    ENTRIES[:] = entries + _BUILTIN
+    BY_ID.clear()
+    BY_ID.update({e.id: e for e in ENTRIES})
+    return kept
+
+
+def user_templates() -> List[Entry]:
+    return [e for e in ENTRIES if e.category == TEMPLATES_CATEGORY]
 
 
 def by_category() -> List[Tuple[str, List[Entry]]]:
@@ -180,7 +245,9 @@ def search(query: str, favorites: Sequence[str] = (), limit: int = 60, substring
         if not q:
             score = 0
         else:
-            names = [a.lower() for a in e.aliases] + [e.latex.lower().lstrip("\\")]
+            names = [a.lower() for a in e.aliases]
+            if e.category != TEMPLATES_CATEGORY:        # a template's LaTeX is not a command name
+                names.append(e.latex.lower().lstrip("\\"))
             words = e.label.lower().split()
             if any(n == q for n in names):
                 score = 0

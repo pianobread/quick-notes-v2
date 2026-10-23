@@ -24,7 +24,7 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple, Union
 
-from . import editing, matrix, symbols
+from . import catalog, editing, matrix, symbols
 from .editing import Edit, Move
 from .layout import LayoutDoc, parse_layout, remap_ranges
 from .structure import Position, Selection, Structure, build_structure, scan_line_breaks
@@ -485,10 +485,22 @@ class EditorModel:
         if not typed:
             return self._apply(editing.insert_plain(self.text, self.caret, s), "paste") or changed
         for ch in s:
+            if ch == " " and self._complete_template():
+                changed = True
+                continue
             res = editing.type_char(self.text, self.caret, ch, self._fresh())
             kind = "type" if ch.isalnum() else "typebreak"
             changed = self._apply(res, kind) or changed
         return changed
+
+    def _complete_template(self) -> bool:
+        """Space after ``\\name`` where ``name`` is one of the user's templates (the built-in
+        commands are completed by :func:`editing.type_char`)."""
+        pend = editing.pending_command(self.text, self.caret)
+        if pend is None or not pend[0] or symbols.is_valid_command(pend[0]) or symbols.completions(pend[0], 1):
+            return False
+        entry = next(iter(catalog.search(pend[0], (), limit=1, substring=False)), None)
+        return entry is not None and self.insert_snippet(entry.latex, entry.caret)
 
     def backspace(self) -> bool:
         if self.has_selection():

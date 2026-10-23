@@ -54,6 +54,8 @@ class Settings:
     equation_color: str = ""
     # Equation editor: symbol-list favourites (None = the defaults), last mode, list visible
     equation_favorites: Optional[List[Dict[str, str]]] = None
+    # The user's own LaTeX templates: [{"name", "latex", "alias"}] (see equations/wysiwyg/catalog.py)
+    equation_templates: List[Dict[str, str]] = dataclasses.field(default_factory=list)
     equation_last_mode: str = "visual"       # "visual" | "text"
     equation_palette_open: bool = True
     # Equation editor window: size with / without the symbol list, section collapse state
@@ -93,6 +95,7 @@ class Settings:
             pdf_margin_mm=min(max(float(self.pdf_margin_mm), 5.0), 50.0),
             pdf_page_numbers=bool(self.pdf_page_numbers),
             equation_favorites=_clean_favorites(self.equation_favorites),
+            equation_templates=_clean_templates(self.equation_templates),
             equation_last_mode=self.equation_last_mode if self.equation_last_mode in ("visual", "text") else "visual",
             equation_palette_open=bool(self.equation_palette_open),
             equation_dialog_size=_clean_size(self.equation_dialog_size),
@@ -127,6 +130,15 @@ def _clean_size(raw: Any) -> Optional[List[int]]:
     except (TypeError, ValueError):
         return None
     return [min(max(w, 320), 4000), min(max(h, 240), 4000)]
+
+
+def _clean_templates(raw: Any) -> List[Dict[str, str]]:
+    """Keep well-formed ``{"name", "latex", "alias"}`` templates (at most 200)."""
+    if not isinstance(raw, list):
+        return []
+    from equations.wysiwyg.catalog import clean_template
+    out = [t for t in (clean_template(item) for item in raw) if t is not None]
+    return out[:200]
 
 
 def _clean_favorites(raw: Any) -> Optional[List[Dict[str, str]]]:

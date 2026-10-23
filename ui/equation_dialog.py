@@ -146,6 +146,7 @@ class EquationDialog(ThemedDialog):
         dialog_size_compact=None,
         fav_collapsed: bool = False,
         all_collapsed: bool = False,
+        templates=None,
     ):
         super().__init__(parent, title="Insert Equation")
         self.setModal(False)
@@ -211,10 +212,11 @@ class EquationDialog(ThemedDialog):
         self._split.addWidget(left)
 
         self._palette = SymbolPalette(favorite_items, fav_collapsed=bool(fav_collapsed),
-                                      all_collapsed=bool(all_collapsed))
+                                      all_collapsed=bool(all_collapsed), templates=templates)
         self._palette.setVisible(bool(palette_open))
         self._palette.insertRequested.connect(self._insert_entry)
         self._palette.favoritesChanged.connect(self._on_favorites_changed)
+        self._palette.templatesChanged.connect(lambda items: self._emit_prefs(templates=items))
         self._palette.sectionCollapsed.connect(
             lambda which, c: self._emit_prefs(**{"fav_collapsed" if which == "fav" else "all_collapsed": c}))
         self._split.addWidget(self._palette)

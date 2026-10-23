@@ -19,5 +19,8 @@
 # environment; only needed manually if you are running Quick Notes
 # from source (see README.md).
 
-PySide6>=6.6,<7
+PySide6-Essentials==6.11.2
+
+# with the essentials versions there an approximate saving in venv size from 830.21 MB for the full pyside6 to 234.97 MB as for why 6.11.2 specifically 6.12 has a bug where window layer is wrong and opened windows and dialogs appear below the main window instead of on top
+
 typst>=0.14

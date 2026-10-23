@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from . import symbols
-from .structure import Item, Position, Slot, Structure
+from .structure import TEXT_WRAPPERS, Item, Position, Slot, Structure
 
 OPERATOR_CHARS = set("+-−=<>≤≥≠≈≡±∓×÷·∙∗⋅,;:∈∉⊂⊃⊆⊇→←⇒⇔∧∨")
 OPERATOR_COMMANDS = set(symbols.BINARY_OR_RELATION) | {"mid", "colon"}
@@ -248,6 +248,42 @@ def make_root_word(text: str, caret: int) -> Optional[Edit]:
 make_sqrt = make_root_word      # older name
 
 
+def _in_text_mode(st: Optional[Structure], caret: int) -> bool:
+    """True when the caret is inside ``\\text{..}`` and friends, where spaces are real."""
+    if st is None:
+        return False
+    owner = st.locate(caret).slot.owner
+    return owner is not None and getattr(owner.node, "node", None) in TEXT_WRAPPERS
+
+
+def type_brace(text: str, caret: int, ch: str) -> Edit:
+    """``{`` / ``}`` typed in the visual editor.
+
+    They mean the visible brace glyphs, so ``{`` is written ``\\{`` -- except where a
+    group is what is meant: right after a command that takes an argument (``\\frac`` +
+    ``{`` completes it with its slots) and after ``^`` / ``_`` (``x^`` + ``{`` is a group).
+    Typed right after a lone backslash it is already the escape, so it goes in as is.
+    """
+    pend = pending_command(text, caret)
+    if pend is not None:
+        name, start = pend
+        if not name:
+            return insert_plain(text, caret, ch)                  # \ + { is already \{
+        if ch == "{":
+            tpl = STRUCTURE_TEMPLATES.get(name)
+            if tpl is None:
+                from . import catalog
+                entry = next((e for e in catalog.ENTRIES
+                              if e.caret is not None and e.latex.startswith("\\" + name)
+                              and not e.latex[1 + len(name):2 + len(name)].isalpha()), None)
+                tpl = (entry.latex, entry.caret) if entry is not None else None
+            if tpl is not None:
+                return Edit(text[:start] + tpl[0] + text[caret:], start + tpl[1])
+    if ch == "{" and text[:caret].rstrip()[-1:] in ("^", "_"):
+        return Edit(text[:caret] + "{}" + text[caret:], caret + 1)
+    return insert_plain(text, caret, "\\" + ch)
+
+
 def type_char(text: str, caret: int, ch: str, st: Optional[Structure]) -> Result:
     """The rules applied when a single character is typed (no selection)."""
     if ch == " ":
@@ -259,10 +295,13 @@ def type_char(text: str, caret: int, ch: str, st: Optional[Structure]) -> Result
             if cands:
                 return complete_command(text, caret, cands[0][0])
             return insert_plain(text, caret, " ")
-        before = text[:caret]
-        if before[-1:].isspace() or before.endswith("\\;"):
-            return insert_plain(text, caret, "\\;")             # extra spaces become \;
-        return insert_plain(text, caret, " ")
+        if _in_text_mode(st, caret):
+            return insert_plain(text, caret, " ")               # \text{a b}: a real space
+        # LaTeX ignores a plain space in math, so a typed space would look like it was
+        # swallowed. Write it as a visible one; every further space adds another.
+        return insert_plain(text, caret, "\\;")
+    if ch in "{}":
+        return type_brace(text, caret, ch)
     if ch == "/":
         return make_fraction(text, caret, st)
     if ch in "^_":

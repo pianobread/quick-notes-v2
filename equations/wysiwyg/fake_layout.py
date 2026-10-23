@@ -183,6 +183,8 @@ class _Parser:
                 return {"type": "phantom", "arg": a, "src": (start, self.i)}
             if name in (";", ":", ",", "!", " ", "quad", "qquad"):
                 return {"type": "space", "name": name, "src": (start, self.i)}
+            if name in ("{", "}"):                      # the brace glyphs
+                return {"type": "char", "ch": name, "src": (start, self.i)}
             if name in SYMBOLS:
                 return {"type": "symbol", "name": name, "src": (start, self.i)}
             raise FakeLayoutError(f"Undefined control sequence: \\{name}")

@@ -120,6 +120,7 @@ ed.latexChanged.connect(print)   # also: caretMoved, editingFinished, cancelled,
 | `catalog.py` | Everything insertable from a list: `Entry(latex, label, category, caret, preview, aliases)`, `by_category()`, `search()` (favourites first). Feeds the symbol palette and the popup that opens on `\`. |
 | `symbols.py` | The `\alpha`-style table and structural words; `completions(prefix)`, `is_valid_command`. |
 | `favorites.py` | The user's ordered favourites + named separators (`[{"sep": "Greek"}, {"id": "\\alpha"}]`), `DEFAULT_FAVORITES`, `insert/move/remove`, `normalize` (unknown ids dropped so a catalogue change never breaks an old settings file). Saved in settings as `equation_favorites`. |
+| (templates) | The user's own LaTeX snippets `[{"name", "latex", "alias"}]` (settings: `equation_templates`; `‸` or the first `{}` marks the caret). `catalog.set_user_templates()` adds them to the catalogue under "My templates", so they appear in the `\` list (by alias or name; Space after `\alias` inserts) and in the All symbols list, and can be dragged into favourites. Created with "+ Template" in the symbol list, edited or deleted by right-click (`ui/equation_template_dialog.py`). |
 | `icons.py` (Qt) | Draws catalogue entries as icons. |
 | `fake_layout.py` | Pure-Python stand-in for the engine (a LaTeX subset, same JSON schema). Tests and `demo` only. |
 | `widget.py` (Qt) | The widget: painting, mouse, keyboard, completion popup, its own horizontal scroll bar (not a scroll area: `_scroll_x` shifts the draw origin). |
@@ -129,8 +130,10 @@ ed.latexChanged.connect(print)   # also: caretMoved, editingFinished, cancelled,
 1. `widget.keyPressEvent` -> `EditorModel.insert_text(ch, typed=True)` -> `editing.type_char`.
 2. Typing rewrites structure: `/` wraps the operand to the left (or the selection) into
    `\frac{operand}{}` with the caret in the denominator; `^` / `_` attach a script slot; `sqrt` and
-   `cbrt` typed as words become `\sqrt{}` / `\sqrt[3]{}`; `\alp` + Tab/Enter completes; extra
-   consecutive spaces become `\;`.
+   `cbrt` typed as words become `\sqrt{}` / `\sqrt[3]{}`; `\alp` + Tab/Enter completes. A typed
+   space is written `\;` so it shows at once (plain space only inside `\text{}` and right after a
+   complete command, where it just ends the command). `{` / `}` type the brace glyphs `\{` / `\}`,
+   except after `^` / `_` (a group) and after a structure command such as `\frac` (its slots).
 3. The model lays out a **render text** in which every empty slot holds `\phantom{0}` (otherwise an
    empty `\frac{}{}` collapses to nothing and cannot be clicked). All source ranges are mapped back
    (`remap_ranges`), so everything above the model sees offsets into the real text.
@@ -157,7 +160,7 @@ LaTeX string and `editor_kind` (`"advanced"` for Visual, `"basic"` for LaTeX). I
 frameless and themed; only one open at a time (Ctrl+Shift+E again raises it); loading another note
 closes it without inserting. Sizes are remembered per symbol-list state. The symbol list (favourites
 with separators, collapsible; all symbols) works in both modes. Settings fields:
-`equation_font_size`, `equation_color`, `equation_favorites`, `equation_last_mode`,
+`equation_font_size`, `equation_color`, `equation_favorites`, `equation_templates`, `equation_last_mode`,
 `equation_palette_open`, `equation_dialog_size(_compact)`, `equation_fav_collapsed`,
 `equation_all_collapsed`, `latex_paste_mode`, `latex_copy_format`.
 
