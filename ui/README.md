@@ -28,6 +28,9 @@ each kind of surface gets that look.
 | `equation_dialog.py` | The equation editor window (Visual / LaTeX modes). |
 | `latex_line_edit.py` | The LaTeX-mode input with its autocomplete list. |
 | `equation_palette.py` | The symbol list of the equation editor. |
+| `equation_tools.py` | Controls shared by the equation window and the side panel: matrix size picker, matrix row/column and root-index buttons, the "invalid LaTeX" hint text. |
+| `equation_session.py` | In-place equation editing in the note (mixed into `NoteEditor`): the live equation, keys/mouse/IME routing, write-back, the hidden text caret, the "invalid LaTeX" tooltip. |
+| `equation_panel.py` | The side panel docked beside the note while an equation is live (symbols and tools); never takes keyboard focus. |
 | `equation_clipboard.py` | Copy/paste of equations (mixed into `NoteEditor`). |
 | `inline_images.py` | Paints pictures and rendered equations inside the editor. |
 | `tray.py` | Tray icon and menu. |

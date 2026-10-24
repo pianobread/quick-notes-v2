@@ -63,6 +63,12 @@ def fields() -> List[Field]:
               minimum=8, maximum=96, suffix=" pt", group="Look"),
         Field("equation_color", "Colour", "color", "Equations",
               "Empty follows the text colour.", group="Look"),
+        Field("equation_inline_editing", "Edit equations in the note", "bool", "Equations",
+              "Click an equation to edit it right where it is. Off: equations open in their own "
+              "window (right-click an equation, Edit in Window, always does).", group="Editing"),
+        Field("equation_palette_open", "Show the symbol panel", "bool", "Equations",
+              "A panel with symbols and matrix tools beside the note while an equation is being "
+              "edited. The equation window's Symbols button is the same setting.", group="Editing"),
         Field("latex_paste_mode", "When pasting LaTeX", "choice", "Equations",
               "Automatic converts $...$, \\[...\\], \\begin{equation} ... as you paste (Ctrl+Z undoes it; "
               "Ctrl+Shift+V pastes plain text). Ask pastes the text and offers to convert it.",

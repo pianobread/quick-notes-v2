@@ -11,8 +11,8 @@ How it fits together
   canvas's size so the text around it reflows.  Nothing else changes: the other equations
   stay cached SVGs and no canvas exists for them.
 * The note editor keeps keyboard focus the whole time.  While an equation is live it hands
-  keys, mouse positions and input-method text to the canvas first, hides its own text caret,
-  and runs no second widget, so there is nothing to keep in step.
+  keys, mouse positions and input-method text to the canvas first, hides its own text caret
+  (see ``_live_hide_text_caret``), and runs no second widget, so there is nothing to keep in step.
 * The note's document only changes when the edit is **written back**: on leaving the
   equation, and (keeping it live) whenever the note is saved (``to_html``).  Every write of
   one session is merged into one undo step, so Ctrl+Z in the note undoes the whole edit.
@@ -28,12 +28,14 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QTextCharFormat, QTextCursor
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QFocusEvent, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QTextEdit, QToolTip
 
 from equations import model as equation_model
 from equations import renderer
 from equations.wysiwyg.canvas import EquationCanvas
+from ui.equation_tools import INVALID_LATEX_HINT
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +55,10 @@ class LiveEquationMixin:
         self._live_joined = False              # the session already made an undo step
         self._live_committing = False
         self._live_new_pristine = False        # inserted empty, nothing written yet: cancelling = undo
-        self._live_saved_cursor_width = self.cursorWidth()
         self.verticalScrollBar().valueChanged.connect(self._live_reposition_popup)
         self.horizontalScrollBar().valueChanged.connect(self._live_reposition_popup)
+        self._live_check_pending = False
+        self.document().contentsChange.connect(self._live_document_changed)
 
     # -- public API -----------------------------------------------------------
 
@@ -124,10 +127,10 @@ class LiveEquationMixin:
         cursor = QTextCursor(document)
         cursor.setPosition(position)
         self.setTextCursor(cursor)
-        self._live_saved_cursor_width = self.cursorWidth()
-        self.setCursorWidth(0)                           # the equation draws the only caret
+        self._live_hide_text_caret()                     # the equation draws the only caret
         self.viewport().repaint()                        # paint once so its rectangle is known
         self._live_place_caret(point, caret)
+        self.equation_session_changed.emit(True)
         return True
 
     def end_equation_edit(self, commit: bool = True, cursor: Optional[str] = None) -> None:
@@ -158,7 +161,8 @@ class LiveEquationMixin:
                 pass
         canvas.set_focused(False)                        # also closes the \ list
         canvas.deleteLater()
-        self.setCursorWidth(self._live_saved_cursor_width)
+        self._live_show_text_caret()
+        self.equation_session_changed.emit(False)
         if discard_new and position is not None:
             self._discard_new_equation(position)
             cursor = None
@@ -171,6 +175,25 @@ class LiveEquationMixin:
             if self.currentCharFormat().isImageFormat():  # text typed next must not become an image
                 self.setCurrentCharFormat(QTextCharFormat())
         self.viewport().update()
+
+    # -- the note's own text caret ------------------------------------------------
+
+    def _live_hide_text_caret(self) -> None:
+        """Stop the note drawing its own caret while the equation draws one.
+
+        ``setCursorWidth(0)`` is not enough: with a fractional display scale (125 %, 150 %, usual
+        on Windows) Qt draws a caret of width 0 as a one-pixel hairline, and two carets blink
+        side by side.  Qt's text control draws its caret only while it believes the widget has
+        focus, so it is told it has none -- the widget itself keeps the keyboard, which is what
+        the equation needs.  Real focus changes tell it again (``focusInEvent``), hence the
+        re-check there.
+        """
+        QTextEdit.focusOutEvent(self, QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.PopupFocusReason))
+
+    def _live_show_text_caret(self) -> None:
+        """The session is over: the note's caret comes back (if the note has the keyboard)."""
+        if self.hasFocus():
+            QTextEdit.focusInEvent(self, QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.OtherFocusReason))
 
     def _discard_new_equation(self, position: int) -> None:
         """A new equation left empty: take back its insertion (restoring any text it replaced)."""
@@ -185,6 +208,27 @@ class LiveEquationMixin:
         cursor.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
         self.content_changed.emit()
+
+    def edit_live_equation_in_window(self) -> None:
+        """Hand the equation being edited to the equation window (long, many-line work).
+
+        What was typed so far is written into the note first; the window then edits that
+        equation and replaces it when it is accepted -- exactly as "Edit in Window..." does
+        for a resting one.
+        """
+        position = self.live_equation_position()
+        if self._live_canvas is None or position is None:
+            return
+        self.end_equation_edit()
+        fmt = self._image_handler.equation_format_at(self.document(), position)
+        resource = equation_model.decode_equation_uri(fmt.name()) if fmt is not None else None
+        if resource is None:                              # it was empty and is gone: a fresh window
+            self.open_equation_dialog()
+            return
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(position)
+        cursor.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
+        self._open_equation_editor_for(resource, cursor)
 
     def flush_live_equation(self) -> None:
         """Write the edit so far into the note, keeping the equation live (saving, hiding)."""
@@ -269,6 +313,26 @@ class LiveEquationMixin:
             self._live_joined = True          # what is typed joins the insertion: one undo step
             self._live_new_pristine = True    # leaving it empty takes the insertion back
 
+    # -- the note changing under the live equation -------------------------------
+
+    def _live_document_changed(self, _position: int, _removed: int, _added: int) -> None:
+        """Something other than our own write-back changed the note (undo, clear, a load).
+
+        While an equation is live the note itself does not change (the edit lives in the canvas
+        until it is written back), so any change here may have taken the equation away.  Check
+        once the change is complete -- never inside it, Qt is still busy with the document.
+        """
+        if self._live_canvas is None or self._live_committing or self._live_check_pending:
+            return
+        self._live_check_pending = True
+        QTimer.singleShot(0, self._live_check_still_there)
+
+    def _live_check_still_there(self) -> None:
+        self._live_check_pending = False
+        position = self.live_equation_position()
+        if self._live_canvas is not None and (position is None or not self._object_at(position)):
+            self.end_equation_edit(commit=False)       # nothing left to write to: just let go
+
     # -- canvas signals -------------------------------------------------------
 
     def _live_latex_changed(self, _latex: str) -> None:
@@ -308,6 +372,14 @@ class LiveEquationMixin:
     def _live_reposition_popup(self, _value: int = 0) -> None:
         if self._live_canvas is not None:
             self._live_canvas.reposition_popup()
+
+    def _live_tooltip(self, event) -> bool:
+        """Hovering the live equation while its LaTeX is not valid yet: say why it shows the old picture."""
+        canvas = self._live_canvas
+        if canvas is None or not canvas.model.stale or not self._live_contains(event.pos()):
+            return False
+        QToolTip.showText(event.globalPos(), INVALID_LATEX_HINT, self.viewport())
+        return True
 
     def _live_contains(self, point) -> bool:
         """Is this viewport position on the live equation?"""
@@ -484,6 +556,7 @@ class LiveEquationMixin:
 
     def _live_focus_in(self) -> None:
         if self._live_canvas is not None:
+            self._live_hide_text_caret()         # Qt just told its text control it has focus again
             self._live_canvas.set_focused(True)
 
     def _live_focus_out(self, reason) -> None:

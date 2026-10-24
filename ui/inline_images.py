@@ -102,6 +102,7 @@ class InlineImageHandler(QPyTextObject):
         self._active_cursor: Optional[QTextCursor] = None   # sits before the object; Qt keeps it correct
         self._active_canvas = None
         self._active_rect = QRectF()                        # where the object was last painted
+        self._accent = QColor("#4c9ffe")                    # the outline drawn around the live equation
 
     # -- the live equation ------------------------------------------------------
 
@@ -129,6 +130,13 @@ class InlineImageHandler(QPyTextObject):
         canvas.contentChanged.connect(self._on_active_content)
         canvas.repaintRequested.connect(self._on_active_repaint)
         self._relayout_active()
+
+    def set_accent(self, color) -> None:
+        """The colour of the outline that marks the equation being edited."""
+        accent = QColor(color)
+        if accent.isValid() and accent != self._accent:
+            self._accent = accent
+            self.activeRepaint.emit(self.active_dirty_rect())
 
     def _style_active(self, canvas) -> None:
         """The live equation looks like the resting one: the note's equation colour."""
@@ -211,6 +219,13 @@ class InlineImageHandler(QPyTextObject):
 
     @staticmethod
     def equation_format_at(doc: QTextDocument, position: int) -> Optional[QTextImageFormat]:
+        """The equation whose object character sits at ``position``, or None.
+
+        Any position is safe to ask about: one past the end of the note (or before its start) is
+        simply "no equation" -- Qt would print "setPosition: out of range" for it.
+        """
+        if position < 0 or position + 1 >= doc.characterCount():   # the last "character" is the end marker
+            return None
         cursor = QTextCursor(doc)
         cursor.setPosition(position)
         cursor.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
@@ -349,6 +364,13 @@ class InlineImageHandler(QPyTextObject):
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
         )
         canvas.paint(painter, rect, empty_box=True)
+        outline = QColor(self._accent)                # "this one is being edited": a thin accent outline
+        outline.setAlpha(150)
+        pen = QPen(outline)
+        pen.setWidthF(1.2)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 4.0, 4.0)
         if canvas.model.stale:                # invalid LaTeX while typing: the last good picture stays
             pen = QPen(QColor(220, 70, 70))
             pen.setWidthF(2.0)

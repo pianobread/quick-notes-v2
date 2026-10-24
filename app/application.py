@@ -161,6 +161,7 @@ class QuickNotesApp:
         self.window.equation_prefs_changed.connect(self.save_equation_prefs)
         self.window.geometry_committed.connect(self.save_window_geometry)
         self.window.editor.equation_dialog_opened.connect(self.windows.register)
+        self.window.equation_panel_created.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
         self.tray.new_note_requested.connect(self.create_new_note)

@@ -31,7 +31,7 @@ ed.set_latex("x^2");  ed.latex()
 `sqrt` -> `\sqrt{}` · `\alp` + Tab/Enter completes · extra consecutive spaces -> `\;` ·
 arrows walk the structure, Up/Down move between numerator/denominator, Home/End
 stay in the current slot · Backspace/Delete remove empty structures and unwrap
-others · invalid LaTeX never raises: the last good render stays, `stale` is set and
+others (never a dead key: at a script's base they act on what precedes the whole script; see `tests/wysiwyg/test_dead_keys.py`) · invalid LaTeX never raises: the last good render stays, `stale` is set and
 edits degrade to plain text until the text is valid again.
 
 ## Tests and demo

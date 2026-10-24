@@ -1,7 +1,7 @@
 # Inline equation editing: plan (v2, painted in the note, no overlay)
 
-Status (24 Oct 2026): steps 1-4 are built and tested; steps 5-7 (saving on hide/focus loss is already done as part of 3; remaining: side panel, polish, a Settings switch) are not.
-Delivered as one patch, `inline-equation-editing.patch`, against build 6. Apply from the project root with
+Status (25 Oct 2026): all seven steps are built and tested on Linux (774 tests pass without the engine, 1044 with it; the 2 known engine-bridge failures are unchanged). Windows hand check still to do (list at the end).
+Delivered as one patch, `inline-equation-editing.patch`, against build 6 (it contains everything, steps 1-7 and the three fixes below). Apply from the project root with
 `git apply --ignore-whitespace --whitespace=nowarn inline-equation-editing.patch` (it reverses with `-R`).
 
 | Step | State |
@@ -11,8 +11,14 @@ Delivered as one patch, `inline-equation-editing.patch`, against build 6. Apply 
 | 3 Session in the note editor (`ui/equation_session.py`): click in, keys/mouse/IME, write-back, one undo step, autosave | done |
 | 4 Arrow keys in and out (right-to-left aware), Up/Down, Ctrl+Shift+E in place, Ctrl+= / Ctrl+- while editing | done |
 | 5 Safety: flush on save / hide / focus loss / note switch | done (built into step 3) |
-| 6 Side panel for symbols and tools | not started |
-| 7 Polish: editing outline, invalid-LaTeX hint, a Settings switch for in-place editing, doc updates | not started |
+| 6 Side panel for symbols and tools (`ui/equation_panel.py`, shared controls in `ui/equation_tools.py`) | done |
+| 7 Polish: editing outline, invalid-LaTeX hint, a Settings switch for in-place editing, doc updates | done |
+
+### Fixed after the first Windows test (25 Oct 2026)
+
+1. **`QTextCursor::setPosition: Position 'N' out of range` on the console.** `InlineImageHandler.equation_format_at` asked Qt about the character after an equation that ends the note, which does not exist. It now answers "no" for any position outside the document; the session also ends quietly if the note changes under it. Tests: `tests/test_inline_equation_robustness.py` (they listen to Qt's own message stream and failed before the fix).
+2. **Two carets while editing.** The note's text caret was hidden with `setCursorWidth(0)`, but at fractional display scaling (125 %, 150 %) Qt draws a zero-width caret as a one-pixel hairline. The caret is now hidden by telling the text control it lost focus while the widget keeps the real focus. Tests: `tests/caret_ink.py` and `tests/test_inline_equation_caret.py` render at fractional scale and count caret pixels (they failed on the old mechanism).
+3. **Minus sign cannot be deleted** in `\Delta \;d \;= \;\sqrt{(x_{2}-x_{1})^{2}+...}`. An old bug, present in the original zip too, not a refactor regression: the caret after `-` is also "the start of the `x` in `x_{1}`", and Backspace ran "unwrap this script", which rewrote the text to itself. Backspace at the start of a script base now acts on what precedes the whole script; the same rule was fixed for matrix edges and brace-less groups, and Delete mirrors it. Tests: `tests/wysiwyg/test_dead_keys.py` (89 cases incl. the exact formula; a corpus-wide rule "every caret stop gets somewhere with Backspace and Delete").
 
 Written against build 6 of the code. Tested on Linux only; Windows needs a hand check (display scaling, IME, caret look). Replaces v1, which used a widget laid over the equation; that was dropped because an overlay has to be kept in step with the text by hand (scroll, reflow, resize) and splits focus between two owners.
 
@@ -80,11 +86,13 @@ A small themed panel docked against the note window (right side; left if there i
 
 Why a side panel rather than a toolbar or menu on the equation: the note window is small and an equation sits in the middle of text, so anything attached to it would cover text and jump as it grows; and the symbol list is large (search, drag to favourites), which needs real space. Keyboard users never need it, since `\` plus a name inserts anything.
 
-* Appears when an equation goes live (if the existing "symbols open" setting is on), disappears when the session ends; moving straight to another equation does not flicker it.
+* Appears when an equation goes live (if the "symbols open" setting is on; its ✕ turns that setting off, Settings → Equations → "Show the symbol panel" turns it on), disappears when the session ends; moving straight to another equation does not flicker it.
 * Never takes focus, so the note keeps the keyboard. Clicking a symbol inserts it into the live equation.
 * A normal `WindowGroup` member, so hiding the note hides it.
 * Built the first time it is needed, then reused.
 * Same favourites, templates and collapsed-state settings as today: nothing to migrate.
+
+As built: no search box in the panel (it would need the keyboard); the "All symbols" list narrows as `\name` is typed in the equation. Docks right of the note, left if there is no room; re-docks when the note moves or resizes; hides with the note (`WindowGroup`). Every control has no focus policy, and if the OS activates the panel anyway the keyboard is handed straight back to the note.
 
 ## What stays the same
 
@@ -115,6 +123,12 @@ Storage format (`equation://v2/...`), the RaTeX bridge and all Rust, PDF export,
 * Esc **keeps** the edit (undo reverts), unlike the popup where Esc cancels.
 * Single click edits; selecting a whole equation as an object is Shift+Arrow or the right-click menu.
 * The side panel is the home for symbols; the popup stays as an escape hatch, not removed.
+* Settings → Equations → "Edit equations in the note" (on by default) switches in-place editing off; equations then open in the window as before.
+* The editing outline is a thin rounded line in the accent colour; invalid LaTeX shows a tooltip over the equation ("This LaTeX is not valid yet; the last valid version is shown.") as well as the existing red underline.
+
+## Windows hand check
+
+Caret: only one caret visible while editing, at 100 %, 125 %, 150 % display scaling · panel docks right (and left near the screen edge), looks right with Acrylic, never takes the keyboard (click a symbol, keep typing) · IME text in an equation · Backspace/Delete around subscripts, exponents, matrices, `\sum` · "Edit in window..." · invalid LaTeX tooltip · outline colour follows the accent · Settings switches (in-place editing, symbol panel).
 
 ## Not in this plan
 

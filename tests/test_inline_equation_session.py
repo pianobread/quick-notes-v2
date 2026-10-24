@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from equations import model as equation_model
 from equations import renderer, resources
 from equations.wysiwyg.fake_layout import FakeLayout
+from tests.caret_ink import text_caret_comes_back, text_caret_painted
 from tests.equation_fakes import FakeRaTeXBridge
 from ui.editor import NoteEditor
 
@@ -110,7 +111,7 @@ def test_clicking_an_equation_makes_it_live(editor):
     assert editor.live_equation_active()
     assert editor.live_equation_position() == pos
     assert editor.live_equation_canvas().latex() == "a+b"
-    assert editor.cursorWidth() == 0                  # the note's own caret is hidden
+    assert not text_caret_painted(editor)  # the note's own caret is hidden
     assert not editor._image_handler.active_rect().isEmpty()
     assert editor.live_equation_canvas().is_focused()
 
@@ -119,7 +120,7 @@ def test_clicking_plain_text_does_not(editor):
     build(editor)
     click(editor, QPoint(8, 14))
     assert not editor.live_equation_active()
-    assert editor.cursorWidth() > 0
+    assert text_caret_comes_back(editor)
 
 
 def test_switched_off_means_the_old_behaviour(editor):
@@ -254,7 +255,7 @@ def test_escape_keeps_the_edit_and_puts_the_cursor_after_it(editor):
     assert not editor.live_equation_active()
     assert stored(editor, pos) == "a+b+c"
     assert editor.textCursor().position() == pos + 1
-    assert editor.cursorWidth() > 0                             # the note's caret is back
+    assert text_caret_comes_back(editor)  # the note's caret is back
     type_(editor, "X")                                          # typing carries on in the text
     assert editor.document().toPlainText().endswith("X after") or "X" in editor.document().toPlainText()
     assert editor.document().toPlainText().count("￼") == 1
@@ -429,7 +430,7 @@ def test_loading_another_note_drops_the_session_without_writing(editor):
     editor.set_html("<p>another note</p>")
     assert not editor.live_equation_active()
     assert editor.toPlainText() == "another note"
-    assert editor.cursorWidth() > 0
+    assert text_caret_comes_back(editor)
 
 
 def test_opening_the_window_ends_the_session_first(editor):

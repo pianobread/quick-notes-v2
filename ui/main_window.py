@@ -23,6 +23,7 @@ from app.settings import Settings, resolve_theme
 from models.note import Note
 from ui.editor import NoteEditor
 from ui.editor_toolbar import EditorToolbar
+from ui.equation_panel import EquationPanelController
 from ui.note_list import NoteListPanel
 from ui.appearance import Appearance, appearance_manager
 from ui.theme import detect_dark_system
@@ -68,6 +69,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
     content_edited = Signal(str)  # emits current HTML after a debounce
     equation_prefs_changed = Signal(dict)  # symbol favourites / last mode / list visibility
     geometry_committed = Signal(int, int, int, int)  # width, height, x, y after the user resized / moved it
+    equation_panel_created = Signal(object)  # the side panel, built on first use (so a window group can track it)
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -158,6 +160,9 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.editor = NoteEditor()
         self.editor.content_changed.connect(self._on_editor_changed)
         self.editor.equation_prefs_changed.connect(self.equation_prefs_changed)
+        # The symbol / tools panel beside the window while an equation is edited in place.
+        self._equation_panel = EquationPanelController(self, self.editor)
+        self._equation_panel.panelCreated.connect(self.equation_panel_created)
         self.toolbar = EditorToolbar(self.editor)
         self.toolbar.setContentsMargins(4, 3, 4, 3)
         editor_layout.addWidget(self.toolbar)
@@ -197,6 +202,10 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.activateWindow()
         self.editor.setFocus()
         self.editor.moveCursor(QTextCursor.MoveOperation.End)
+
+    def equation_panel(self) -> EquationPanelController:
+        """The controller of the symbol / tools panel (``.panel`` is None until it was first needed)."""
+        return self._equation_panel
 
     def load_note_html(self, html: str) -> None:
         self.editor.set_html(html)
@@ -286,12 +295,14 @@ class MainWindow(ThemedWindowMixin, QWidget):
             all_collapsed=settings.equation_all_collapsed,
             templates=settings.equation_templates,
         )
+        self.editor.set_inline_equation_editing(settings.equation_inline_editing)
         self.editor.set_accent_color(accent)
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
 
         # Publish the look. Every themed window (this one, Settings, the equation editor,
         # the Data window...) follows it, see ui/appearance.py.
         appearance_manager().set(Appearance.from_settings(settings, is_dark_system))
+        self._equation_panel.refresh()          # "show the symbol panel" may have changed
 
         self._move_shortcuts["up"].setKey(QKeySequence(settings.shortcut_move_up))
         self._move_shortcuts["down"].setKey(QKeySequence(settings.shortcut_move_down))

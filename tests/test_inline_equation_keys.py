@@ -10,6 +10,7 @@ from PySide6.QtGui import QTextBlockFormat, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from tests.caret_ink import text_caret_comes_back, text_caret_painted
 from tests.test_inline_equation_session import (  # noqa: F401  (fixtures and helpers shared with step 3)
     build, centre_of, click, editor, fake_bridge, qt_app, stored, type_)
 
@@ -35,7 +36,7 @@ def test_right_arrow_before_an_equation_walks_in_at_its_start(editor):
     key(editor, Qt.Key_Right)
     assert editor.live_equation_active() and editor.live_equation_position() == pos
     assert editor.live_equation_canvas().model.caret == 0
-    assert editor.cursorWidth() == 0
+    assert not text_caret_painted(editor)
 
 
 def test_left_arrow_after_an_equation_walks_in_at_its_end(editor):
@@ -96,7 +97,7 @@ def test_right_arrow_off_the_end_leaves_to_the_text_after_it(editor):
         key(editor, Qt.Key_Right)
     assert not editor.live_equation_active()
     assert editor.textCursor().position() == pos + 1
-    assert editor.cursorWidth() > 0
+    assert text_caret_comes_back(editor)
     type_(editor, "X")
     assert editor.document().toPlainText() == "before ￼X after"
 
@@ -243,7 +244,7 @@ def test_an_empty_new_equation_leaves_no_trace(editor):
     assert not editor.live_equation_active()
     assert editor.document().toPlainText() == "sum is "
     assert not editor.document().isUndoAvailable()          # not even an undo step
-    assert editor.cursorWidth() > 0
+    assert text_caret_comes_back(editor)
 
 
 def test_a_new_equation_cleared_again_leaves_no_trace_either(editor):

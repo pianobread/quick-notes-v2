@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QKeyEvent, QTextCursor
+from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter, QPainterPath, QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from equations import renderer, resources
@@ -97,6 +97,29 @@ def viewport_image(editor):
     return editor.viewport().grab().toImage()
 
 
+def without_outline(editor, image):
+    """``image`` with the thin accent outline of the live equation (its slot's edge) blanked.
+
+    The outline is the one thing that is *meant* to differ between a resting equation and
+    the live one; everything else must be pixel for pixel the same.
+    """
+    handler = editor._image_handler
+    rect = handler.active_rect().translated(-editor.horizontalScrollBar().value(),
+                                            -editor.verticalScrollBar().value())
+    assert not rect.isEmpty()
+    ring = QPainterPath()
+    ring.addRect(rect.adjusted(-3, -3, 3, 3))
+    inner = QPainterPath()
+    inner.addRect(rect.adjusted(3, 3, -3, -3))
+    out = QImage(image)
+    painter = QPainter(out)
+    try:
+        painter.fillPath(ring.subtracted(inner), QColor(255, 0, 255))
+    finally:
+        painter.end()
+    return out
+
+
 def max_pixel_difference(a, b):
     """Largest per-channel difference (0-255) between two same-sized images."""
     assert a.size() == b.size()
@@ -136,7 +159,7 @@ def test_going_live_changes_nothing_you_can_see(editor, latex):
     live = viewport_image(editor)
 
     assert cursor_x_after_equation(editor, pos) == resting_x     # same width: no jump in the text
-    assert live == resting                                       # same pixels
+    assert without_outline(editor, live) == without_outline(editor, resting)   # same pixels
 
 
 def test_the_painted_rectangle_is_the_reserved_slot(editor):
@@ -294,7 +317,8 @@ def test_it_stays_aligned_when_the_note_is_scrolled(editor, qt_app):
 
     canvas = new_canvas(editor, r"\frac{a}{b}")
     editor._image_handler.set_active(editor.document(), pos, canvas)
-    assert viewport_image(editor) == resting             # same pixels, scrolled
+    live = viewport_image(editor)
+    assert without_outline(editor, live) == without_outline(editor, resting)   # same pixels, scrolled
 
     rect = editor._image_handler.active_rect()
     top_in_viewport = rect.top() - editor.verticalScrollBar().value()
@@ -324,4 +348,4 @@ def test_going_live_changes_nothing_you_can_see_real_engine(editor, real_engine,
     assert cursor_x_after_equation(editor, pos) == resting_x
     # Qt rounds the slot to 1/64 px while the canvas draws at the exact size, so a few edge
     # pixels differ by a level or two; anything visible would be far larger than this.
-    assert max_pixel_difference(live, resting) <= 8
+    assert max_pixel_difference(without_outline(editor, live), without_outline(editor, resting)) <= 8

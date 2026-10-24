@@ -8,7 +8,7 @@ import base64
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QBuffer, QIODevice, QMimeData, QPoint, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QPoint, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -41,6 +41,7 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
 
     content_changed = Signal()
     equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
+    equation_session_changed = Signal(bool)  # an equation became live (True) / the live one was left (False)
     equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
 
     # Pictures are shown at most this wide (logical pixels)...
@@ -140,6 +141,7 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         if not color:
             return
         self._accent_color = color
+        self._image_handler.set_accent(color)
         self._refresh_link_colors()
 
     def _refresh_link_colors(self) -> None:
@@ -651,7 +653,13 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         self._equation_prefs = {"favorites": favorites, "last_mode": last_mode,
                                 "palette_open": palette_open, **extra}
 
-    def _on_equation_prefs(self, prefs: dict) -> None:
+    def equation_prefs(self) -> dict:
+        """The equation preferences as the editor holds them (favourites, templates, whether the
+        symbol list is open, ...); a copy."""
+        return dict(self._equation_prefs)
+
+    def update_equation_prefs(self, prefs: dict) -> None:
+        """Remember changed equation preferences and tell the application to save them."""
         self._equation_prefs.update(prefs)
         self.equation_prefs_changed.emit(dict(prefs))
 
@@ -693,7 +701,7 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
             mode=mode or prefs.get("last_mode") or "visual",
             favorite_items=prefs.get("favorites"),
             palette_open=bool(prefs.get("palette_open", True)),
-            prefs_changed=self._on_equation_prefs,
+            prefs_changed=self.update_equation_prefs,
             dialog_size=prefs.get("dialog_size"),
             dialog_size_compact=prefs.get("dialog_size_compact"),
             fav_collapsed=bool(prefs.get("fav_collapsed", False)),
@@ -890,6 +898,11 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
                 select_cursor.insertText(replacement)
                 return True
         return False
+
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip and self._live_tooltip(event):
+            return True
+        return super().viewportEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if not self._live_mouse_move(event):

@@ -58,6 +58,7 @@ class Settings:
     equation_templates: List[Dict[str, str]] = dataclasses.field(default_factory=list)
     equation_last_mode: str = "visual"       # "visual" | "text"
     equation_palette_open: bool = True
+    equation_inline_editing: bool = True     # click an equation to edit it where it sits (off: the window only)
     # Equation editor window: size with / without the symbol list, section collapse state
     equation_dialog_size: Optional[List[int]] = None          # [w, h] with the symbol list shown
     equation_dialog_size_compact: Optional[List[int]] = None  # [w, h] with it hidden
@@ -98,6 +99,7 @@ class Settings:
             equation_templates=_clean_templates(self.equation_templates),
             equation_last_mode=self.equation_last_mode if self.equation_last_mode in ("visual", "text") else "visual",
             equation_palette_open=bool(self.equation_palette_open),
+            equation_inline_editing=bool(self.equation_inline_editing),
             equation_dialog_size=_clean_size(self.equation_dialog_size),
             equation_dialog_size_compact=_clean_size(self.equation_dialog_size_compact),
             equation_fav_collapsed=bool(self.equation_fav_collapsed),

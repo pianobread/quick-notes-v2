@@ -14,12 +14,12 @@ LaTeX string -- RaTeX remains the only thing that turns LaTeX into pixels.
 from __future__ import annotations
 
 import logging
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
+    QApplication, QButtonGroup, QDialogButtonBox, QHBoxLayout, QLabel,
     QFrame, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
     QWidget, QWidgetAction,
 )
@@ -30,6 +30,7 @@ from equations.renderer import EquationRenderError
 from equations.resources import clear_preview_cache, render_equation_image
 from equations.wysiwyg import catalog, favorites, matrix
 from ui.equation_palette import SymbolPalette
+from ui.equation_tools import INVALID_LATEX_HINT, ContextTools, MatrixPickerButton
 from ui.latex_line_edit import LatexLineEdit
 from ui.theme import EDITOR_ALPHA
 from ui.themed_dialog import ThemedDialog
@@ -92,40 +93,6 @@ class _ElidedLabel(QLabel):
         super().setText(shown)
 
 
-class _GridPicker(QWidget):
-    """Hover a size, click to pick it: the 'insert matrix' grid."""
-
-    def __init__(self, on_pick: Callable[[int, int], None], rows: int = 6, cols: int = 6, parent=None,
-                 accent: str = "#4c9ffe"):
-        super().__init__(parent)
-        self._on_pick = on_pick
-        self._accent = accent
-        self._buttons: List[List[QPushButton]] = []
-        self._label = QLabel("Choose a size")
-        grid = QGridLayout()
-        grid.setSpacing(2)
-        for r in range(rows):
-            row = []
-            for c in range(cols):
-                b = QPushButton()
-                b.setFixedSize(22, 22)
-                b.setCheckable(False)
-                b.enterEvent = lambda _e, r=r, c=c: self._hover(r, c)       # type: ignore[assignment]
-                b.clicked.connect(lambda _=False, r=r, c=c: self._on_pick(r + 1, c + 1))
-                grid.addWidget(b, r, c)
-                row.append(b)
-            self._buttons.append(row)
-        lay = QVBoxLayout(self)
-        lay.addLayout(grid)
-        lay.addWidget(self._label)
-
-    def _hover(self, r: int, c: int) -> None:
-        self._label.setText(f"{r + 1} x {c + 1}")
-        for i, row in enumerate(self._buttons):
-            for j, b in enumerate(row):
-                b.setStyleSheet(f"background: {self._accent};" if i <= r and j <= c else "")
-
-
 class EquationDialog(ThemedDialog):
     """Non-modal equation editor. Use ``show()``; connect ``accepted`` / ``rejected``."""
 
@@ -183,12 +150,8 @@ class EquationDialog(ThemedDialog):
         self._btn_visual.clicked.connect(lambda: self.set_mode(VISUAL))
         self._btn_text.clicked.connect(lambda: self.set_mode(TEXT))
         top.addStretch(1)
-        self._matrix_btn = QToolButton()
-        self._matrix_btn.setText("Matrix \u25be")
-        self._matrix_btn.setToolTip("Insert a matrix of a chosen size")
-        self._matrix_btn.setStyleSheet("QToolButton::menu-indicator { image: none; } QToolButton { padding: 4px 10px; }")
-        self._matrix_btn.setPopupMode(QToolButton.InstantPopup)
-        self._matrix_btn.setMenu(self._build_matrix_menu())
+        self._matrix_btn = MatrixPickerButton(accent=self._theme.get("accent_color", "#4c9ffe"))
+        self._matrix_btn.picked.connect(lambda env, rows, cols: self._insert_matrix(rows, cols, env))
         top.addWidget(self._matrix_btn)
         self._palette_btn = QPushButton("Symbols")
         self._palette_btn.setCheckable(True)
@@ -268,32 +231,9 @@ class EquationDialog(ThemedDialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        self._context = QWidget()
-        cl = QHBoxLayout(self._context)
-        cl.setContentsMargins(0, 0, 0, 0)
-        self._matrix_bar = QWidget()
-        mb = QHBoxLayout(self._matrix_bar)
-        mb.setContentsMargins(0, 0, 0, 0)
-        mb.addWidget(QLabel("Matrix:"))
-        for text, op, tip in (("+ Row", "add_row_below", "Add a row below (Enter in the last row does too)"),
-                              ("+ Col", "add_col_right", "Add a column to the right"),
-                              ("- Row", "del_row", "Delete this row"),
-                              ("- Col", "del_col", "Delete this column")):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, op=op: self._matrix_op(op))
-            mb.addWidget(b)
-        self._env_combo = QComboBox()
-        for env, label in matrix.MATRIX_KINDS:
-            self._env_combo.addItem(label, env)
-        self._env_combo.activated.connect(lambda i: self._matrix_op("set_env", env=self._env_combo.itemData(i)))
-        mb.addWidget(self._env_combo)
-        cl.addWidget(self._matrix_bar)
-        self._root_btn = QPushButton("Add root index")
-        self._root_btn.clicked.connect(self._toggle_root_index)
-        cl.addWidget(self._root_btn)
-        cl.addStretch(1)
-        self._context.setVisible(False)
+        self._context = ContextTools()          # matrix rows / columns, root index: only where they apply
+        self._context.matrixOp.connect(lambda op, env: self._matrix_op(op, env=env))
+        self._context.rootIndexToggled.connect(self._toggle_root_index)
 
         if self._visual_available:
             from equations.wysiwyg import WysiwygEquationEditor
@@ -338,24 +278,11 @@ class EquationDialog(ThemedDialog):
         self._field.returnPressed.connect(self.accept)
         return page
 
-    def _build_matrix_menu(self) -> QMenu:
-        menu = QMenu(self)
-        holder = QWidget()
-        hl = QVBoxLayout(holder)
-        self._new_env = QComboBox()
-        for env, label in matrix.MATRIX_KINDS:
-            self._new_env.addItem(label, env)
-        hl.addWidget(self._new_env)
-        hl.addWidget(_GridPicker(self._insert_matrix, accent=self._theme.get('accent_color', '#4c9ffe')))
-        action = QWidgetAction(menu)
-        action.setDefaultWidget(holder)
-        menu.addAction(action)
-        return menu
-
     # ---- theme ----------------------------------------------------------------
     def _apply_theme(self) -> None:
         t = self._theme
         self._palette.set_colors(t["text_color"], t["background_color"], t["accent_color"], t["hover_bg"])
+        self._matrix_btn.set_accent(t["accent_color"])
         if self._editor is not None:
             fg = QColor(self._foreground)
             if fg.isValid():
@@ -468,7 +395,7 @@ class EquationDialog(ThemedDialog):
         if self._mode == VISUAL and self._editor is not None:
             m = self._editor.model
             if m.text.strip() and (m.stale or m.error is not None):
-                self._show_status("This LaTeX is not valid yet; the last valid version is shown.")
+                self._show_status(INVALID_LATEX_HINT)
             else:
                 self._show_status("")
             self._update_context()
@@ -486,18 +413,7 @@ class EquationDialog(ThemedDialog):
         if self._editor is None:
             return
         m = self._editor.model
-        mx = m.matrix_context()
-        root = m.root_context()
-        self._matrix_bar.setVisible(mx is not None)
-        self._root_btn.setVisible(root is not None)
-        if mx is not None:
-            i = self._env_combo.findData(mx.env)
-            self._env_combo.blockSignals(True)
-            self._env_combo.setCurrentIndex(max(0, i))
-            self._env_combo.blockSignals(False)
-        if root is not None:
-            self._root_btn.setText("Remove root index" if root[1] else "Add root index")
-        self._context.setVisible(mx is not None or root is not None)
+        self._context.update_context(m.matrix_context(), m.root_context())
 
     def _update_preview(self) -> None:
         text = self._field.text().strip()
@@ -544,9 +460,8 @@ class EquationDialog(ThemedDialog):
         else:
             self._insert_into_field(entry.latex, entry.caret)
 
-    def _insert_matrix(self, rows: int, cols: int) -> None:
-        env = self._new_env.currentData() or "pmatrix"
-        self._matrix_btn.menu().hide()
+    def _insert_matrix(self, rows: int, cols: int, env: Optional[str] = None) -> None:
+        env = env or self._matrix_btn.env()
         if self._mode == VISUAL and self._editor is not None:
             self._editor.insert_matrix(env, rows, cols)
         else:
