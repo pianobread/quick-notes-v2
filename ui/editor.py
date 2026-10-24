@@ -8,7 +8,7 @@ import base64
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QBuffer, QIODevice, QMimeData, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QMimeData, QPoint, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -27,6 +27,7 @@ from equations import model as equation_model
 from equations.model import EquationResource
 from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
+from ui.equation_session import LiveEquationMixin
 from ui.inline_images import InlineImageHandler, is_equation_name
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
-class NoteEditor(EquationClipboardMixin, QTextEdit):
+class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
@@ -68,6 +69,8 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
         self.document().documentLayout().registerHandler(
             QTextFormat.ObjectTypes.ImageObject, self._image_handler
         )
+        self._image_handler.activeRepaint.connect(self._repaint_document_rect)
+        self._init_live_equation()
         self._accent_color = "#4c9ffe"
         self._equation_prefs: dict = {}
         self._equation_dialog: Optional[EquationDialog] = None
@@ -77,13 +80,23 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
 
     # -- persistence helpers --------------------------------------------
 
+    def _repaint_document_rect(self, rect) -> None:
+        """Repaint just ``rect`` (document coordinates): the live equation's blink and selection."""
+        if rect.isEmpty():
+            self.viewport().update()
+            return
+        offset = QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+        self.viewport().update(rect.toAlignedRect().adjusted(-2, -2, 2, 2).translated(-offset))
+
     def to_html(self) -> str:
+        self.flush_live_equation()      # an equation being edited is written into the note first
         return self.toHtml()
 
     def set_html(self, html: str) -> None:
         # Loading a note invalidates every cursor: an open equation window has nowhere
         # valid to insert any more, so it is closed (discarding what was typed).
         self.close_equation_dialog()
+        self.end_equation_edit(commit=False)   # the note it belonged to is going away
         self._hide_paste_chip()
         was_blocked = self.blockSignals(True)
         self.setHtml(html)
@@ -609,6 +622,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
         fmt = cursor.charFormat().toImageFormat()
         current = self._image_handler.em_points(fmt)
         cursor.setCharFormat(self._image_handler.format_for_em(fmt, current + delta))
+        self.sync_live_size()
         self.content_changed.emit()
 
     def _reset_equation_size(self, cursor: QTextCursor) -> None:
@@ -616,6 +630,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
         cursor.setCharFormat(
             self._image_handler.format_for_em(fmt, self._image_handler.default_em_points)
         )
+        self.sync_live_size()
         self.content_changed.emit()
 
     def open_equation_dialog(self) -> None:
@@ -654,6 +669,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
     def _open_equation_dialog(
         self, initial_latex: str, cursor_to_replace: Optional[QTextCursor], mode: Optional[str]
     ) -> None:
+        self.end_equation_edit()    # the window and the note must not both be editing one equation
         existing = self._equation_dialog
         if existing is not None:
             # One window at a time: bring it forward. Choosing "Edit" on another equation
@@ -735,6 +751,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
     # -- context menu for images and rich text ------------------------------
 
     def contextMenuEvent(self, event) -> None:
+        self.end_equation_edit()
         cursor = self._object_cursor_at(event.pos())
         if cursor is not None:
             image_format = cursor.charFormat().toImageFormat()
@@ -756,7 +773,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             elif self.selection_has_math_text():
                 menu.addAction("Convert to equation").triggered.connect(self.convert_selection_to_equations)
             else:
-                menu.addAction("Turn into equation...").triggered.connect(self.open_equation_dialog)
+                menu.addAction("Turn into equation...").triggered.connect(self.new_equation)
             menu.exec(event.globalPos())
             return
         super().contextMenuEvent(event)
@@ -767,7 +784,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
         handler = self._image_handler
         fmt = cursor.charFormat().toImageFormat()
         size_text = f"{handler.em_points(fmt):g} pt"
-        menu.addAction("Edit Equation...").triggered.connect(
+        menu.addAction("Edit in Window...").triggered.connect(
             lambda _=False, c=cursor, r=resource: self._open_equation_editor_for(r, c)
         )
         copy_menu = menu.addMenu("Copy equation as")
@@ -814,7 +831,11 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
     # -- double click to edit equation or resize image ---------------------
 
     def mouseDoubleClickEvent(self, event) -> None:
-        """Double-click an equation to edit its LaTeX source, or image to resize."""
+        """Double-click an equation to edit its LaTeX source, or image to resize.
+
+        While an equation is being edited in place a double-click selects inside it instead."""
+        if self._live_mouse_double_click(event):
+            return
         cursor = self._object_cursor_at(event.position().toPoint())
         if cursor is not None:
             image_format = cursor.charFormat().toImageFormat()
@@ -835,6 +856,15 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
     # -- interactive checkboxes -------------------------------------------
 
     def mousePressEvent(self, event) -> None:
+        if self._live_mouse_press(event):
+            return
+        if (event.button() == Qt.MouseButton.LeftButton and self.can_edit_equations_inline()
+                and not event.modifiers() & (Qt.KeyboardModifier.ShiftModifier
+                                             | Qt.KeyboardModifier.ControlModifier)):
+            hit = self._object_cursor_at(event.position().toPoint())
+            if hit is not None and self.begin_equation_edit(hit.selectionStart(), point=event.position()):
+                event.accept()
+                return
         cursor = self.cursorForPosition(event.position().toPoint())
         block_text = cursor.block().text()
         pos_in_block = cursor.positionInBlock()
@@ -861,7 +891,41 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
                 return True
         return False
 
+    def mouseMoveEvent(self, event) -> None:
+        if not self._live_mouse_move(event):
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if not self._live_mouse_release(event):
+            super().mouseReleaseEvent(event)
+
+    def inputMethodEvent(self, event) -> None:
+        if not self._live_input_method(event):
+            super().inputMethodEvent(event)
+
+    def inputMethodQuery(self, query, argument=None):
+        live = self._live_input_method_query(query)
+        if live is not None:
+            return live
+        return super().inputMethodQuery(query) if argument is None else super().inputMethodQuery(query, argument)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self._live_focus_in()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self._live_focus_out(event.reason())
+
+    def hideEvent(self, event) -> None:
+        self.flush_live_equation()      # hidden (tray) with an equation half edited: it is saved
+        super().hideEvent(event)
+
     def keyPressEvent(self, event) -> None:
+        if self._live_key_press(event):     # an equation is being edited in place: it gets the key
+            return
+        if self._live_arrow_enter(event):   # ...or the arrow key walks into the one beside the cursor
+            return
         modifiers = event.modifiers()
         key = event.key()
 
@@ -921,7 +985,7 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
                 event.accept()
                 return
             if key == Qt.Key.Key_E and shift:
-                self.open_equation_dialog()
+                self.new_equation()
                 event.accept()
                 return
             if key == Qt.Key.Key_0:

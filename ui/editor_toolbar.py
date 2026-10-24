@@ -68,7 +68,7 @@ class EditorToolbar(QToolBar):
         button = QToolButton()
         button.setText("∑")
         button.setToolTip("Insert equation (Ctrl+Shift+E)")
-        button.clicked.connect(self._editor.open_equation_dialog)
+        button.clicked.connect(self._editor.new_equation)
         self.addWidget(button)
         return button
 

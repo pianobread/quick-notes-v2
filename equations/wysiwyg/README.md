@@ -22,7 +22,8 @@ ed.set_latex("x^2");  ed.latex()
 | `model.py` | `EditorModel`: text, caret/selection, undo, last-good layout, placeholders |
 | `symbols.py` | `\alpha`-style completion table |
 | `fake_layout.py` | pure-Python stand-in for the engine (tests only) |
-| `widget.py` | the Qt widget (painting, mouse, keyboard, completion popup) |
+| `canvas.py` | `EquationCanvas` (Qt, not a widget): owns the model; geometry, painting, keys, mouse positions, completion list, caret blink. Shared by every host |
+| `widget.py` | the equation window's editor: a thin host around the canvas (frame, margins, scroll bar, focus, Qt event forwarding) |
 
 ## Behaviour
 
