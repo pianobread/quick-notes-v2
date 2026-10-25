@@ -18,6 +18,7 @@ from equations.wysiwyg.canvas import EquationCanvas
 from equations.wysiwyg.fake_layout import FakeLayout
 from equations.wysiwyg.canvas import default_layout_provider
 from tests.equation_fakes import FakeRaTeXBridge
+from ui.inline_images import equation_margin
 from ui.editor import NoteEditor
 
 
@@ -169,7 +170,8 @@ def test_the_painted_rectangle_is_the_reserved_slot(editor):
     rect = handler.active_rect()
     w, h = canvas.content_size()
     assert not rect.isEmpty()
-    assert (rect.width(), rect.height()) == pytest.approx((w, h), abs=0.05)   # Qt rounds object sizes a hair
+    mx, my = equation_margin(canvas.em_px())        # the slot is the picture plus its breathing room
+    assert (rect.width(), rect.height()) == pytest.approx((w + 2 * mx, h + 2 * my), abs=0.05)   # Qt rounds object sizes a hair
 
 
 def test_editing_resizes_the_slot_and_the_text_follows(editor):
@@ -185,7 +187,8 @@ def test_editing_resizes_the_slot_and_the_text_follows(editor):
     assert rect.width() > rect_before.width()
     assert cursor_x_after_equation(editor, pos) > before_x
     w, h = canvas.content_size()
-    assert (rect.width(), rect.height()) == pytest.approx((w, h), abs=0.05)   # Qt rounds object sizes a hair
+    mx, my = equation_margin(canvas.em_px())        # the slot is the picture plus its breathing room
+    assert (rect.width(), rect.height()) == pytest.approx((w + 2 * mx, h + 2 * my), abs=0.05)   # Qt rounds object sizes a hair
     assert rect.left() == pytest.approx(rect_before.left(), abs=0.01)   # the left edge stays put
 
 

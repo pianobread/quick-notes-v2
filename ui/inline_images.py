@@ -64,6 +64,19 @@ def is_equation_name(name: str) -> bool:
     return bool(name) and name.startswith("equation://")
 
 
+#: Breathing room kept around every equation inside the slot the text reserves for it, as a
+#: fraction of the equation's own font size (em).  The slot is what Qt highlights when an
+#: equation is selected and what the live-editing outline is drawn around, so without this both
+#: hugged the formula.  Resting and live equations use the same margin: entering one never moves it.
+EQUATION_MARGIN_X_EM = 0.30
+EQUATION_MARGIN_Y_EM = 0.18
+
+
+def equation_margin(em_px: float) -> tuple:
+    """``(horizontal, vertical)`` margin in px around an equation whose font size is ``em_px``."""
+    return EQUATION_MARGIN_X_EM * em_px, EQUATION_MARGIN_Y_EM * em_px
+
+
 class InlineImageHandler(QPyTextObject):
     """Replacement for Qt's built-in inline image handler (see module doc).
 
@@ -199,7 +212,10 @@ class InlineImageHandler(QPyTextObject):
         return rect
 
     def _active_origin(self) -> QPointF:
-        return self._active_rect.topLeft()
+        """Where the live equation's own drawing starts: inside the slot, past the margin."""
+        canvas = self._active_canvas
+        mx, my = equation_margin(canvas.em_px()) if canvas is not None else (0.0, 0.0)
+        return self._active_rect.topLeft() + QPointF(mx, my)
 
     def _is_active(self, doc: Optional[QTextDocument], pos: int) -> bool:
         cursor = self._active_cursor
@@ -226,12 +242,23 @@ class InlineImageHandler(QPyTextObject):
         """
         if position < 0 or position + 1 >= doc.characterCount():   # the last "character" is the end marker
             return None
-        cursor = QTextCursor(doc)
-        cursor.setPosition(position)
-        cursor.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
-        fmt = cursor.charFormat()
-        if fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name()):
-            return fmt.toImageFormat()
+        if doc.characterAt(position) != "￼":      # only an object character can be an equation
+            return None
+        # Read the format of exactly this character from its text fragment.  Do NOT ask a
+        # one-character ``QTextCursor`` selection for ``charFormat()``: when the selection ends
+        # at the start of a paragraph Qt describes the character *after* it, so the paragraph
+        # break in front of an equation that starts its line used to be reported as that equation
+        # (arrow keys then walked into it one position early and again and again).
+        block = doc.findBlock(position)
+        fragments = block.begin()
+        while not fragments.atEnd():
+            fragment = fragments.fragment()
+            if fragment.isValid() and fragment.position() <= position < fragment.position() + fragment.length():
+                fmt = fragment.charFormat()
+                if fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name()):
+                    return fmt.toImageFormat()
+                return None
+            fragments += 1
         return None
 
     # -- appearance defaults (driven by Settings) -----------------------------
@@ -312,7 +339,8 @@ class InlineImageHandler(QPyTextObject):
         if is_equation_name(name):
             if self._is_active(doc, pos):
                 width, height = self._active_canvas.content_size()
-                return QSizeF(width, height)
+                mx, my = equation_margin(self._active_canvas.em_px())
+                return QSizeF(width + 2 * mx, height + 2 * my)
             return self._equation_size(image_fmt)
         return self._picture_size(doc, image_fmt)
 
@@ -332,6 +360,12 @@ class InlineImageHandler(QPyTextObject):
     # -- equations ------------------------------------------------------------
 
     def _equation_size(self, fmt: QTextImageFormat) -> QSizeF:
+        """The slot the text reserves: the picture plus its margin on every side."""
+        mx, my = equation_margin(self.em_points(fmt) * POINTS_TO_PIXELS)
+        inner = self._equation_picture_size(fmt)
+        return QSizeF(inner.width() + 2 * mx, inner.height() + 2 * my)
+
+    def _equation_picture_size(self, fmt: QTextImageFormat) -> QSizeF:
         vector = self.vector_for(fmt)
         if vector is None:
             return self._placeholder_size()
@@ -346,6 +380,8 @@ class InlineImageHandler(QPyTextObject):
 
     def _draw_equation(self, painter: QPainter, rect: QRectF, fmt: QTextImageFormat) -> None:
         vector = self.vector_for(fmt)
+        mx, my = equation_margin(self.em_points(fmt) * POINTS_TO_PIXELS)
+        rect = rect.adjusted(mx, my, -mx, -my)          # the slot is bigger than the picture
         painter.save()
         painter.setRenderHints(
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
