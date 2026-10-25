@@ -15,6 +15,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.palette import (
+    ACCENT_CONTRAST, derive_palette, ensure_contrast, fix_text, is_dark, parse_color, rgba, to_hex,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,8 +35,15 @@ class Settings:
     shortcut_move_right: str = "Meta+Right"
     window_move_step: int = 40
 
+    # Other local shortcuts (active while Quick Notes is focused; empty disables)
+    shortcut_toggle_backdrop: str = "Ctrl+Shift+B"   # switch Solid <-> Acrylic
+    shortcut_search_notes: str = "Ctrl+K"             # open the note list with the search box focused
+    shortcut_equation_mode: str = "Ctrl+Shift+L"      # equation editor: Visual <-> LaTeX
+    shortcut_equation_symbols: str = "Ctrl+Shift+S"   # equation editor: show / hide the symbol list
+
     # Window
-    window_opacity: float = 0.92
+    window_opacity: float = 0.92      # background alpha of the *Solid* style
+    acrylic_opacity: float = 0.45     # tint alpha of the *Acrylic* style (each style keeps its own level)
     window_width: int = 420
     window_height: int = 480
     window_x: Optional[int] = None        # last position of the note window (None = let the system place it)
@@ -82,6 +93,7 @@ class Settings:
         return dataclasses.replace(
             self,
             window_opacity=min(max(self.window_opacity, 0.35), 1.0),
+            acrylic_opacity=min(max(float(self.acrylic_opacity), 0.05), 1.0),
             window_width=min(max(self.window_width, 260), 2000),
             window_height=min(max(self.window_height, 200), 2000),
             window_x=_clean_coord(self.window_x),
@@ -259,16 +271,32 @@ def resolve_theme_palette(
 
 
 def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, str]:
-    """Return a fully resolved colour palette for the given settings."""
+    """Return a fully resolved colour palette for the given settings.
+
+    A colour the user overrides is never dropped into the preset as it is: the colours that
+    depend on it (panels, borders, text, hover, selection) are generated again from it with
+    ``app/palette.py``, so a pale background does not keep a dark preset's panels and
+    near-white text.
+    """
     palette = resolve_theme_palette(
         settings.appearance_mode, is_dark_system, settings.custom_presets
     )
 
     if settings.background_color:
-        palette["background_color"] = settings.background_color
+        # New background: the preset's panels, borders and (unless chosen) text no longer
+        # fit it, so rebuild them. The preset's accent is kept when it still stands out.
+        palette = derive_palette(
+            settings.background_color,
+            accent=settings.accent_color or palette.get("accent_color"),
+            text=settings.text_color or None,
+            name=palette.get("name", ""),
+        )
+        return palette
 
     if settings.text_color:
-        palette["text_color"] = settings.text_color
+        text = fix_text(parse_color(settings.text_color), parse_color(palette["background_color"]))
+        palette["text_color"] = to_hex(text)
+        palette["hover_bg"] = rgba(text, 30 if is_dark(parse_color(palette["background_color"])) else 22)
 
     if settings.accent_color:
         accent = settings.accent_color
@@ -277,10 +305,11 @@ def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, 
     else:
         accent = palette["accent_color"]
 
-    palette["accent_color"] = accent
-    palette["checked_bg"] = _make_rgba(accent, 80)
-    palette["checked_border"] = accent
-    palette["selection_bg"] = _make_rgba(accent, 90)
+    accent_rgb = ensure_contrast(parse_color(accent), parse_color(palette["background_color"]), ACCENT_CONTRAST)
+    palette["accent_color"] = to_hex(accent_rgb)
+    palette["checked_bg"] = _make_rgba(palette["accent_color"], 80)
+    palette["checked_border"] = palette["accent_color"]
+    palette["selection_bg"] = _make_rgba(palette["accent_color"], 90)
 
     return palette
 

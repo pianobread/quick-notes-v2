@@ -38,10 +38,14 @@ class Appearance:
     def from_settings(cls, settings, is_dark_system: Optional[bool] = None) -> "Appearance":
         from app.settings import resolve_theme       # late: app.settings is not a UI module
         dark = detect_dark_system() if is_dark_system is None else is_dark_system
+        style = str(settings.background_style)
+        # Each style has its own level, so switching between them never makes one nearly
+        # opaque or the other nearly invisible. ``window_opacity`` here is the one in use.
+        opacity = settings.acrylic_opacity if style == "acrylic" else settings.window_opacity
         return cls(
             theme=dict(resolve_theme(settings, dark)),
-            window_opacity=float(settings.window_opacity),
-            background_style=str(settings.background_style),
+            window_opacity=float(opacity),
+            background_style=style,
             backdrop_tint=float(settings.backdrop_tint),
             corner_radius=int(settings.corner_radius),
         )

@@ -160,6 +160,7 @@ class QuickNotesApp:
         self.window.content_edited.connect(self.save_current_note)
         self.window.equation_prefs_changed.connect(self.save_equation_prefs)
         self.window.geometry_committed.connect(self.save_window_geometry)
+        self.window.toggle_backdrop_requested.connect(self.toggle_backdrop_style)
         self.window.editor.equation_dialog_opened.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
@@ -533,6 +534,18 @@ class QuickNotesApp:
         self.window.apply_settings(new_settings)
         if shortcuts_changed:
             self._apply_shortcut_bindings()
+
+    def toggle_backdrop_style(self) -> None:
+        """The Solid <-> Acrylic shortcut. Each style keeps its own opacity (Settings), so the
+        switch changes the material and nothing else. From Mica it goes to Acrylic."""
+        from utils import win_backdrop
+        target = "solid" if self.settings.background_style == "acrylic" else "acrylic"
+        if target not in win_backdrop.supported_styles():
+            logger.info("Backdrop switch to %s ignored: not supported on this system", target)
+            return
+        self.apply_setting_changes({"background_style": target})
+        if self._settings_window is not None:        # keep an open Settings window in step
+            self._settings_window.apply_external({"background_style": target})
 
     def save_window_geometry(self, width: int, height: int, x: int, y: int) -> None:
         """Remember where the note window is and how big (called after a short pause)."""

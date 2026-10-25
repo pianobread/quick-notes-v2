@@ -96,7 +96,7 @@ def test_a_new_window_needs_no_wiring():
 
 def test_open_and_later_windows_follow_a_change():
     early = Plain(title="early")
-    appearance_manager().set(appearance(background_style="acrylic", window_opacity=0.6, corner_radius=14))
+    appearance_manager().set(appearance(background_style="acrylic", acrylic_opacity=0.6, corner_radius=14))
     late = Plain(title="late")
     for w in (early, late):
         assert w.styleSheet() == appearance_manager().current.stylesheet
@@ -132,12 +132,12 @@ def test_equation_dialog_follows_theme_changes():
 
 def test_main_window_publishes_the_look(tmp_path):
     from ui.main_window import MainWindow
-    s = dataclasses.replace(Settings(), window_opacity=0.5, background_style="acrylic", corner_radius=16)
+    s = dataclasses.replace(Settings(), acrylic_opacity=0.5, background_style="acrylic", corner_radius=16)
     w = MainWindow(s)
     dlg = Plain(title="d")
     assert appearance_manager().current.window_opacity == 0.5
     assert w._bd.radius == 16 and dlg._bd.radius == 16
-    w.apply_settings(dataclasses.replace(s, window_opacity=0.8))
+    w.apply_settings(dataclasses.replace(s, acrylic_opacity=0.8))
     assert dlg._bd.opacity == 0.8 and w._bd.opacity == 0.8
 
 

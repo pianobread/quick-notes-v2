@@ -635,6 +635,9 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
         (``extra``: window size and section state, used by the equation window)."""
         self._equation_prefs = {"favorites": favorites, "last_mode": last_mode,
                                 "palette_open": palette_open, **extra}
+        dialog = getattr(self, "_equation_dialog", None)
+        if dialog is not None and "shortcut_mode" in extra:      # Settings changed the keys
+            dialog.set_shortcuts(extra["shortcut_mode"], extra.get("shortcut_symbols", ""))
 
     def _on_equation_prefs(self, prefs: dict) -> None:
         self._equation_prefs.update(prefs)
@@ -683,6 +686,8 @@ class NoteEditor(EquationClipboardMixin, QTextEdit):
             fav_collapsed=bool(prefs.get("fav_collapsed", False)),
             all_collapsed=bool(prefs.get("all_collapsed", False)),
             templates=prefs.get("templates"),
+            shortcut_mode=prefs.get("shortcut_mode", "Ctrl+Shift+L"),
+            shortcut_symbols=prefs.get("shortcut_symbols", "Ctrl+Shift+S"),
         )
         # The insert position is remembered as a cursor: Qt keeps it correct while the
         # user keeps typing elsewhere in the note.

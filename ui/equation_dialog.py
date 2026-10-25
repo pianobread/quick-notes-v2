@@ -17,7 +17,7 @@ import logging
 from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
     QFrame, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
@@ -29,6 +29,7 @@ from equations.basic_editor import convert as basic_syntax_to_latex
 from equations.renderer import EquationRenderError
 from equations.resources import clear_preview_cache, render_equation_image
 from equations.wysiwyg import catalog, favorites, matrix
+from ui import icons
 from ui.equation_palette import SymbolPalette
 from ui.latex_line_edit import LatexLineEdit
 from ui.theme import EDITOR_ALPHA
@@ -38,8 +39,6 @@ logger = logging.getLogger(__name__)
 
 VISUAL, TEXT = "visual", "text"
 
-_VISUAL_HINT = "Ctrl+Enter: insert  \u00b7  Esc: cancel  \u00b7  \\ : symbols  \u00b7  / : fraction  \u00b7  ^ _ : scripts"
-_TEXT_HINT = "Ctrl+Enter: insert  \u00b7  Esc: cancel  \u00b7  LaTeX (\\theta, x^2) or simple forms (a/b, sqrt(x))"
 _VISUAL_HELP = (
     "Enter: new line\nCtrl+Enter: insert the equation\nEsc: cancel\n"
     "\\ : open the symbol list\n/ : fraction\n^  _ : superscript / subscript\n"
@@ -50,7 +49,8 @@ _TEXT_HELP = (
     "Ctrl+Enter: insert the equation\nEsc: cancel"
 )
 DEFAULT_SIZE = (760, 460)
-COMPACT_SIZE = (520, 380)
+COMPACT_SIZE = (580, 380)
+MIN_WIDTH = 540        # the bottom bar holds the matrix / root tools, OK and Cancel
 _NO_ENGINE_NOTICE = (
     "The visual editor needs the updated RaTeX bridge (quick_notes_ratex_bridge.dll with "
     "layout support); until it is rebuilt you can type the LaTeX directly."
@@ -147,6 +147,8 @@ class EquationDialog(ThemedDialog):
         fav_collapsed: bool = False,
         all_collapsed: bool = False,
         templates=None,
+        shortcut_mode: str = "Ctrl+Shift+L",
+        shortcut_symbols: str = "Ctrl+Shift+S",
     ):
         super().__init__(parent, title="Insert Equation")
         self.setModal(False)
@@ -162,6 +164,7 @@ class EquationDialog(ThemedDialog):
         self._sizes = {True: _clean_size(dialog_size, DEFAULT_SIZE),
                        False: _clean_size(dialog_size_compact, COMPACT_SIZE)}
         self._size_saved_for: Optional[bool] = None
+        self._icon_buttons: list = []         # (button, icon name): SVG from resources/icons if drawn
 
         root = self.body_layout()
 
@@ -175,8 +178,9 @@ class EquationDialog(ThemedDialog):
             b.setCheckable(True)
             group.addButton(b)
             top.addWidget(b)
-        self._btn_visual.setToolTip("Edit the equation as it will look")
-        self._btn_text.setToolTip("Type the LaTeX source")
+        mode_key = _shortcut_text(shortcut_mode)
+        self._btn_visual.setToolTip("Edit the equation as it will look" + mode_key)
+        self._btn_text.setToolTip("Type the LaTeX source" + mode_key)
         if not self._visual_available:
             self._btn_visual.setEnabled(False)
             self._btn_visual.setToolTip(_NO_ENGINE_NOTICE)
@@ -190,10 +194,11 @@ class EquationDialog(ThemedDialog):
         self._matrix_btn.setPopupMode(QToolButton.InstantPopup)
         self._matrix_btn.setMenu(self._build_matrix_menu())
         top.addWidget(self._matrix_btn)
+        self._icon_buttons.append((self._matrix_btn, "matrix", "Matrix \u25be"))
         self._palette_btn = QPushButton("Symbols")
         self._palette_btn.setCheckable(True)
         self._palette_btn.setChecked(bool(palette_open))
-        self._palette_btn.setToolTip("Show or hide the symbol list")
+        self._palette_btn.setToolTip("Show or hide the symbol list" + _shortcut_text(shortcut_symbols))
         self._palette_btn.toggled.connect(self._on_palette_toggled)
         top.addWidget(self._palette_btn)
         root.addLayout(top)
@@ -224,19 +229,18 @@ class EquationDialog(ThemedDialog):
         self._split.setStretchFactor(1, 2)
         root.addWidget(self._split, 1)
 
-        # ---- bottom bar: one fixed-height row: hint | ? | OK Cancel ---------------
-        # The status (error) text replaces the hint in the same slot, so nothing jumps.
-        bar = QHBoxLayout()
+        # ---- bottom bar: matrix / root tools | status | ? | OK Cancel -------------------
+        # One fixed-height row. The tools for the matrix or root the caret is in live here
+        # (not under the editor), so showing or hiding them never moves or rescales the
+        # editor; the status (error) text takes the space in the middle. The long hint line
+        # that used to sit here is the "?" button's menu now.
+        self._bar = QWidget()
+        bar = QHBoxLayout(self._bar)
         bar.setContentsMargins(0, 2, 0, 2)
         bar.setSpacing(6)
-        self._hint = _ElidedLabel()
+        bar.addWidget(self._build_context_tools())
         self._status = _ElidedLabel()
-        self._msg_stack = QStackedWidget()
-        self._msg_stack.addWidget(self._hint)
-        self._msg_stack.addWidget(self._status)
-        self._msg_stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._msg_stack.setMinimumWidth(0)
-        bar.addWidget(self._msg_stack, 1)
+        bar.addWidget(self._status, 1)
         self._help_btn = QToolButton()
         self._help_btn.setText("?")
         self._help_btn.setToolTip("Show all keys")
@@ -251,13 +255,23 @@ class EquationDialog(ThemedDialog):
         help_menu.addAction(help_action)
         self._help_btn.setMenu(help_menu)
         bar.addWidget(self._help_btn)
+        self._icon_buttons.append((self._help_btn, "help", "?"))
         self._buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
         bar.addWidget(self._buttons)
-        root.addLayout(bar)
+        root.addWidget(self._bar)
+        # Fixed height = the tallest thing the bar can hold, so nothing below the editor
+        # can change the editor's size.
+        self._context.setVisible(True)
+        self._bar.setFixedHeight(max(self._buttons.sizeHint().height(), self._context.sizeHint().height()) + 4)
+        self._context.setVisible(False)
 
-        self.setMinimumSize(380, 300)
+        # ---- keyboard shortcuts (this window only; the keys come from Settings) --------
+        self._mode_shortcut = self._local_shortcut(shortcut_mode, self.toggle_mode)
+        self._symbols_shortcut = self._local_shortcut(shortcut_symbols, self._palette_btn.toggle)
+
+        self.setMinimumSize(MIN_WIDTH, 300)
         self._ui_ready = True
         self._apply_theme()
         self.set_mode(self._mode, carry=False, notify=False)
@@ -268,33 +282,6 @@ class EquationDialog(ThemedDialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        self._context = QWidget()
-        cl = QHBoxLayout(self._context)
-        cl.setContentsMargins(0, 0, 0, 0)
-        self._matrix_bar = QWidget()
-        mb = QHBoxLayout(self._matrix_bar)
-        mb.setContentsMargins(0, 0, 0, 0)
-        mb.addWidget(QLabel("Matrix:"))
-        for text, op, tip in (("+ Row", "add_row_below", "Add a row below (Enter in the last row does too)"),
-                              ("+ Col", "add_col_right", "Add a column to the right"),
-                              ("- Row", "del_row", "Delete this row"),
-                              ("- Col", "del_col", "Delete this column")):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, op=op: self._matrix_op(op))
-            mb.addWidget(b)
-        self._env_combo = QComboBox()
-        for env, label in matrix.MATRIX_KINDS:
-            self._env_combo.addItem(label, env)
-        self._env_combo.activated.connect(lambda i: self._matrix_op("set_env", env=self._env_combo.itemData(i)))
-        mb.addWidget(self._env_combo)
-        cl.addWidget(self._matrix_bar)
-        self._root_btn = QPushButton("Add root index")
-        self._root_btn.clicked.connect(self._toggle_root_index)
-        cl.addWidget(self._root_btn)
-        cl.addStretch(1)
-        self._context.setVisible(False)
-
         if self._visual_available:
             from equations.wysiwyg import WysiwygEquationEditor
             self._editor = WysiwygEquationEditor(
@@ -311,8 +298,78 @@ class EquationDialog(ThemedDialog):
             lay.addWidget(self._editor, 1)
         else:
             lay.addWidget(QLabel(_NO_ENGINE_NOTICE), 1)
-        lay.addWidget(self._context)
         return page
+
+    def _build_context_tools(self) -> QWidget:
+        """The matrix and root-index tools, for the bottom bar. Hidden until the caret is in
+        a matrix / a root (``_update_context``)."""
+        self._context = QWidget()
+        cl = QHBoxLayout(self._context)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(4)
+        self._matrix_bar = QWidget()
+        mb = QHBoxLayout(self._matrix_bar)
+        mb.setContentsMargins(0, 0, 0, 0)
+        mb.setSpacing(4)
+        for text, op, tip, icon in (
+                ("+ Row", "add_row_below", "Add a row below (Enter in the last row does too)", "row-add"),
+                ("+ Col", "add_col_right", "Add a column to the right", "col-add"),
+                ("\u2212 Row", "del_row", "Delete this row", "row-remove"),
+                ("\u2212 Col", "del_col", "Delete this column", "col-remove")):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)          # the editor keeps the keyboard
+            b.clicked.connect(lambda _=False, op=op: self._matrix_op(op))
+            mb.addWidget(b)
+            self._icon_buttons.append((b, icon, text))
+        self._env_combo = QComboBox()
+        self._env_combo.setToolTip("Brackets of this matrix")
+        self._env_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for env, label in matrix.MATRIX_KINDS:
+            self._env_combo.addItem(label, env)
+        self._env_combo.activated.connect(lambda i: self._matrix_op("set_env", env=self._env_combo.itemData(i)))
+        mb.addWidget(self._env_combo)
+        cl.addWidget(self._matrix_bar)
+        self._root_btn = QToolButton()
+        self._root_btn.setText("+ Index")
+        self._root_btn.setToolTip("Add a root index (the 3 in a cube root)")
+        self._root_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._root_btn.clicked.connect(self._toggle_root_index)
+        cl.addWidget(self._root_btn)
+        self._context.setVisible(False)
+        return self._context
+
+    def _local_shortcut(self, key: str, callback) -> QShortcut:
+        """A shortcut for this window and the widgets in it; an empty key disables it."""
+        shortcut = QShortcut(QKeySequence(key or ""), self)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(callback)
+        return shortcut
+
+    def set_shortcuts(self, mode: str, symbols: str) -> None:
+        """Change the keys (Settings changed while this window is open)."""
+        self._mode_shortcut.setKey(QKeySequence(mode or ""))
+        self._symbols_shortcut.setKey(QKeySequence(symbols or ""))
+        self._btn_visual.setToolTip("Edit the equation as it will look" + _shortcut_text(mode))
+        self._btn_text.setToolTip("Type the LaTeX source" + _shortcut_text(mode))
+        self._palette_btn.setToolTip("Show or hide the symbol list" + _shortcut_text(symbols))
+
+    def toggle_mode(self) -> None:
+        """Visual <-> LaTeX (the equation carries over). Does nothing when there is no layout
+        engine, so the visual editor is not available."""
+        if self._mode == VISUAL:
+            self.set_mode(TEXT)
+        elif self._visual_available:
+            self.set_mode(VISUAL)
+
+    def _apply_icons(self) -> None:
+        color = self._theme.get("text_color", "#f0f0f0")
+        for button, name, fallback in self._icon_buttons:
+            if button.property("qnIconName"):
+                icons.retint(button, color)
+            else:
+                icons.set_icon(button, name, color, fallback=fallback)
 
     def _build_text_page(self, initial_text: str) -> QWidget:
         page = QWidget()
@@ -371,13 +428,8 @@ class EquationDialog(ThemedDialog):
         self._palette.setStyleSheet(
             f"QLabel {{ color: {t['text_color']}; }}"
         )
-        # Muted hint: the text colour mixed towards the background (a solid colour, so it
-        # does not depend on how a stylesheet reads rgba()).
-        fg, bg = QColor(t["text_color"]), QColor(t["background_color"])
-        if fg.isValid() and bg.isValid():
-            mix = QColor(*(round(fg.getRgb()[i] * 0.62 + bg.getRgb()[i] * 0.38) for i in range(3)))
-            self._hint.setStyleSheet(f"color: {mix.name()};")
         self._status.setStyleSheet("color: #e5534b;")
+        self._apply_icons()
 
     def set_theme(self, theme: Dict[str, str]) -> None:
         """Use these colours for the window's own widgets (the symbol list, the fields)."""
@@ -443,7 +495,6 @@ class EquationDialog(ThemedDialog):
         self._btn_visual.setChecked(mode == VISUAL)
         self._btn_text.setChecked(mode == TEXT)
         self._stack.setCurrentIndex(0 if mode == VISUAL else 1)
-        self._hint.setText(_VISUAL_HINT if mode == VISUAL else _TEXT_HINT)
         self._help_label.setText(_VISUAL_HELP if mode == VISUAL else _TEXT_HELP)
         if notify:
             self._emit_prefs(last_mode=mode)       # remembered even if the window is cancelled
@@ -478,9 +529,8 @@ class EquationDialog(ThemedDialog):
             self._show_status("")
 
     def _show_status(self, text: str) -> None:
-        """An error replaces the hint in the same slot; an empty text brings the hint back."""
+        """The error text (empty = nothing shown) in the middle of the bottom bar."""
         self._status.setText(text)
-        self._msg_stack.setCurrentWidget(self._status if text else self._hint)
 
     def _update_context(self) -> None:
         if self._editor is None:
@@ -496,7 +546,9 @@ class EquationDialog(ThemedDialog):
             self._env_combo.setCurrentIndex(max(0, i))
             self._env_combo.blockSignals(False)
         if root is not None:
-            self._root_btn.setText("Remove root index" if root[1] else "Add root index")
+            has_index = bool(root[1])
+            self._root_btn.setToolTip("Remove the root index" if has_index else "Add a root index (the 3 in a cube root)")
+            self._root_btn.setText("\u2212 Index" if has_index else "+ Index")
         self._context.setVisible(mx is not None or root is not None)
 
     def _update_preview(self) -> None:
@@ -628,6 +680,11 @@ class EquationDialog(ThemedDialog):
             return
         self._emit_prefs(last_mode=self._mode)
         super().accept()
+
+
+def _shortcut_text(key: str) -> str:
+    """`` (Ctrl+Shift+L)`` for a tooltip, or nothing when the shortcut is disabled."""
+    return f" ({QKeySequence(key).toString()})" if key else ""
 
 
 def _clean_size(value, default) -> tuple:

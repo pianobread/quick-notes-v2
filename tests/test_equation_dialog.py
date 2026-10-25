@@ -435,20 +435,19 @@ def test_size_is_saved_per_list_state_and_restored():
     assert sizes["dialog_size"] == [800, 500] and sizes["dialog_size_compact"] == [560, 410]
 
 
-def test_hint_bar_is_one_line_and_errors_replace_it():
+def test_bottom_bar_is_one_line_and_errors_show_in_it():
     d = EquationDialog(mode="text")
     d.show()
     d.resize(380, 300)
     QApplication.processEvents()
-    assert d._msg_stack.currentWidget() is d._hint
-    assert d._hint.text().startswith("Ctrl+Enter") and d._hint.width() <= d._msg_stack.width()
-    assert d.minimumSizeHint().width() < 700             # a long hint must not force the window wide
+    assert d._status.text() == "" and d._status.width() <= d._bar.width()
+    assert d.minimumSizeHint().width() < 700             # a long message must not force the window wide
     d.text_field.setText(r"\badcommand")
     d._update_preview()
-    assert d._msg_stack.currentWidget() is d._status and d._status.text()
+    assert d._status.text()
     d.text_field.setText("x")
     d._update_preview()
-    assert d._msg_stack.currentWidget() is d._hint
+    assert d._status.text() == ""
 
 
 def test_section_collapse_state_is_reported():

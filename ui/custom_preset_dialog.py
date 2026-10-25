@@ -6,6 +6,7 @@ from typing import Dict, Optional, Tuple
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.palette import derive_palette, derived_keys
 from app.settings import DEFAULT_PRESETS
 from ui.themed_dialog import ThemedDialog
 
@@ -48,6 +50,9 @@ class CustomPresetDialog(ThemedDialog):
 
         self._palette: Dict[str, str] = dict(palette or DEFAULT_PRESETS["dark"])
         self._existing = existing_custom_presets or {}
+        # A new preset starts in "generate" mode: pick a background and an accent and the
+        # panel, border, hover and selection colours are worked out to match (app/palette.py).
+        self._auto = (not preset_name) or self._palette.get("auto") == "1"
 
         outer = self.body_layout()
 
@@ -78,6 +83,12 @@ class CustomPresetDialog(ThemedDialog):
             btn = self._make_colour_button(field)
             form.addRow(f"{label}:", btn)
             self._colour_buttons[field] = btn
+
+        self._auto_check = QCheckBox("Generate panel, border and hover colours from the background and accent")
+        self._auto_check.setChecked(self._auto)
+        self._auto_check.toggled.connect(self._on_auto_toggled)
+        outer.addWidget(self._auto_check)
+        self._sync_auto_state()
 
         # ── Live preview strip ────────────────────────────────────────────
         self._preview = QFrame()
@@ -113,6 +124,8 @@ class CustomPresetDialog(ThemedDialog):
             btn = self._colour_buttons[field]
             btn.setText(hex_color)
             self._apply_button_style(btn, hex_color)
+            if self._auto and field in ("background_color", "accent_color", "text_color"):
+                self._regenerate()
             self._update_preview()
 
     @staticmethod
@@ -129,6 +142,35 @@ class CustomPresetDialog(ThemedDialog):
         except Exception:
             pass
 
+    def _regenerate(self) -> None:
+        """Work out the dependent colours (and fix an unreadable text colour) from the
+        background, accent and text now chosen."""
+        derived = derive_palette(
+            self._palette.get("background_color", "#1e1e1e"),
+            accent=self._palette.get("accent_color"),
+            text=self._palette.get("text_color"),
+        )
+        for key in ("text_color", "accent_color") + derived_keys():
+            self._palette[key] = derived[key]
+        self._refresh_buttons()
+
+    def _refresh_buttons(self) -> None:
+        for field, btn in self._colour_buttons.items():
+            val = self._palette.get(field, "#000000")
+            btn.setText(val)
+            self._apply_button_style(btn, val)
+
+    def _sync_auto_state(self) -> None:
+        for field in ("secondary_background", "border_color", "hover_bg"):
+            self._colour_buttons[field].setEnabled(not self._auto)
+
+    def _on_auto_toggled(self, on: bool) -> None:
+        self._auto = bool(on)
+        self._sync_auto_state()
+        if on:
+            self._regenerate()
+            self._update_preview()
+
     def _apply_duplicate(self) -> None:
         key = self._dup_combo.currentData()
         if not key:
@@ -138,10 +180,9 @@ class CustomPresetDialog(ThemedDialog):
         if not source:
             return
         self._palette = dict(source)
-        for field, btn in self._colour_buttons.items():
-            val = self._palette.get(field, "#000000")
-            btn.setText(val)
-            self._apply_button_style(btn, val)
+        if self._auto:
+            self._regenerate()
+        self._refresh_buttons()
         self._update_preview()
 
     def _update_preview(self) -> None:
@@ -168,20 +209,14 @@ class CustomPresetDialog(ThemedDialog):
         name = self._name_edit.text().strip()
         palette = dict(self._palette)
         palette["name"] = name
-        # Derive dependent hover_bg if not explicitly set to rgba
-        if not self._palette.get("hover_bg", "").startswith("rgba"):
-            bg = self._palette.get("background_color", "#1e1e1e")
-            c = QColor(bg)
-            is_dark = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) < 128
-            palette["hover_bg"] = "rgba(255,255,255,30)" if is_dark else "rgba(0,0,0,20)"
-        # checked_bg / checked_border / selection_bg derived from accent
-        accent = palette.get("accent_color", "#4c9ffe")
-        try:
-            h = accent.lstrip("#")
-            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-            palette.setdefault("checked_bg", f"rgba({r},{g},{b},80)")
-            palette.setdefault("checked_border", accent)
-            palette.setdefault("selection_bg", f"rgba({r},{g},{b},90)")
-        except Exception:
-            pass
+        palette["auto"] = "1" if self._auto else "0"
+        # Anything still missing (a preset made by hand) is filled in from the background and
+        # accent, so every preset is complete.
+        derived = derive_palette(palette.get("background_color", "#1e1e1e"),
+                                 accent=palette.get("accent_color"), text=palette.get("text_color"))
+        for key, value in derived.items():
+            if key != "name" and not palette.get(key):
+                palette[key] = value
+        if not self._auto and not str(palette.get("hover_bg", "")).startswith("rgba"):
+            palette["hover_bg"] = derived["hover_bg"]
         return name, palette

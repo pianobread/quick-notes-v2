@@ -503,6 +503,20 @@ class SettingsWindow(ThemedDialog):
         finally:
             self._loading = False
 
+    def apply_external(self, changes: Dict[str, Any]) -> None:
+        """Settings changed (and were saved) somewhere else, e.g. by a shortcut: show them here
+        without sending them back as if the user had typed them."""
+        valid = {k: v for k, v in changes.items() if hasattr(self._current, k)}
+        if not valid:
+            return
+        self._current = dataclasses.replace(self._current, **valid)
+        for key in valid:
+            self._pending.pop(key, None)
+            row = self._rows_by_key.get(key)
+            if row is not None:
+                row.set(valid[key])
+        self._update_preview()
+
     def _refresh_colour_rows(self) -> None:
         for row in self._rows:
             refresh = getattr(row, "refresh", None)

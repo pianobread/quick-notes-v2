@@ -25,6 +25,7 @@ from ui.editor import NoteEditor
 from ui.editor_toolbar import EditorToolbar
 from ui.note_list import NoteListPanel
 from ui.appearance import Appearance, appearance_manager
+from ui import icons
 from ui.theme import detect_dark_system
 from ui.themed_window import ThemedWindowMixin
 
@@ -68,6 +69,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
     content_edited = Signal(str)  # emits current HTML after a debounce
     equation_prefs_changed = Signal(dict)  # symbol favourites / last mode / list visibility
     geometry_committed = Signal(int, int, int, int)  # width, height, x, y after the user resized / moved it
+    toggle_backdrop_requested = Signal()   # the Solid <-> Acrylic shortcut was pressed
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -87,7 +89,10 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.init_themed()
         self._build_ui()
         self._move_shortcuts = self._create_move_shortcuts()
+        self._backdrop_shortcut = self._create_local_shortcut(self.toggle_backdrop_requested.emit)
+        self._search_shortcut = self._create_local_shortcut(self.toggle_note_search)
         self.apply_settings(settings)
+        self._apply_icons(str(self.appearance.theme.get("text_color", "#f0f0f0")))
         self._restore_position(settings)
 
         self._autosave_timer = QTimer(self)
@@ -136,6 +141,9 @@ class MainWindow(ThemedWindowMixin, QWidget):
         strip_layout.addWidget(self._hide_button)
 
         outer.addWidget(self._drag_strip)
+        self._strip_buttons = (
+            (self._browse_button, "browse"), (self._settings_button, "settings"), (self._hide_button, "hide"),
+        )
 
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -192,11 +200,13 @@ class MainWindow(ThemedWindowMixin, QWidget):
     # -- public API used by the application layer --------------------------
 
     def show_and_focus(self) -> None:
+        """Show the window and give the keyboard back to the note. The text cursor (and the
+        selection and scroll position) stay exactly where they were when the window was hidden;
+        a note that is *loaded* puts the cursor at its end (``NoteEditor.set_html``)."""
         self.show()
         self.raise_()
         self.activateWindow()
         self.editor.setFocus()
-        self.editor.moveCursor(QTextCursor.MoveOperation.End)
 
     def load_note_html(self, html: str) -> None:
         self.editor.set_html(html)
@@ -215,6 +225,16 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.note_list.setVisible(not self.note_list.isVisible())
         if self.note_list.isVisible():
             self.note_list.focus_search()
+
+    def toggle_note_search(self) -> None:
+        """The "search notes" shortcut: open the note list with the cursor in its search box
+        (text selected, so typing replaces the last search). Pressed again while searching, it
+        goes back to the note."""
+        if self.note_list.isVisible() and self.note_list.search_has_focus():
+            self.editor.setFocus()
+            return
+        self.note_list.setVisible(True)
+        self.note_list.focus_search()
 
     def move_by(self, dx: int, dy: int) -> None:
         """Move the window by (dx, dy) pixels."""
@@ -241,6 +261,14 @@ class MainWindow(ThemedWindowMixin, QWidget):
             shortcut.activated.connect(lambda dx=dx, dy=dy: self._move_by_step(dx, dy))
             shortcuts[direction] = shortcut
         return shortcuts
+
+    def _create_local_shortcut(self, callback) -> QShortcut:
+        """A shortcut active while any part of this window has the keyboard; its key comes
+        from Settings (``apply_settings``)."""
+        shortcut = QShortcut(QKeySequence(), self)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(callback)
+        return shortcut
 
     def _move_by_step(self, dx: int, dy: int) -> None:
         step = self._settings.window_move_step
@@ -285,6 +313,8 @@ class MainWindow(ThemedWindowMixin, QWidget):
             fav_collapsed=settings.equation_fav_collapsed,
             all_collapsed=settings.equation_all_collapsed,
             templates=settings.equation_templates,
+            shortcut_mode=settings.shortcut_equation_mode,
+            shortcut_symbols=settings.shortcut_equation_symbols,
         )
         self.editor.set_accent_color(accent)
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
@@ -297,10 +327,25 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._move_shortcuts["down"].setKey(QKeySequence(settings.shortcut_move_down))
         self._move_shortcuts["left"].setKey(QKeySequence(settings.shortcut_move_left))
         self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
+        self._backdrop_shortcut.setKey(QKeySequence(settings.shortcut_toggle_backdrop))
+        self._search_shortcut.setKey(QKeySequence(settings.shortcut_search_notes))
 
     def on_appearance_changed(self, appearance: Appearance) -> None:
         self._resolved_bg = appearance.background
         self._resolved_border = str(appearance.theme.get("border_color", "#3e3e3e"))
+        self._apply_icons(str(appearance.theme.get("text_color", "#f0f0f0")))
+
+    def _apply_icons(self, color: str) -> None:
+        """Tint the SVG icons (``resources/icons``) with the theme's text colour. Runs during
+        construction too, before the buttons exist."""
+        for button, name in getattr(self, "_strip_buttons", ()):
+            if button.property("qnIconName"):
+                icons.retint(button, color)
+            else:
+                icons.set_icon(button, name, color)
+        toolbar = getattr(self, "toolbar", None)
+        if toolbar is not None:
+            toolbar.apply_icons(color)
 
     # -- remembered size and position ----------------------------------------
 

@@ -164,7 +164,12 @@ class NoteListPanel(QWidget):
         return None
 
     def focus_search(self) -> None:
+        """Put the cursor in the search box with its text selected (typing replaces it)."""
         self._search_box.setFocus()
+        self._search_box.selectAll()
+
+    def search_has_focus(self) -> bool:
+        return self._search_box.hasFocus()
 
     def _selected_note_ids(self) -> List[int]:
         selected = self._list.selectedItems()

@@ -1,14 +1,21 @@
 # Equations: brief
 
-Full version: `../detailed/equations.md`. Code: `equations/`, `native/ratex_bridge/`, `resources/native/`, `ui/equation_dialog.py`.
+Full version: `../detailed/equations.md`. Code: `equations/`, `native/ratex_bridge/`, `resources/native/`, `ui/equation_dialog.py`, `ui/equation_session.py`, `ui/equation_panel.py`.
 
 * **LaTeX is the only stored form**: `<img src="equation://v2/<base64 json>">` in the note HTML.
 * **One engine, one door.** RaTeX (Rust, loaded as a DLL with `ctypes`) produces SVG, PDF and a layout tree. Only `equations/renderer.py` may call it.
 * **The forked RaTeX** adds `ratex_layout_json` (box tree with source ranges) for the visual editor. Rust is build-time only.
 * **Painting:** the note editor draws cached, tinted SVG as vectors at any size. Bitmaps exist only for dialog previews. All caches are byte-bounded.
 * **Visual editor** (`equations/wysiwyg/`): Qt-free model and editing rules; caret and selection come from the box tree; invalid LaTeX keeps the last good render.
+* **Editing in place** (`ui/equation_session.py`): clicking an equation in the note makes that one inline object paint the live editor (`EquationCanvas`); the note keeps the keyboard. One undo step per edit. Settings → Equations → "Edit equations in the note" turns it off (the window is used instead). A subtle outline marks the live equation; invalid LaTeX shows a tooltip. The note's own text caret is hidden by telling Qt the text control lost focus (not by width 0, which still draws a hairline at fractional display scaling). *(Present in the inline-editing patch, not in the 25 Oct UI patch's base.)*
+* **Side panel** (`ui/equation_panel.py`): symbols and tools beside the note while an equation is live; never takes focus; closed with its ✕ it stays closed until Settings → "Show the symbol panel". *(Same patch.)* Its matrix row/column and root-index tools are the same controls that now live in the popup's bottom bar; if the panel keeps them above or beside the equation they can make it move, so give them the same fixed-height treatment.
+* **Popup window layout** (`ui/equation_dialog.py`): the bottom bar is one fixed-height row, `[matrix / root tools] [error text] [?] [OK] [Cancel]`. The matrix tools (+ Row, + Col, − Row, − Col, brackets) appear while the caret is in a matrix and the root-index toggle while it is in a root, so the editor above never moves or rescales. The old hint line is gone; the "?" button lists the keys. Minimum width 540 so the bar never clips.
+* **Equation editor shortcuts** (this window only, in Settings → Shortcuts, empty disables): Visual ⇄ LaTeX `Ctrl+Shift+L`, show/hide the symbol list `Ctrl+Shift+S`. The note editor passes the keys when it opens the window and updates an open one when Settings change.
+* **Typing rules (visual editor):** a typed space is written `\;` so it shows at once (plain space only inside `\text{}` and right after a complete command, where it just ends the command). `{` / `}` type the brace glyphs `\{` / `\}`, except after `^` / `_` (a group) and after a structure command like `\frac` (its slots).
 * **LaTeX mode** takes real LaTeX plus `a/b` and `sqrt(x)`. A toggle in one non-modal dialog switches modes.
 * **Favourites** (re-orderable symbols with named separators) are saved in settings.
+* **Templates:** the user's own LaTeX snippets (`equation_templates` in settings: name, LaTeX, optional shortcut; `‸` or the first `{}` marks the caret). They show in the `\` list and the All symbols list ("My templates"), can be dragged into favourites; "+ Template" creates, right-click edits or deletes.
 * **No engine** (not Windows, DLL missing): equations show a placeholder, the app keeps running.
-* **Tests:** 592 pass anywhere; set `QUICK_NOTES_RATEX_DLL` to `dev_tools/lib/libquick_notes_ratex_bridge.so` for 727 pass and 2 expected failures.
-* **Watch out:** leftover modules from the old two-editor design; two Rust passes per keystroke (cheap).
+* **Tests:** with `QUICK_NOTES_RATEX_DLL` set to `dev_tools/lib/libquick_notes_ratex_bridge.so`, 930 pass and the 2 expected failures remain (782 pass, 153 skipped without it). Only checked on Linux so far; Windows needs a hand check (`docs/plans/inline-equation-editing.md`). The matrix and root bar tests need the real engine (the fake cannot lay out matrices).
+* **Watch out:** leftover modules from the old two-editor design; two Rust passes per keystroke (cheap, about 5 ms a key).
+* **Open:** copying a selection of mixed text and equations works inside the app; pasting into other apps (Word, chat apps) is untested, see the copy formats in `ui/equation_clipboard.py`.
