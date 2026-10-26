@@ -7,3 +7,12 @@ native/ratex_bridge/tools/corpus.txt -text
 native/ratex_bridge/src/lib.rs text eol=crlf
 native/ratex_bridge/Cargo.toml text eol=crlf
 *.ps1 text eol=crlf
+
+# Normalize project text files in Git; use CRLF in Windows working trees.
+*.py text eol=crlf
+*.md text eol=crlf
+*.json text eol=crlf
+*.jsonl text eol=crlf
+*.yaml text eol=crlf
+*.yml text eol=crlf
+*.toml text eol=crlf

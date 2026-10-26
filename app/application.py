@@ -162,6 +162,7 @@ class QuickNotesApp:
         self.window.geometry_committed.connect(self.save_window_geometry)
         self.window.toggle_backdrop_requested.connect(self.toggle_backdrop_style)
         self.window.editor.equation_dialog_opened.connect(self.windows.register)
+        self.window.equation_panel_created.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
         self.tray.new_note_requested.connect(self.create_new_note)
@@ -565,6 +566,7 @@ class QuickNotesApp:
         """Remember symbol-list favourites, the last editor mode and list visibility."""
         mapping = {"favorites": "equation_favorites", "templates": "equation_templates", "last_mode": "equation_last_mode",
                    "palette_open": "equation_palette_open",
+                   "panel_offset": "equation_panel_offset",
                    "dialog_size": "equation_dialog_size",
                    "dialog_size_compact": "equation_dialog_size_compact",
                    "fav_collapsed": "equation_fav_collapsed",

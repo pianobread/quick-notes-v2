@@ -30,7 +30,7 @@ from collections import OrderedDict
 from typing import Optional
 from urllib.parse import unquote_to_bytes
 
-from PySide6.QtCore import QByteArray, QObject, QRectF, QSize, QSizeF, Qt, QUrl
+from PySide6.QtCore import QByteArray, QObject, QPointF, QRectF, QSize, QSizeF, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -39,6 +39,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QTextCharFormat,
+    QTextCursor,
     QTextDocument,
     QTextFormat,
     QTextImageFormat,
@@ -63,13 +64,35 @@ def is_equation_name(name: str) -> bool:
     return bool(name) and name.startswith("equation://")
 
 
+#: Breathing room kept around every equation inside the slot the text reserves for it, as a
+#: fraction of the equation's own font size (em).  The slot is what Qt highlights when an
+#: equation is selected and what the live-editing outline is drawn around, so without this both
+#: hugged the formula.  Resting and live equations use the same margin: entering one never moves it.
+EQUATION_MARGIN_X_EM = 0.30
+EQUATION_MARGIN_Y_EM = 0.18
+
+
+def equation_margin(em_px: float) -> tuple:
+    """``(horizontal, vertical)`` margin in px around an equation whose font size is ``em_px``."""
+    return EQUATION_MARGIN_X_EM * em_px, EQUATION_MARGIN_Y_EM * em_px
+
+
 class InlineImageHandler(QPyTextObject):
     """Replacement for Qt's built-in inline image handler (see module doc).
 
     Based on ``QPyTextObject`` -- PySide's ready-made QObject +
     QTextObjectInterface -- because a plain Python subclass of
     ``QTextObjectInterface`` is silently refused by ``registerHandler``.
+
+    **One equation can be live** (``set_active``): instead of the plain SVG it is drawn by
+    an :class:`equations.wysiwyg.canvas.EquationCanvas` -- the same SVG plus caret, selection
+    and empty-slot boxes -- in the very slot the text reserved for it, and its size is the
+    canvas's size, so the text around it reflows as it is edited.  Nothing else changes: every
+    other equation is still just a cached SVG, and nothing is created for them.
     """
+
+    #: The live equation needs repainting (blink, selection): its rectangle in document coordinates.
+    activeRepaint = Signal(QRectF)
 
     _MAX_DECODED = 24  # decoded pictures kept in memory
     _MAX_DECODED_BYTES = 64 * 1024 * 1024  # ...and never more than this much
@@ -87,6 +110,156 @@ class InlineImageHandler(QPyTextObject):
         self._scaled: "OrderedDict[tuple, QImage]" = OrderedDict()
         self._decoded_bytes = 0
         self._scaled_bytes = 0
+        # the live equation (see set_active)
+        self._active_doc: Optional[QTextDocument] = None
+        self._active_cursor: Optional[QTextCursor] = None   # sits before the object; Qt keeps it correct
+        self._active_canvas = None
+        self._active_rect = QRectF()                        # where the object was last painted
+        self._accent = QColor("#4c9ffe")                    # the outline drawn around the live equation
+
+    # -- the live equation ------------------------------------------------------
+
+    def set_active(self, doc: QTextDocument, position: int, canvas) -> None:
+        """Make the equation at ``position`` (the index of its object character) live.
+
+        ``canvas`` is an ``EquationCanvas`` already holding that equation's LaTeX.  It is
+        sized like the resting equation (the equation's own size, or the Settings default), told
+        to draw at the rectangle the text gives the object, and the text is re-laid out whenever
+        it changes.  A previous live equation is released first.
+        """
+        self.clear_active()
+        cursor = QTextCursor(doc)
+        cursor.setPosition(position)
+        # Replacing the object (writing the edit back) inserts at exactly this spot: stay put.
+        cursor.setKeepPositionOnInsert(True)
+        fmt = self.equation_format_at(doc, position)
+        if fmt is None:
+            raise ValueError(f"no equation at position {position}")
+        self._active_doc, self._active_cursor, self._active_canvas = doc, cursor, canvas
+        self._active_rect = QRectF()
+        canvas.set_font_point_size(self.em_points(fmt))
+        self._style_active(canvas)
+        canvas.set_origin_provider(self._active_origin)
+        canvas.contentChanged.connect(self._on_active_content)
+        canvas.repaintRequested.connect(self._on_active_repaint)
+        self._relayout_active()
+
+    def set_accent(self, color) -> None:
+        """The colour of the outline that marks the equation being edited."""
+        accent = QColor(color)
+        if accent.isValid() and accent != self._accent:
+            self._accent = accent
+            self.activeRepaint.emit(self.active_dirty_rect())
+
+    def _style_active(self, canvas) -> None:
+        """The live equation looks like the resting one: the note's equation colour."""
+        canvas.set_text_color(self._foreground)
+        canvas.set_caret_color(self._foreground)
+        placeholder = QColor(self._foreground)
+        placeholder.setAlpha(110)
+        canvas.set_placeholder_color(placeholder)
+
+    def sync_active_size(self) -> None:
+        """The live equation was resized (A+ / A-, Settings): follow its format's size."""
+        if self._active_canvas is None or self._active_cursor is None:
+            return
+        fmt = self.equation_format_at(self._active_doc, self._active_cursor.position())
+        if fmt is not None:
+            self._active_canvas.set_font_point_size(self.em_points(fmt))
+
+    def clear_active(self) -> None:
+        """Back to a plain SVG (the canvas itself is left for its owner to dispose of)."""
+        canvas, doc, cursor = self._active_canvas, self._active_doc, self._active_cursor
+        if canvas is None:
+            return
+        old_rect, position = self.active_dirty_rect(), cursor.position()
+        for signal, slot in ((canvas.contentChanged, self._on_active_content),
+                             (canvas.repaintRequested, self._on_active_repaint)):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self._active_doc = self._active_cursor = self._active_canvas = None
+        self._active_rect = QRectF()
+        if doc is not None:
+            doc.markContentsDirty(position, 1)           # measure the plain SVG again
+        self.activeRepaint.emit(old_rect)
+
+    def active_canvas(self):
+        return self._active_canvas
+
+    def active_position(self) -> Optional[int]:
+        """Where the live equation's object character is now (it follows edits elsewhere)."""
+        return None if self._active_cursor is None else self._active_cursor.position()
+
+    def active_rect(self) -> QRectF:
+        """The live equation's rectangle as last painted, in document coordinates (empty until
+        painted).  The editor maps mouse positions with it, so what is drawn and what is
+        clicked can never disagree."""
+        return QRectF(self._active_rect)
+
+    def active_dirty_rect(self) -> QRectF:
+        """Everything the live equation paints: its slot plus the caret, selection and empty-slot
+        boxes, which can poke out of the slot (the caret spans the whole line height)."""
+        rect = QRectF(self._active_rect)
+        canvas = self._active_canvas
+        if canvas is None or rect.isEmpty():
+            return rect
+        extra = [canvas.caret_rect_px()] + canvas.selection_rects_px() + canvas.placeholder_rects_px()
+        for r in extra:
+            if r is not None:
+                rect = rect.united(r.adjusted(-2, 0, 2, 0))
+        return rect
+
+    def _active_origin(self) -> QPointF:
+        """Where the live equation's own drawing starts: inside the slot, past the margin."""
+        canvas = self._active_canvas
+        mx, my = equation_margin(canvas.em_px()) if canvas is not None else (0.0, 0.0)
+        return self._active_rect.topLeft() + QPointF(mx, my)
+
+    def _is_active(self, doc: Optional[QTextDocument], pos: int) -> bool:
+        cursor = self._active_cursor
+        return (cursor is not None and self._active_canvas is not None
+                and (doc is None or doc is self._active_doc) and cursor.position() == pos)
+
+    def _relayout_active(self) -> None:
+        if self._active_doc is not None and self._active_cursor is not None:
+            self._active_doc.markContentsDirty(self._active_cursor.position(), 1)
+
+    def _on_active_content(self) -> None:
+        self._relayout_active()
+
+    def _on_active_repaint(self) -> None:
+        if not self._active_rect.isEmpty():
+            self.activeRepaint.emit(self.active_dirty_rect())
+
+    @staticmethod
+    def equation_format_at(doc: QTextDocument, position: int) -> Optional[QTextImageFormat]:
+        """The equation whose object character sits at ``position``, or None.
+
+        Any position is safe to ask about: one past the end of the note (or before its start) is
+        simply "no equation" -- Qt would print "setPosition: out of range" for it.
+        """
+        if position < 0 or position + 1 >= doc.characterCount():   # the last "character" is the end marker
+            return None
+        if doc.characterAt(position) != "￼":      # only an object character can be an equation
+            return None
+        # Read the format of exactly this character from its text fragment.  Do NOT ask a
+        # one-character ``QTextCursor`` selection for ``charFormat()``: when the selection ends
+        # at the start of a paragraph Qt describes the character *after* it, so the paragraph
+        # break in front of an equation that starts its line used to be reported as that equation
+        # (arrow keys then walked into it one position early and again and again).
+        block = doc.findBlock(position)
+        fragments = block.begin()
+        while not fragments.atEnd():
+            fragment = fragments.fragment()
+            if fragment.isValid() and fragment.position() <= position < fragment.position() + fragment.length():
+                fmt = fragment.charFormat()
+                if fmt.isImageFormat() and is_equation_name(fmt.toImageFormat().name()):
+                    return fmt.toImageFormat()
+                return None
+            fragments += 1
+        return None
 
     # -- appearance defaults (driven by Settings) -----------------------------
 
@@ -113,6 +286,11 @@ class InlineImageHandler(QPyTextObject):
         if em != self._default_em_points:
             self._default_em_points = em
             changed = True
+        if changed and self._active_canvas is not None:
+            self._style_active(self._active_canvas)
+            fmt = self.equation_format_at(self._active_doc, self._active_cursor.position())
+            if fmt is not None:
+                self._active_canvas.set_font_point_size(self.em_points(fmt))
         return changed
 
     # -- equation sizing helpers (used by the editor) -----------------------
@@ -159,6 +337,10 @@ class InlineImageHandler(QPyTextObject):
         image_fmt = QTextImageFormat(fmt.toCharFormat())
         name = image_fmt.name()
         if is_equation_name(name):
+            if self._is_active(doc, pos):
+                width, height = self._active_canvas.content_size()
+                mx, my = equation_margin(self._active_canvas.em_px())
+                return QSizeF(width + 2 * mx, height + 2 * my)
             return self._equation_size(image_fmt)
         return self._picture_size(doc, image_fmt)
 
@@ -168,13 +350,22 @@ class InlineImageHandler(QPyTextObject):
         image_fmt = QTextImageFormat(fmt.toCharFormat())
         name = image_fmt.name()
         if is_equation_name(name):
-            self._draw_equation(painter, rect, image_fmt)
+            if self._is_active(doc, pos):
+                self._draw_active(painter, rect)
+            else:
+                self._draw_equation(painter, rect, image_fmt)
         else:
             self._draw_picture(painter, rect, doc, image_fmt)
 
     # -- equations ------------------------------------------------------------
 
     def _equation_size(self, fmt: QTextImageFormat) -> QSizeF:
+        """The slot the text reserves: the picture plus its margin on every side."""
+        mx, my = equation_margin(self.em_points(fmt) * POINTS_TO_PIXELS)
+        inner = self._equation_picture_size(fmt)
+        return QSizeF(inner.width() + 2 * mx, inner.height() + 2 * my)
+
+    def _equation_picture_size(self, fmt: QTextImageFormat) -> QSizeF:
         vector = self.vector_for(fmt)
         if vector is None:
             return self._placeholder_size()
@@ -189,6 +380,8 @@ class InlineImageHandler(QPyTextObject):
 
     def _draw_equation(self, painter: QPainter, rect: QRectF, fmt: QTextImageFormat) -> None:
         vector = self.vector_for(fmt)
+        mx, my = equation_margin(self.em_points(fmt) * POINTS_TO_PIXELS)
+        rect = rect.adjusted(mx, my, -mx, -my)          # the slot is bigger than the picture
         painter.save()
         painter.setRenderHints(
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
@@ -197,6 +390,29 @@ class InlineImageHandler(QPyTextObject):
             self._draw_error_placeholder(painter, rect)
         else:
             vector.renderer.render(painter, rect)
+        painter.restore()
+
+    def _draw_active(self, painter: QPainter, rect: QRectF) -> None:
+        canvas = self._active_canvas
+        self._active_rect = QRectF(rect)      # the canvas draws (and the editor maps clicks) from this
+        painter.save()
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        canvas.paint(painter, rect, empty_box=True)
+        outline = QColor(self._accent)                # "this one is being edited": a thin accent outline
+        outline.setAlpha(150)
+        pen = QPen(outline)
+        pen.setWidthF(1.2)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 4.0, 4.0)
+        if canvas.model.stale:                # invalid LaTeX while typing: the last good picture stays
+            pen = QPen(QColor(220, 70, 70))
+            pen.setWidthF(2.0)
+            painter.setPen(pen)
+            y = rect.bottom() - 1
+            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
         painter.restore()
 
     def _draw_error_placeholder(self, painter: QPainter, rect: QRectF) -> None:

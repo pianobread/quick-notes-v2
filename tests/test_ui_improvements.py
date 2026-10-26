@@ -273,7 +273,7 @@ def test_matrix_and_root_tools_live_in_the_bottom_bar_and_nothing_moves(real_eng
     ed.insert_matrix("pmatrix", 2, 2)
     d._refresh_state()
     QApplication.processEvents()
-    assert d._context.isVisible() and d._matrix_bar.isVisible()
+    assert d._context.isVisible() and d._context._matrix_bar.isVisible()
     assert (ed.geometry(), ed.size(), d._bar.height()) == plain       # the editor did not move or resize
     ed.set_latex("x")
     d._refresh_state()
@@ -287,12 +287,12 @@ def test_matrix_buttons_in_the_bar_edit_the_matrix(real_engine):
     d.editor.insert_matrix("pmatrix", 2, 2)
     d._refresh_state()
     before = d.editor.latex()
-    for b in d._matrix_bar.findChildren(QToolButton):
+    for b in d._context._matrix_bar.findChildren(QToolButton):
         if b.toolTip().startswith("Add a row"):
             b.click()
     assert d.editor.latex() != before and d.editor.latex().count("\\\\") == 2
-    d._env_combo.setCurrentIndex(d._env_combo.findData("bmatrix"))
-    d._env_combo.activated.emit(d._env_combo.currentIndex())
+    d._context._env_combo.setCurrentIndex(d._context._env_combo.findData("bmatrix"))
+    d._context._env_combo.activated.emit(d._context._env_combo.currentIndex())
     assert "bmatrix" in d.editor.latex()
 
 
@@ -302,15 +302,15 @@ def test_root_button_is_in_the_bar_and_toggles_the_index(real_engine):
     ed.model.set_caret(len(r"\sqrt{") )
     d._refresh_state()
     QApplication.processEvents()
-    assert d._root_btn.isVisible() and d._bar.isAncestorOf(d._root_btn)
-    assert d._root_btn.text() == "+ Index"
+    assert d._context._root_btn.isVisible() and d._bar.isAncestorOf(d._context._root_btn)
+    assert d._context._root_btn.text() == "+ Index"
     plain = (ed.geometry(), d._bar.height())
-    d._root_btn.click()
+    d._context._root_btn.click()
     QApplication.processEvents()
-    assert d._root_btn.text() == "\u2212 Index" and "[" in d.editor.latex()
+    assert d._context._root_btn.text() == "\u2212 Index" and "[" in d.editor.latex()
     assert (ed.geometry(), d._bar.height()) == plain
-    d._root_btn.click()
-    assert d._root_btn.text() == "+ Index" and "[" not in d.editor.latex()
+    d._context._root_btn.click()
+    assert d._context._root_btn.text() == "+ Index" and "[" not in d.editor.latex()
 
 
 def test_status_replaces_nothing_it_just_shows_the_error():

@@ -22,7 +22,8 @@ ed.set_latex("x^2");  ed.latex()
 | `model.py` | `EditorModel`: text, caret/selection, undo, last-good layout, placeholders |
 | `symbols.py` | `\alpha`-style completion table |
 | `fake_layout.py` | pure-Python stand-in for the engine (tests only) |
-| `widget.py` | the Qt widget (painting, mouse, keyboard, completion popup) |
+| `canvas.py` | `EquationCanvas` (Qt, not a widget): owns the model; geometry, painting, keys, mouse positions, completion list, caret blink. Shared by every host |
+| `widget.py` | the equation window's editor: a thin host around the canvas (frame, margins, scroll bar, focus, Qt event forwarding) |
 
 ## Behaviour
 
@@ -30,7 +31,7 @@ ed.set_latex("x^2");  ed.latex()
 `sqrt` -> `\sqrt{}` · `\alp` + Tab/Enter completes · extra consecutive spaces -> `\;` ·
 arrows walk the structure, Up/Down move between numerator/denominator, Home/End
 stay in the current slot · Backspace/Delete remove empty structures and unwrap
-others · invalid LaTeX never raises: the last good render stays, `stale` is set and
+others (never a dead key: at a script's base they act on what precedes the whole script; see `tests/wysiwyg/test_dead_keys.py`) · invalid LaTeX never raises: the last good render stays, `stale` is set and
 edits degrade to plain text until the text is valid again.
 
 ## Tests and demo

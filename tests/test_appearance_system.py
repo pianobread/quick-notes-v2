@@ -231,11 +231,13 @@ def test_autocomplete_lists_use_the_popup_look():
         win.close()
 
 
-def test_horizontal_scroll_bar_shows_only_while_hovered():
+def test_horizontal_scroll_bar_shows_only_when_the_pointer_is_near_it(monkeypatch):
+    """Details of the proximity rule are in tests/test_scroll_reveal.py; this is the smoke test."""
     import time
     from PySide6.QtCore import QEvent, QPoint
     from PySide6.QtGui import QEnterEvent
     from PySide6.QtWidgets import QScrollArea, QWidget
+    from ui import scroll_reveal
     from ui.scroll_reveal import _Revealer
     win = Plain()
     try:
@@ -244,12 +246,19 @@ def test_horizontal_scroll_bar_shows_only_while_hovered():
         inner.setFixedSize(2000, 40)
         area.setWidget(inner)
         area.resize(200, 80)
+        win.resize(260, 140)
+        win.show()
         area.show()
         QApplication.processEvents()
-        revealer = area.horizontalScrollBar().findChild(_Revealer)
+        bar = area.horizontalScrollBar()
+        revealer = bar.findChild(_Revealer)
         assert revealer is not None
+        near = bar.mapToGlobal(QPoint(bar.width() // 2, bar.height() // 2))
+        monkeypatch.setattr(scroll_reveal, "_pointer_position", lambda: near)
         QApplication.sendEvent(area, QEnterEvent(QPoint(5, 5), QPoint(5, 5), QPoint(5, 5)))
         assert revealer.state == "on"
+        far = QPoint(near.x(), near.y() - 400)
+        monkeypatch.setattr(scroll_reveal, "_pointer_position", lambda: far)
         QApplication.sendEvent(area, QEvent(QEvent.Type.Leave))
         for _ in range(40):
             QApplication.processEvents()

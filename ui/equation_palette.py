@@ -475,6 +475,7 @@ class SymbolPalette(QWidget):
         self._fav.changed.connect(lambda: self.favoritesChanged.emit(self._fav.items()))
         self._fav_header.toggled.connect(lambda c: self._on_section("fav", c))
         self._all_header.toggled.connect(lambda c: self._on_section("all", c))
+        self._search_shown = True
         self._apply_collapsed()
 
     # ---- collapsing -----------------------------------------------------------------
@@ -497,7 +498,7 @@ class SymbolPalette(QWidget):
             (self._all_header, self._all_pane, (self._search, self._all_scroll)),
         ):
             for w in body:
-                w.setVisible(not header.collapsed)
+                w.setVisible(not header.collapsed and (w is not self._search or self._search_shown))
             pane.setMaximumHeight(header_h + 6 if header.collapsed else unlimited)
         both = self._fav_header.collapsed and self._all_header.collapsed
         self._split.setMaximumHeight(2 * (header_h + 6) + self._split.handleWidth() if both else unlimited)
@@ -510,6 +511,16 @@ class SymbolPalette(QWidget):
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sa.setWidget(widget)
         return sa
+
+    def set_search_visible(self, visible: bool) -> None:
+        """Hide the search box for hosts that never take the keyboard (the in-place side panel);
+        they narrow the list with :meth:`set_filter` instead."""
+        self._search_shown = bool(visible)
+        self._apply_collapsed()
+
+    def set_filter(self, text: str) -> None:
+        """Narrow the 'all symbols' list to ``text`` (empty: show everything)."""
+        self._search.setText(text)
 
     def favorite_items(self) -> List[Dict[str, str]]:
         return self._fav.items()

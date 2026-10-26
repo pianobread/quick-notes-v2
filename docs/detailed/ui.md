@@ -106,6 +106,7 @@ Appearance.from_settings()  -->  appearance_manager().set(appearance)  -- change
   show a tick/dot/chevron from a file, so `_indicator_image()` draws small PNGs (plus `@2x`) with
   QPainter into `<temp>/quick_notes_ui/` once per colour. Image URLs are quoted (paths with spaces).
   If an image cannot be written the rule is skipped (box and fill still show).
+* **Scroll areas are transparent** in every `themedWindow` (`surface_overrides()`), not only in a `QDialog`; without it the viewport of a scroll area in a plain themed window (the equation side panel) fills with the default palette colour.
 * **Horizontal scroll bar** states are `QScrollBar[reveal="off|dim|on"]` (see section 7).
 * **Alpha constants to tune** (never tuned on a real Windows screen): the four control alphas,
   `POPUP_FILL_ALPHA=140`, `POPUP_TINT_ALPHA=120`, `EDITOR_ALPHA=200`.
@@ -143,8 +144,13 @@ given the app stylesheet explicitly in `tray.py`.
 ## 7. Scrolling
 
 * `scroll_reveal.py`: an application-wide filter finds every horizontal `QScrollBar` when it is
-  first styled and attaches a `_Revealer`. The handle is invisible until the pointer is over the
-  scroll area (or the bar is used / scrolled), then fades out ~0.45 s after the pointer leaves.
+  first styled and attaches a `_Revealer`. The handle is invisible until the pointer comes within
+  `NEAR_PX` (36 px) of the bar itself (or the bar is used / scrolled / dragged), then fades out
+  ~0.45 s after the pointer moves away; being elsewhere over the scroll area does not show it. The
+  check runs on Qt's hover events (the area, its viewport and the bar get `WA_Hover`), never on
+  a repeating timer (a repeating timer per bar crashed Qt's timer dispatch in a long test run);
+  `_pointer_position()` is a function of its own so tests can move the pointer. The revealer must
+  not store the scroll area: a reference cycle through Qt objects crashed Python's garbage collector.
   States `on` / `dim` / `off` are the dynamic property `reveal`, styled in `theme.py`. The bar still
   reserves its thin strip when hidden. Slots are connected with lambdas: PySide could not resolve
   the bound methods of that QObject (`Slot '_Revealer::' not found`).

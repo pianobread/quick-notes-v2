@@ -14,4 +14,4 @@ Full version: `../detailed/ui.md` (not yet updated for the 25 Oct changes below)
 * **Pop-ups** (menus, combo lists, autocomplete) are handled by one application-wide filter in `popup_surface.py`: Acrylic when possible, opaque otherwise.
 * **Modal dialogs** go through `run_modal()` so they are deleted after `exec()`. Only non-modal windows may join `WindowGroup`.
 * **If something looks black on Windows:** it is almost always an unthemed top-level window or a pop-up with a transparent fill.
-* **Not verified on real Windows:** the Solid/Acrylic switch and the two default levels (0.92 / 0.45), pop-up Acrylic details, the alpha constants, hover scroll bars, icon sharpness at 125 / 150 % scaling. See `../project/open-issues.md`.
+* **Not verified on real Windows:** the Solid/Acrylic switch and the two default levels (0.92 / 0.45), pop-up Acrylic details, the alpha constants, proximity scroll bars (they show only when the pointer is near the bar), icon sharpness at 125 / 150 % scaling. See `../project/open-issues.md`.

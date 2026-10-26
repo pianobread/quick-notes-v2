@@ -172,6 +172,14 @@ def surface_overrides() -> str:
         QTextEdit, QListWidget { background-color: transparent; }
         QDialog[themedWindow="true"] { background-color: transparent; }
         QSplitter { background: transparent; }
+        /* Scroll areas inside a themed window that is not a QDialog (the in-place equation side
+           panel): without this their viewport fills with the default palette colour. */
+        QWidget[themedWindow="true"] QScrollArea,
+        QWidget[themedWindow="true"] QScrollArea > QWidget,
+        QWidget[themedWindow="true"] QScrollArea > QWidget > QWidget {
+            background: transparent;
+            background-color: transparent;
+        }
     """
 
 

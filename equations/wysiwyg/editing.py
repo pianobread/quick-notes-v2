@@ -426,37 +426,45 @@ def backspace(text: str, caret: int, st: Optional[Structure]) -> Result:
                 continue
             return _remove_leaf(st, slot, prev, caret)
         owner = slot.owner
-        if (owner is not None and owner.struct in ("supsub", "oplimits") and slot.role == "base"
-                and not slot.items):
-            # an empty base: Backspace acts on whatever precedes the whole script item
+        if owner is not None and owner.struct in ("supsub", "oplimits") and slot.role == "base":
+            # The start of a script item's base is also "just in front of the whole item"
+            # (``a-|x_{1}``: the caret after the minus is the start of the base ``x``).  There is
+            # nothing to unwrap there: Backspace acts on whatever precedes the whole script item.
             slot, idx = owner.parent, owner.parent.items.index(owner)
             caret = owner.start
             continue
-        break
-    # at the start of a slot
-    owner = slot.owner
-    if owner is None:
-        # root: delete stray whitespace to the left, if any
-        return Edit(text[:caret - 1] + text[caret:], caret - 1) if caret > 0 and text[caret - 1].isspace() else None
-    if owner.struct == "array":
-        body = re.sub(r"\\\\|&|\s+", "", text[owner.start:owner.end])
-        # the engine can omit cells (a trailing row ending in an empty cell), so
-        # also require that the *source* of the body holds nothing but separators
-        if _all_empty(st, owner) and not body:
-            return _delete_item_range(text, *_whole_array(owner))
-        i = owner.slots.index(slot)
-        if i > 0:                                   # to the end of the previous cell
-            return Move(owner.slots[i - 1].content[1])
-        return Move(owner.start)
-    if owner.struct == "radical" and slot.role == "index":
-        if not slot.items and not _slot_content_text(st, slot).strip():
-            return remove_root_index(st, owner)
-        return Move(owner.start)
-    if owner.struct in ("supsub", "oplimits"):
-        return _unwrap(st, owner, slot)
-    if _all_empty(st, owner):
-        return _delete_item_range(text, owner.start, owner.end)
-    return _unwrap(st, owner, slot)
+        # at the start of a slot
+        if owner is None:
+            # root: delete stray whitespace to the left, if any
+            return Edit(text[:caret - 1] + text[caret:], caret - 1) if caret > 0 and text[caret - 1].isspace() else None
+        if owner.struct == "array":
+            body = re.sub(r"\\\\|&|\s+", "", text[owner.start:owner.end])
+            # the engine can omit cells (a trailing row ending in an empty cell), so
+            # also require that the *source* of the body holds nothing but separators
+            if _all_empty(st, owner) and not body:
+                return _delete_item_range(text, *_whole_array(owner))
+            i = owner.slots.index(slot)
+            if i > 0:                                   # to the end of the previous cell
+                return Move(owner.slots[i - 1].content[1])
+            front = _whole_array(owner)[0]              # first cell: out, in front of the matrix
+            if front != caret:
+                return Move(front)
+            slot, idx, caret = owner.parent, owner.parent.items.index(owner), owner.start
+            continue
+        if owner.struct == "radical" and slot.role == "index":
+            if not slot.items and not _slot_content_text(st, slot).strip():
+                return remove_root_index(st, owner)
+            return Move(owner.start)
+        if owner.struct in ("supsub", "oplimits"):
+            return _unwrap(st, owner, slot)
+        if _all_empty(st, owner):
+            return _delete_item_range(text, owner.start, owner.end)
+        unwrapped = _unwrap(st, owner, slot)
+        if unwrapped.text != text:
+            return unwrapped
+        # Nothing to unwrap (a matrix cell's group has no braces of its own): the caret is really
+        # just in front of the owner, so Backspace acts on whatever precedes it.
+        slot, idx, caret = owner.parent, owner.parent.items.index(owner), owner.start
 
 
 def delete_forward(text: str, caret: int, st: Optional[Structure]) -> Result:
@@ -466,20 +474,31 @@ def delete_forward(text: str, caret: int, st: Optional[Structure]) -> Result:
         return Edit(text[:caret] + text[caret + 1:], caret)
     pos = st.locate(caret)
     slot, idx = pos.slot, pos.idx
-    if idx < len(slot.items):
-        nxt = slot.items[idx]
-        if nxt.is_struct and nxt.slots:
-            if _all_empty(st, nxt):
-                return _delete_item_range(text, min(caret, nxt.start), nxt.end)
-            return Move(nxt.slots[0].content[0])
-        return _remove_leaf(st, slot, nxt, caret)
-    owner = slot.owner
-    if owner is None:
-        return Edit(text[:caret] + text[caret + 1:], caret) if text[caret:caret + 1].isspace() else None
-    i = owner.slots.index(slot)
-    if i + 1 < len(owner.slots):
-        return Move(owner.slots[i + 1].content[0])
-    return Move(owner.end)
+    while True:
+        if idx < len(slot.items):
+            nxt = slot.items[idx]
+            if nxt.is_struct and nxt.slots:
+                if _all_empty(st, nxt):
+                    return _delete_item_range(text, min(caret, nxt.start), nxt.end)
+                inside = nxt.slots[0].content[0]
+                if inside != caret:
+                    return Move(inside)                       # step into the structure
+                slot, idx = nxt.slots[0], 0                   # already at its start: delete from there
+                continue
+            return _remove_leaf(st, slot, nxt, caret)
+        owner = slot.owner
+        if owner is None:
+            return Edit(text[:caret] + text[caret + 1:], caret) if text[caret:caret + 1].isspace() else None
+        i = owner.slots.index(slot)
+        if i + 1 < len(owner.slots):
+            target = owner.slots[i + 1].content[0]
+        else:
+            target = _whole_array(owner)[1] if owner.struct == "array" else owner.end   # out, behind it
+        if target != caret:
+            return Move(target)
+        # That would not move the caret: it is already at the very end of the owner (a matrix body
+        # ends where its \end{..} begins, a cell's group where the cell ends).  Go on from there.
+        slot, idx = owner.parent, owner.parent.items.index(owner) + 1
 
 
 def delete_range(text: str, start: int, end: int) -> Edit:

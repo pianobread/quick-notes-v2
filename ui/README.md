@@ -28,6 +28,9 @@ each kind of surface gets that look.
 | `equation_dialog.py` | The equation editor window (Visual / LaTeX modes). |
 | `latex_line_edit.py` | The LaTeX-mode input with its autocomplete list. |
 | `equation_palette.py` | The symbol list of the equation editor. |
+| `equation_tools.py` | Controls shared by the equation window and the side panel: matrix size picker, matrix row/column and root-index buttons, the "invalid LaTeX" hint text. |
+| `equation_session.py` | In-place equation editing in the note (mixed into `NoteEditor`): the live equation, keys/mouse/IME routing, write-back, the hidden text caret, the "invalid LaTeX" tooltip. |
+| `equation_panel.py` | The side panel beside the note while an equation is live (symbols and tools); never takes keyboard focus; draggable by its title (place saved relative to the note), snaps back to the dock, closed/reopened with ✕ and Ctrl+Shift+S. |
 | `equation_clipboard.py` | Copy/paste of equations (mixed into `NoteEditor`). |
 | `inline_images.py` | Paints pictures and rendered equations inside the editor. |
 | `tray.py` | Tray icon and menu. |
@@ -143,8 +146,13 @@ given the app stylesheet explicitly in `tray.py`.
 ## 7. Scrolling
 
 * `scroll_reveal.py`: an application-wide filter finds every horizontal `QScrollBar` when it is
-  first styled and attaches a `_Revealer`. The handle is invisible until the pointer is over the
-  scroll area (or the bar is used / scrolled), then fades out ~0.45 s after the pointer leaves.
+  first styled and attaches a `_Revealer`. The handle is invisible until the pointer comes within
+  `NEAR_PX` (36 px) of the bar itself (or the bar is used / scrolled / dragged), then fades out
+  ~0.45 s after the pointer moves away; being elsewhere over the scroll area does not show it. The
+  check runs on Qt's hover events (the area, its viewport and the bar get `WA_Hover`), never on
+  a repeating timer (a repeating timer per bar crashed Qt's timer dispatch in a long test run);
+  `_pointer_position()` is a function of its own so tests can move the pointer. The revealer must
+  not store the scroll area: a reference cycle through Qt objects crashed Python's garbage collector.
   States `on` / `dim` / `off` are the dynamic property `reveal`, styled in `theme.py`. The bar still
   reserves its thin strip when hidden. Slots are connected with lambdas: PySide could not resolve
   the bound methods of that QObject (`Slot '_Revealer::' not found`).
@@ -163,7 +171,7 @@ given the app stylesheet explicitly in `tray.py`.
 * `EquationDialog` has two modes (Visual: `WysiwygEquationEditor`; LaTeX: `LatexLineEdit` + preview).
   It hands back one LaTeX string; RaTeX (a Windows DLL) is the only thing that renders LaTeX.
   The visual editor's field is `EDITOR_ALPHA` (200) see-through.
-* Context menus come from `NoteEditor.contextMenuEvent` and are ordinary `QMenu`s (so they get the
+* Context menus are built by `NoteEditor.build_context_menu` (shown by `contextMenuEvent`) and are ordinary `QMenu`s (so they get the
   pop-up treatment).
 
 ## 9. Recipes

@@ -69,6 +69,8 @@ class Settings:
     equation_templates: List[Dict[str, str]] = dataclasses.field(default_factory=list)
     equation_last_mode: str = "visual"       # "visual" | "text"
     equation_palette_open: bool = True
+    equation_panel_offset: Optional[List[int]] = None   # [dx, dy] of the moved side panel from the note's top-left (None: docked)
+    equation_inline_editing: bool = True     # click an equation to edit it where it sits (off: the window only)
     # Equation editor window: size with / without the symbol list, section collapse state
     equation_dialog_size: Optional[List[int]] = None          # [w, h] with the symbol list shown
     equation_dialog_size_compact: Optional[List[int]] = None  # [w, h] with it hidden
@@ -110,6 +112,8 @@ class Settings:
             equation_templates=_clean_templates(self.equation_templates),
             equation_last_mode=self.equation_last_mode if self.equation_last_mode in ("visual", "text") else "visual",
             equation_palette_open=bool(self.equation_palette_open),
+            equation_panel_offset=_clean_offset(self.equation_panel_offset),
+            equation_inline_editing=bool(self.equation_inline_editing),
             equation_dialog_size=_clean_size(self.equation_dialog_size),
             equation_dialog_size_compact=_clean_size(self.equation_dialog_size_compact),
             equation_fav_collapsed=bool(self.equation_fav_collapsed),
@@ -142,6 +146,17 @@ def _clean_size(raw: Any) -> Optional[List[int]]:
     except (TypeError, ValueError):
         return None
     return [min(max(w, 320), 4000), min(max(h, 240), 4000)]
+
+
+def _clean_offset(raw: Any) -> Optional[List[int]]:
+    """A saved panel offset ``[dx, dy]`` within sane bounds, or None (the panel stays docked)."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None
+    try:
+        dx, dy = int(raw[0]), int(raw[1])
+    except (TypeError, ValueError):
+        return None
+    return [min(max(dx, -8000), 8000), min(max(dy, -8000), 8000)]
 
 
 def _clean_templates(raw: Any) -> List[Dict[str, str]]:
