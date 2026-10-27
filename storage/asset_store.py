@@ -20,7 +20,7 @@ Write protocol (plan 4.4), each numbered step is a fault-injection point:
     hashed        bytes hashed (in memory, or while streaming to tmp)
     exists_check  already present AND rehashes to its name: done, nothing written
     tmp_written   written to tmp/<random>.part, flushed, fsynced, closed
-    renamed       os.replace into objects/ab/<hash> (retried on PermissionError)
+    renamed       atomically link tmp into objects/ab/<hash> (retried on PermissionError)
 
 A crash at any point leaves at worst a stray tmp file; the object either does
 not exist or is complete, because its data was flushed *before* the rename.
@@ -205,7 +205,7 @@ class AssetStore:
             pass
 
     def _publish(self, tmp: Path, asset_hash: str) -> None:
-        """Move a finished tmp file into place, retrying while another program
+        """Publish a finished tmp file, retrying while another program
         (antivirus, indexer) briefly holds it. Never leaves a half object.
 
         An object already at the target is trusted only if it rehashes to its
@@ -218,11 +218,25 @@ class AssetStore:
         if self._settle_existing(target, asset_hash):
             self._discard(tmp)
             return
+        # ``replace`` is atomic, but it is not a no-clobber operation: two
+        # writers which both saw a missing target can overwrite one another.
+        # Linking the finished staging file is atomic *and* fails if another
+        # writer got there first.  tmp and objects live under the same store
+        # root, hence on the same filesystem.
         last: Optional[OSError] = None
         for attempt in range(self._rename_retries):
             try:
-                os.replace(tmp, target)
+                os.link(tmp, target)
                 break
+            except FileExistsError:
+                # The winner may have appeared after _settle_existing().  Do
+                # not disturb it; accept it only after checking its contents.
+                if self._check(target, asset_hash, deep=True) == OK:
+                    self._discard(tmp)
+                    return
+                # A corrupt winner is preserved as evidence before trying to
+                # publish our already-fsynced copy again.
+                self.quarantine(asset_hash)
             except PermissionError as exc:
                 last = exc
                 self._sleep(self._rename_backoff * (2 ** attempt))
@@ -232,6 +246,7 @@ class AssetStore:
                 return
             self._discard(tmp)
             raise AssetError(f"could not place asset {asset_hash} (file in use?): {last}") from last
+        self._discard(tmp)
         self._step("renamed")
         _fsync_dir(target.parent)
         try:
@@ -361,8 +376,10 @@ class AssetStore:
     def _put_back(moved: Path, path: Path) -> None:
         """Return a verified-good file to its place unless someone has already
         stored the object there (``os.link`` fails rather than overwrite)."""
+        linked = False
         try:
             os.link(moved, path)
+            linked = True
         except FileExistsError:
             pass  # a writer already restored it; our copy is a redundant duplicate
         except OSError:
@@ -377,5 +394,17 @@ class AssetStore:
                     return
         try:
             moved.unlink()  # a verified-valid duplicate, safe to drop
+        except PermissionError:
+            # Published objects are deliberately read-only.  On Windows that
+            # attribute follows the rename to quarantine and prevents unlink.
+            # A successful link shares the attribute with ``path``, so restore
+            # it after removing the old directory entry.
+            try:
+                os.chmod(moved, 0o644)
+                moved.unlink()
+                if linked:
+                    os.chmod(path, 0o444)
+            except OSError:
+                logger.exception("Could not remove verified duplicate %s", moved)
         except OSError:
-            pass
+            logger.exception("Could not remove verified duplicate %s", moved)

@@ -2,6 +2,7 @@
 import os
 import stat
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -178,12 +179,12 @@ def test_torn_object_with_wrong_size_is_replaced_by_a_good_write(tmp_path):
     assert s.read(h) == DATA
 
 
-# ---- Windows-style contention on the final rename ------------------------------------------
+# ---- Windows-style contention while atomically publishing -----------------------------------
 
-def test_rename_is_retried_while_the_file_is_held(tmp_path, monkeypatch):
+def test_publish_is_retried_while_the_file_is_held(tmp_path, monkeypatch):
     sleeps = []
     s = store_at(tmp_path, sleep=sleeps.append, rename_backoff=0.01)
-    real = os.replace
+    real = os.link
     failures = {"left": 3}
 
     def flaky(src, dst):
@@ -192,19 +193,19 @@ def test_rename_is_retried_while_the_file_is_held(tmp_path, monkeypatch):
             raise PermissionError("held by antivirus")
         return real(src, dst)
 
-    monkeypatch.setattr(asset_module.os, "replace", flaky)
+    monkeypatch.setattr(asset_module.os, "link", flaky)
     h = s.put_bytes(DATA)
     assert s.read(h) == DATA
     assert sleeps == [0.01, 0.02, 0.04]  # backs off
 
 
-def test_rename_gives_up_cleanly_when_the_file_stays_locked(tmp_path, monkeypatch):
+def test_publish_gives_up_cleanly_when_the_file_stays_locked(tmp_path, monkeypatch):
     s = store_at(tmp_path, sleep=lambda _s: None, rename_retries=3)
 
     def locked(src, dst):
         raise PermissionError("locked")
 
-    monkeypatch.setattr(asset_module.os, "replace", locked)
+    monkeypatch.setattr(asset_module.os, "link", locked)
     with pytest.raises(AssetError, match="file in use"):
         s.put_bytes(DATA)
     monkeypatch.undo()
@@ -341,22 +342,10 @@ def test_asset_store_never_opens_the_database():
     assert "storage.database" not in source
 
 
-def test_identical_object_appearing_mid_write_is_accepted_not_replaced(tmp_path, monkeypatch):
-    """A second writer finishes the same bytes between our check and our rename.
-    We must succeed and leave one good object and no debris. (The narrowest
-    Windows window, the winner re-locking the file between our chmod and our
-    rename, is handled in _publish but is not reproduced by this test.)"""
+def test_identical_object_appearing_mid_write_is_accepted_not_replaced(tmp_path):
+    """A second writer wins between our check and atomic publication.
+    We must accept its verified object and leave no debris."""
     holder = {}
-    real_replace = os.replace
-
-    def windows_replace(src, dst):
-        if os.path.exists(dst) and not os.access(dst, os.W_OK) or (
-            os.path.exists(dst) and not (os.stat(dst).st_mode & stat.S_IWUSR)
-        ):
-            raise PermissionError("cannot replace a read-only file")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(asset_module.os, "replace", windows_replace)
 
     def hook(step):
         if step == "tmp_written" and "done" not in holder:
@@ -504,8 +493,11 @@ def test_quarantine_does_not_clobber_a_concurrent_valid_replacement(tmp_path, mo
     # Make the object look bad to quarantine's first look by checking a copy that is valid:
     # emulate "valid after being moved" and "a writer already restored the target".
     real_link = os.link
-
     def racing_link(src, dst):
+        # Publishing also uses hard links.  Only inject the competing writer
+        # for quarantine's put-back link, not for its own publish operation.
+        if Path(src).parent != s.quarantine_dir:
+            return real_link(src, dst)
         AssetStore(tmp_path / "assets").put_bytes(DATA)   # the competing writer finishes first
         return real_link(src, dst)                        # now raises FileExistsError
 
