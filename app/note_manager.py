@@ -13,6 +13,7 @@ from typing import List, Optional
 from datetime import datetime
 
 from models.note import Note, NoteSummary
+from storage.content_rules import is_blank
 from storage.notes_repository import NoteNotFoundError, NotesRepository
 from utils.html_text import html_to_plain_text
 
@@ -183,9 +184,7 @@ class NoteManager:
         """True if there is no current note or its content is completely empty."""
         if self._current_note is None:
             return True
-        plain = (self._current_note.plain_text or "").strip()
-        html = self._current_note.content_html or ""
-        return not plain and "<img" not in html
+        return is_blank(self._current_note.content_html, self._current_note.plain_text)
 
     def clean_empty_notes(self) -> int:
         """Purge saved empty notes, never touching the note that is open."""

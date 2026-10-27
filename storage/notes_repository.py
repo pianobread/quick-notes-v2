@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence
 
 from models.note import SUMMARY_TEXT_CHARS, Note, NoteSummary, Revision
+from storage.content_rules import is_blank, sql_has_embedded_object
 from storage.database import Database, StorageError
 
 logger = logging.getLogger(__name__)
@@ -185,7 +186,7 @@ class NotesRepository:
 
     @staticmethod
     def _is_blank(content_html: str, plain_text: str) -> bool:
-        return not (plain_text or "").strip() and "<img" not in (content_html or "")
+        return is_blank(content_html, plain_text)
 
     def _revision_due(self, cursor, note_id: int, now: datetime) -> bool:
         last = cursor.execute(
@@ -345,7 +346,8 @@ class NotesRepository:
         return self.purge(expired)
 
     def delete_empty_notes(self, exclude_ids: Sequence[int] = ()) -> int:
-        """Delete blank notes (no text and no image), except ``exclude_ids``.
+        """Delete blank notes (no text and no embedded object; see
+        ``storage.content_rules``), except ``exclude_ids``.
 
         Callers must always exclude the note that is currently open: it may
         legitimately be blank because the user has not typed yet.
@@ -360,7 +362,7 @@ class NotesRepository:
                 DELETE FROM notes
                 WHERE deleted_at IS NULL
                   AND (plain_text IS NULL OR TRIM(plain_text) = '')
-                  AND (content_html IS NULL OR content_html NOT LIKE '%<img%')
+                  AND (content_html IS NULL OR NOT """ + sql_has_embedded_object("content_html") + """)
                 """ + clause,
                 tuple(exclude),
             )

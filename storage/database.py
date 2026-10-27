@@ -57,9 +57,9 @@ class Database:
     """Owns the SQLite connection and schema for Quick Notes.
 
     A single long-lived connection is used (SQLite handles this well for
-    a single-process desktop app) with WAL journaling enabled so an
-    unexpected shutdown mid-write is unlikely to corrupt the file, and so
-    reads are not blocked by the occasional autosave write.
+    a single-process desktop app). By default it runs with the rollback
+    (``DELETE``) journal, ``synchronous=FULL`` and an exclusive lock; see
+    ``__init__`` for why. WAL is used only by tests that open two connections.
     """
 
     def __init__(
@@ -88,6 +88,37 @@ class Database:
         self._connection: Optional[sqlite3.Connection] = None
         #: Pragmas as read back from SQLite after being set (for diagnostics).
         self.applied_pragmas: dict = {}
+
+    @staticmethod
+    def needs_migration(db_path: Path) -> bool:
+        """True if ``db_path`` is an existing, non-empty database older than
+        this build's schema, i.e. ``connect()`` would change it.
+
+        Lets the caller take a backup *before* the first migration touches the
+        file. Opens a short-lived connection (no pragmas, no schema work) and
+        closes it before returning. A brand-new or empty file, or one that
+        cannot be read, answers False: the normal open path and its health
+        checks deal with those.
+        """
+        db_path = Path(db_path)
+        try:
+            if not db_path.exists() or db_path.stat().st_size == 0:
+                return False
+            conn = sqlite3.connect(str(db_path))
+        except (OSError, sqlite3.Error):
+            return False
+        try:
+            has_notes = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'"
+            ).fetchone()
+            if has_notes is None:
+                return False
+            version = conn.execute("PRAGMA user_version;").fetchone()[0]
+            return version < SCHEMA_VERSION
+        except sqlite3.Error:
+            return False
+        finally:
+            conn.close()
 
     def connect(self) -> None:
         try:

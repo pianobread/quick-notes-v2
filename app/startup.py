@@ -5,8 +5,11 @@ Order of events:
 1. Import legacy settings if this store has none.
 2. Look at the files on disk (read-only). Damaged or missing-with-history
    stores are reported, a copy is quarantined, and the *user* chooses.
-3. Open the database (durable single-owner pragmas) and run a full integrity
-   check plus a "did it shrink?" comparison with the last known-good counts.
+3. If an upgrade is pending, take a verified "premigrate" snapshot of the
+   file first (nothing may rewrite the user's data before a backup exists).
+   Then open the database (durable single-owner pragmas) and run a full
+   integrity check plus a "did it shrink?" comparison with the last
+   known-good counts.
 4. Import any not-yet-imported notes from the legacy locations (copy-only).
 5. Take verified snapshots, record the new known-good state.
 
@@ -23,7 +26,7 @@ from typing import Callable, Iterable, List, Optional
 from storage.database import Database, StorageError
 from storage.legacy_import import ImportReport, import_legacy_notes, import_legacy_settings
 from storage.notes_repository import NotesRepository
-from storage.safety import SnapshotRefused, create_snapshot, quarantine_database_files
+from storage.safety import SnapshotRefused, create_snapshot, create_snapshot_of_file, quarantine_database_files
 from storage.store import (
     DAMAGED,
     FIRST_RUN,
@@ -85,6 +88,32 @@ def _snapshot(database: Database, store: Store, label: str, events: List[str]) -
         events.append(f"snapshot {label} failed")
 
 
+def _premigration_snapshot(store: Store, db_path: Path, events: List[str]) -> Optional[StoreHealth]:
+    """Back up the file before an upgrade changes it.
+
+    Returns None when the snapshot exists and the upgrade may proceed. Returns
+    a DAMAGED health when the file fails its integrity check (the normal
+    recovery prompt then takes over, and no upgrade runs on a damaged file).
+    Raises StorageError if a backup cannot be written at all: upgrading
+    without one is the one thing this step exists to prevent.
+    """
+    try:
+        info = create_snapshot_of_file(db_path, store.backups_dir, "premigrate")
+    except SnapshotRefused as exc:
+        logger.error("Pre-migration snapshot refused: %s", exc)
+        events.append(f"snapshot premigrate refused: {exc}")
+        return StoreHealth(DAMAGED, [f"The database failed its check before an upgrade: {exc}"])
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Pre-migration snapshot failed")
+        events.append("snapshot premigrate failed")
+        raise StorageError(
+            f"Could not back up the notes database before upgrading it ({exc}). "
+            "Nothing was changed. Free some disk space or check the backups folder and start again."
+        ) from exc
+    events.append(f"snapshot premigrate: {info.note_count} notes")
+    return None
+
+
 def open_store(
     profile_dir: Path,
     db_path: Path,
@@ -121,6 +150,12 @@ def open_store(
     for _attempt in range(4):
         if health.kind in (DAMAGED, MISSING_WITH_HISTORY):
             health = _resolve(store, db_path, health, ask, events)
+
+        if Database.needs_migration(db_path):
+            blocked = _premigration_snapshot(store, db_path, events)
+            if blocked is not None:
+                health = blocked
+                continue
 
         database = Database(db_path)
         try:

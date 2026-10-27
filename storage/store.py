@@ -26,6 +26,7 @@ from storage.database import Database
 from storage.safety import (
     SIDECAR_SUFFIXES,
     SnapshotInfo,
+    _fsync_file,
     _sha256,
     inspect_database_file,
     list_snapshots,
@@ -239,7 +240,12 @@ class Store:
         folder = self.move_to_quarantine(db_path, "before-restore")
         db_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = db_path.with_name(db_path.name + ".restore.tmp")
+        try:
+            tmp.unlink()  # debris from an interrupted earlier restore
+        except OSError:
+            pass
         shutil.copy2(snapshot.path, tmp)
+        _fsync_file(tmp)
         os.replace(tmp, db_path)
         logger.warning("Restored %s over %s (previous files: %s)", snapshot.path.name, db_path, folder)
         # The user chose this state; the old known-good counts no longer apply.

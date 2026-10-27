@@ -255,6 +255,87 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
     return out
 
 
+# Files a snapshot in progress leaves behind if the process dies mid-way.
+_STALE_TMP_GLOBS = (".notes-*.tmp", ".notes-*.tmp-journal", "notes-*.json.tmp")
+#: A manifest with no database is only ever debris if it is older than this;
+#: a younger one may belong to a snapshot being published right now.
+_ORPHAN_MANIFEST_MIN_AGE_SECONDS = 600
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Persist a rename or create inside ``directory``. Windows cannot open a
+    directory for this, so it is best effort and silently skipped there."""
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _fsync_file(path: Path) -> None:
+    """Flush an existing file to disk.
+
+    Opened ``r+b`` on purpose: on Windows ``os.fsync`` calls FlushFileBuffers,
+    which needs write access, and fails with EBADF on a read-only handle.
+    Nothing is written; the file is only opened for writing so it can be flushed.
+    """
+    with open(path, "r+b") as handle:
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _write_text_durable(path: Path, text: str) -> None:
+    """temp file, flush, fsync, rename: the file is either absent or complete."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def sweep_stale_snapshot_files(backups_dir: Path) -> List[Path]:
+    """Remove debris from interrupted snapshots: leftover temp files, and
+    manifests whose database never arrived. A database *without* a manifest is
+    left alone (it may be the only copy of something); it is simply not listed.
+    Returns what was removed."""
+    backups_dir = Path(backups_dir)
+    removed: List[Path] = []
+    if not backups_dir.exists():
+        return removed
+    for pattern in _STALE_TMP_GLOBS:
+        for leftover in backups_dir.glob(pattern):
+            try:
+                leftover.unlink()
+                removed.append(leftover)
+            except OSError:
+                logger.exception("Could not remove stale snapshot temp file %s", leftover)
+    now = time.time()
+    for manifest in backups_dir.glob("notes-*.json"):
+        if manifest.with_suffix(".db").exists():
+            continue
+        try:
+            if now - manifest.stat().st_mtime < _ORPHAN_MANIFEST_MIN_AGE_SECONDS:
+                continue
+            manifest.unlink()
+            removed.append(manifest)
+        except OSError:
+            logger.exception("Could not remove orphan manifest %s", manifest)
+    if removed:
+        logger.info("Removed %d stale snapshot file(s) from %s", len(removed), backups_dir)
+    return removed
+
+
+def _integrity_problems(connection: sqlite3.Connection) -> List[str]:
+    rows = [str(r[0]) for r in connection.execute("PRAGMA integrity_check;").fetchall()]
+    return [] if rows == ["ok"] else rows
+
+
 def create_snapshot(
     database: Database,
     backups_dir: Path,
@@ -267,14 +348,73 @@ def create_snapshot(
     Raises ``SnapshotRefused`` if the live database fails its integrity
     check, so a damaged store can never rotate good backups out.
     """
-    backups_dir = Path(backups_dir)
-    backups_dir.mkdir(parents=True, exist_ok=True)
-
     problems = database.quick_check()
     if problems:
         raise SnapshotRefused("; ".join(problems[:3]))
+    return _publish_snapshot(
+        database.connection, database.db_path, backups_dir, label, keep_per_label, protect_with_notes
+    )
 
-    live = database.connection
+
+def create_snapshot_of_file(
+    db_path: Path,
+    backups_dir: Path,
+    label: str,
+    keep_per_label: int = 10,
+    protect_with_notes: int = 3,
+) -> SnapshotInfo:
+    """Like :func:`create_snapshot`, for a database file nothing has open yet.
+
+    Used before an upgrade runs (the migration step must never be the first
+    thing to touch the user's data). Opens its own short-lived connection with
+    no pragmas, no schema work and no migration, and closes it again, so the
+    caller can open the database normally afterwards. Opening normally also
+    lets SQLite roll back a hot journal left by a crash.
+    """
+    db_path = Path(db_path)
+    if not db_path.exists():
+        raise SnapshotRefused(f"{db_path} does not exist")
+    try:
+        live = sqlite3.connect(str(db_path))
+    except sqlite3.Error as exc:
+        raise SnapshotRefused(f"cannot open database: {exc}") from exc
+    try:
+        try:
+            problems = _integrity_problems(live)
+            if problems:
+                raise SnapshotRefused("; ".join(problems[:3]))
+            return _publish_snapshot(live, db_path, backups_dir, label, keep_per_label, protect_with_notes)
+        except sqlite3.Error as exc:
+            raise SnapshotRefused(f"cannot read database: {exc}") from exc
+    finally:
+        live.close()
+
+
+def _publish_snapshot(
+    live: sqlite3.Connection,
+    source_path: Path,
+    backups_dir: Path,
+    label: str,
+    keep_per_label: int,
+    protect_with_notes: int,
+) -> SnapshotInfo:
+    """Copy ``live`` into the backups folder and publish it crash-safely.
+
+    Order, so that a crash at any point leaves only debris, never a listed
+    snapshot that is incomplete:
+
+    1. backup API into ``.notes-<...>.db.tmp``, verified independently, fsynced;
+    2. manifest written (temp, fsync, rename);
+    3. database renamed to its final name. Listing needs *both* files, so the
+       snapshot becomes visible at this last step.
+
+    A crash before step 3 leaves a temp file or a manifest without a database;
+    ``sweep_stale_snapshot_files`` removes both on the next snapshot.
+    """
+    backups_dir = Path(backups_dir)
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    sweep_stale_snapshot_files(backups_dir)
+
     note_count = _count_notes(live)
 
     stamp = _utc_stamp()
@@ -302,28 +442,31 @@ def create_snapshot(
             pass
         raise SnapshotRefused(f"snapshot failed verification: {rows[:3]} notes {copied_count}/{note_count}")
 
+    _fsync_file(tmp_db)
     digest = _sha256(tmp_db)
     size = tmp_db.stat().st_size
-    os.replace(tmp_db, final_db)
-    final_manifest.write_text(
+    created = datetime.now(timezone.utc).isoformat()
+    _write_text_durable(
+        final_manifest,
         json.dumps(
             {
                 "label": label,
-                "created_utc": datetime.now(timezone.utc).isoformat(),
+                "created_utc": created,
                 "note_count": note_count,
                 "sha256": digest,
                 "size": size,
-                "source": str(database.db_path),
+                "source": str(source_path),
             },
             indent=2,
         ),
-        encoding="utf-8",
     )
+    os.replace(tmp_db, final_db)
+    _fsync_dir(backups_dir)
     info = SnapshotInfo(
         path=final_db,
         manifest_path=final_manifest,
         label=label,
-        created_utc=datetime.now(timezone.utc).isoformat(),
+        created_utc=created,
         note_count=note_count,
         sha256=digest,
         size=size,

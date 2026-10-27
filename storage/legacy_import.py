@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from storage.content_rules import is_blank
 from storage.notes_repository import NotesRepository
 from storage.safety import _sha256
 
@@ -193,7 +194,7 @@ def _parse_ts(value: str) -> Optional[datetime]:
 
 
 def _is_blank(content_html: str, plain_text: str) -> bool:
-    return not plain_text.strip() and "<img" not in content_html
+    return is_blank(content_html, plain_text)
 
 
 # ---------------------------------------------------------------------------
