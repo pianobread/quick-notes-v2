@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -42,7 +43,49 @@ CREATE INDEX IF NOT EXISTS idx_notes_deleted_at ON notes (deleted_at);
 """
 
 APPLICATION_ID = 0x514E4F54  # "QNOT": marks the file as a Quick Notes database
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+#: Format 3 (assets and components; storage plan section 4.3). All additive.
+#: ``notes.uuid`` is added separately because SQLite cannot add a UNIQUE column;
+#: it gets a unique index after the backfill instead.
+ASSETS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS assets (
+    hash TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    mime TEXT,
+    derived INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'present'
+        CHECK (state IN ('present', 'missing', 'quarantined')),
+    created_at TEXT NOT NULL
+);
+
+-- A derived index of "who uses what", rebuilt from the HTML on every save.
+-- GC never trusts it (plan 4.5); it exists for "where is this used" queries.
+CREATE TABLE IF NOT EXISTS asset_refs (
+    owner_type TEXT NOT NULL CHECK (owner_type IN ('note', 'revision', 'manifest')),
+    owner_id TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    PRIMARY KEY (owner_type, owner_id, hash)
+);
+CREATE INDEX IF NOT EXISTS idx_asset_refs_hash ON asset_refs (hash);
+
+-- Immutable component manifests (plan 4.1a), identified by their own SHA-256.
+CREATE TABLE IF NOT EXISTS component_manifests (
+    hash TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- One draft slot per component being edited (plan 4.1c).
+CREATE TABLE IF NOT EXISTS component_drafts (
+    note_id INTEGER NOT NULL,
+    slot TEXT NOT NULL,
+    native_hash TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (note_id, slot)
+);
+"""
 
 
 class StorageError(Exception):
@@ -154,27 +197,70 @@ class Database:
     def _migrate(self, conn: sqlite3.Connection) -> None:
         """Additive, transactional upgrades. Nothing is dropped or rewritten,
         so an interrupted upgrade rolls back and the old data is untouched.
+        Each step is its own transaction and is safe to run again.
 
         v2: ``notes.deleted_at`` (Trash) and the ``note_revisions`` table.
+        v3: asset catalog, component manifests/drafts, and ``notes.uuid``.
         """
         version = conn.execute("PRAGMA user_version;").fetchone()[0]
-        if version >= 2:
-            return
+        if version < 2:
+            self._migrate_v2(conn)
+        if version < 3:
+            self._migrate_v3(conn)
+
+    def _migrate_v2(self, conn: sqlite3.Connection) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(notes);")}
         statements = ["BEGIN IMMEDIATE;"]
         if "deleted_at" not in columns:
             statements.append("ALTER TABLE notes ADD COLUMN deleted_at TEXT;")
         statements.append(REVISIONS_SCHEMA)
         statements.append("COMMIT;")
+        self._run_script(conn, "\n".join(statements))
+        logger.info("Database upgraded to format 2 (Trash and note history).")
+
+    def _migrate_v3(self, conn: sqlite3.Connection) -> None:
+        """Create the asset tables and give every note a UUID, in one transaction.
+
+        The UUID is only a stable identity for import/export de-duplication on
+        one device. Existing rows are small and their HTML is not touched.
+        """
         try:
-            conn.executescript("\n".join(statements))
+            conn.execute("BEGIN IMMEDIATE;")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(notes);")}
+            if "uuid" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN uuid TEXT;")
+            missing = conn.execute("SELECT id FROM notes WHERE uuid IS NULL OR uuid = '';").fetchall()
+            conn.executemany(
+                "UPDATE notes SET uuid = ? WHERE id = ?;",
+                [(str(uuid.uuid4()), row[0]) for row in missing],
+            )
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_uuid ON notes (uuid);")
+            # executescript() would commit our transaction, so run the schema
+            # statement by statement. Comment lines are dropped first so a ";"
+            # inside a comment cannot split a statement.
+            code = "\n".join(l for l in ASSETS_SCHEMA.splitlines() if not l.lstrip().startswith("--"))
+            for statement in code.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+            conn.execute("COMMIT;")
         except sqlite3.Error:
             try:
                 conn.execute("ROLLBACK;")
             except sqlite3.Error:
                 pass
             raise
-        logger.info("Database upgraded to format 2 (Trash and note history).")
+        logger.info("Database upgraded to format 3 (assets, components, note UUIDs).")
+
+    @staticmethod
+    def _run_script(conn: sqlite3.Connection, script: str) -> None:
+        try:
+            conn.executescript(script)
+        except sqlite3.Error:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
 
     def _check_application_id(self, conn: sqlite3.Connection) -> None:
         current = conn.execute("PRAGMA application_id;").fetchone()[0]

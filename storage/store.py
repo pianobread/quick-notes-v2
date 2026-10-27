@@ -82,6 +82,7 @@ class Store:
         self.profile_dir = Path(profile_dir)
         self.backups_dir = Path(backups_dir) if backups_dir else self.profile_dir / "backups"
         self.quarantine_dir = Path(quarantine_dir) if quarantine_dir else self.profile_dir / "quarantine"
+        self.assets_dir = self.profile_dir / "assets"
         self.identity_path = self.profile_dir / "identity.json"
         self.state_path = self.profile_dir / "state.json"
         self.restore_request_path = self.profile_dir / "restore-request.json"

@@ -4,6 +4,7 @@ objects and SQL rows.
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence
 
@@ -83,10 +84,10 @@ class NotesRepository:
         with self._db.transaction() as cursor:
             cursor.execute(
                 """
-                INSERT INTO notes (content_html, plain_text, created_at, modified_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO notes (content_html, plain_text, created_at, modified_at, uuid)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (content_html, plain_text, now, now),
+                (content_html, plain_text, now, now, str(uuid.uuid4())),
             )
             new_id = cursor.lastrowid
 
@@ -110,10 +111,16 @@ class NotesRepository:
         with self._db.transaction() as cursor:
             cursor.execute(
                 """
-                INSERT INTO notes (content_html, plain_text, created_at, modified_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO notes (content_html, plain_text, created_at, modified_at, uuid)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (content_html, plain_text, _format_timestamp(created), _format_timestamp(modified)),
+                (
+                    content_html,
+                    plain_text,
+                    _format_timestamp(created),
+                    _format_timestamp(modified),
+                    str(uuid.uuid4()),
+                ),
             )
             new_id = cursor.lastrowid
 

@@ -98,6 +98,11 @@ def get_backups_dir() -> Path:
     return _sub("backups")
 
 
+def get_assets_dir() -> Path:
+    """Root of the content-addressed asset store (see storage/asset_store.py)."""
+    return _sub("assets")
+
+
 def get_quarantine_dir() -> Path:
     return _sub("quarantine")
 
