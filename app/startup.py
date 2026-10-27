@@ -23,6 +23,9 @@ import logging
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional
 
+from storage.asset_health import PendingDraft, VerifyReport, check_drafts, verify_assets
+from storage.asset_store import AssetStore
+from storage.catalog import AssetCatalog
 from storage.database import Database, StorageError
 from storage.legacy_import import ImportReport, import_legacy_notes, import_legacy_settings
 from storage.notes_repository import NotesRepository
@@ -70,6 +73,11 @@ class StartupResult:
     unclean_previous_exit: bool
     import_report: Optional[ImportReport]
     events: List[str]
+    asset_store: Optional[AssetStore] = None
+    catalog: Optional[AssetCatalog] = None
+    asset_report: Optional[VerifyReport] = None
+    #: Component editing checkpoints left by an editor that closed abnormally.
+    pending_drafts: List[PendingDraft] = dataclasses.field(default_factory=list)
 
 
 def _count_notes(database: Database) -> int:
@@ -208,6 +216,7 @@ def open_store(
     _snapshot(database, store, "startup", events)
     store.record_known_good(_count_notes(database), _db_size(db_path))
     previous_clean = store.mark_started()
+    asset_store, asset_catalog, asset_report, drafts = _prepare_assets(database, store, previous_clean, events)
     return StartupResult(
         database=database,
         store=store,
@@ -215,7 +224,44 @@ def open_store(
         unclean_previous_exit=previous_clean is False,
         import_report=report,
         events=events,
+        asset_store=asset_store,
+        catalog=asset_catalog,
+        asset_report=asset_report,
+        pending_drafts=drafts,
     )
+
+
+def _prepare_assets(
+    database: Database, store: Store, previous_clean: Optional[bool], events: List[str]
+):
+    """Open the asset store and run the cheap start-up checks (plan 4.7).
+
+    Never stops the app: a problem here is logged and reported in ``events``.
+    Returns (asset_store, catalog, report, pending_drafts); the store and
+    catalog are None only if they could not be created at all.
+    """
+    catalog = AssetCatalog(database)
+    asset_store = AssetStore(store.assets_dir)
+    report: Optional[VerifyReport] = None
+    drafts: List[PendingDraft] = []
+    try:
+        asset_store.ensure_layout()
+        swept = asset_store.sweep_tmp()  # nothing can be in flight at start
+        if swept:
+            events.append(f"removed {swept} stale asset temp file(s)")
+        if previous_clean is not True:
+            # Unclean (or unknown) exit: re-check what was written since the last
+            # clean shutdown, or everything if no such time was recorded.
+            since = store.state().get("last_clean_shutdown_utc")
+            report = verify_assets(catalog, asset_store, catalog.list_assets(created_since=since))
+            events.append(f"asset check: {report.summary()}")
+        drafts = check_drafts(catalog, asset_store)
+        if drafts:
+            events.append(f"{len(drafts)} unsaved component draft(s) found")
+    except Exception:  # noqa: BLE001 - asset housekeeping must not stop the app
+        logger.exception("Asset start-up checks failed")
+        events.append("asset start-up checks failed")
+    return asset_store, catalog, report, drafts
 
 
 def _db_size(db_path: Path) -> int:

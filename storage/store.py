@@ -136,6 +136,7 @@ class Store:
     def mark_clean_shutdown(self, notes: int, db_size: int) -> None:
         self._update_state(
             clean_shutdown=True,
+            last_clean_shutdown_utc=_utc_now(),
             last_good={"notes": int(notes), "db_size": int(db_size), "time_utc": _utc_now()},
         )
 

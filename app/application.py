@@ -95,9 +95,13 @@ class QuickNotesApp:
             raise
         self.database = result.database
         self.store = result.store
+        self.asset_store = result.asset_store
+        self.asset_catalog = result.catalog
         self.startup_result = result
         for event in result.events:
             logger.info("Startup: %s", event)
+        if result.pending_drafts:
+            logger.warning("%d unsaved component draft(s) are waiting to be recovered.", len(result.pending_drafts))
         if result.unclean_previous_exit:
             logger.warning("The previous session did not shut down cleanly (checked and passed).")
         if result.import_report and result.import_report.imported:

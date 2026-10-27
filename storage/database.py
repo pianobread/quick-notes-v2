@@ -1,7 +1,7 @@
 """Thin SQLite connection/schema management.
 
 This is the only module allowed to hold a raw SQLite connection. All SQL
-lives here and in notes_repository.py; nothing above the storage layer
+lives here, in notes_repository.py and in catalog.py (assets, manifests, drafts); nothing above the storage layer
 should ever see a sqlite3 connection or write raw SQL (spec section 10).
 """
 from __future__ import annotations

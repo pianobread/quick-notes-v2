@@ -10,7 +10,7 @@ Every editor-backed component type (chemistry, mind map, flowchart, ...) has one
   "blobs": { "<name>": "<sha256 hex>", ... } }  // larger bytes, in the asset store
 ```
  
-Limits (to be fixed during implementation): a maximum size per text field and for the whole manifest. Previews are not part of the manifest.
+Limits (fixed in `storage/manifest.py`, enforced when a manifest is created): 64 KiB per text field, 256 KiB per manifest, at most 32 text fields and 16 blobs; type matches `[a-z][a-z0-9_-]{0,63}`, field and blob names `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`. Previews are not part of the manifest.
  
 ## Template for `<type>.md`
  
