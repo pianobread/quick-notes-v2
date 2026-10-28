@@ -133,3 +133,43 @@ def test_real_editor_picture_migrates_and_still_displays(qt_app, store, tmp_path
         assert asset_uri(h) in ed.to_html()                       # a later autosave keeps the reference
     finally:
         ed.close(); db.close()
+
+
+def test_inserted_picture_goes_to_the_sink_and_displays(qt_app, store):
+    ed = NoteEditor()
+    try:
+        ed.set_asset_reader(store.read)
+        seen = []
+
+        def sink(png):
+            seen.append(png)
+            return asset_uri(store.put_bytes(png))
+
+        ed.set_picture_sink(sink)
+        assert ed._insert_image(QImage.fromData(png_bytes(30, 15)))
+        html = ed.to_html()
+        assert len(seen) == 1 and "asset://sha256/" in html and "data:image" not in html
+        h = hash_bytes(seen[0])
+        assert ed._image_handler._load_picture(ed.document(), asset_uri(h)) is not None
+    finally:
+        ed.close()
+
+
+@pytest.mark.parametrize("sink", [lambda png: None, lambda png: (_ for _ in ()).throw(OSError("disk full"))])
+def test_a_failing_sink_falls_back_to_embedding(qt_app, sink):
+    ed = NoteEditor()
+    try:
+        ed.set_picture_sink(sink)
+        assert ed._insert_image(QImage.fromData(png_bytes(30, 15)))
+        assert "data:image/png;base64," in ed.to_html()
+    finally:
+        ed.close()
+
+
+def test_without_a_sink_pictures_are_embedded_as_before(qt_app):
+    ed = NoteEditor()
+    try:
+        assert ed._insert_image(QImage.fromData(png_bytes(30, 15)))
+        assert "data:image/png;base64," in ed.to_html()
+    finally:
+        ed.close()

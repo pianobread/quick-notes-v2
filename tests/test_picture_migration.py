@@ -245,3 +245,26 @@ def test_inline_asset_uris_round_trip_and_leaves_unresolvable_alone(env):
     assert uri(p) in out and asset_uri(missing) in out and asset_uri(h) not in out
     assert inline_asset_uris("<p>x</p>", store.read) == "<p>x</p>"
     assert inline_asset_uris(html, None) == html
+
+
+def test_exclude_leaves_chosen_targets_alone_and_failures_are_listed(env):
+    db, store, repo, _ = env
+    a = repo.create(page(uri(png(1))), "a").id
+    b = repo.create(page(uri(png(2))), "b").id
+    result = PictureMigration(repo, store, sniff_validate).run(exclude=lambda kind, i: (kind, i) == ("note", a))
+    assert result.notes_migrated == 1 and "data:" in repo.get(a).content_html and "data:" not in repo.get(b).content_html
+    assert PictureMigration(repo, store, sniff_validate).run().notes_migrated == 1        # picked up later
+    assert "data:" not in repo.get(a).content_html
+
+
+def test_a_failed_target_is_reported_for_the_caller_to_skip(env):
+    db, store, repo, _ = env
+    nid = repo.create(page(uri(png(3))), "x").id
+
+    class Boom(NotesRepository):
+        def migration_rewrite(self, *a, **k):
+            raise RuntimeError("db hiccup")
+
+    boom = Boom(db)
+    result = PictureMigration(boom, store, sniff_validate).run()
+    assert result.failed == [("note", nid)] and result.errors

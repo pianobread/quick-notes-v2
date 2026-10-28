@@ -91,6 +91,12 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         offset = QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
         self.viewport().update(rect.toAlignedRect().adjusted(-2, -2, 2, 2).translated(-offset))
 
+    def set_picture_sink(self, sink) -> None:
+        """Store newly inserted pictures through ``sink(png_bytes) -> asset URI or None``
+        (the asset store) instead of embedding them in the note. If it returns None or
+        raises, the picture is embedded as before, so an insert never fails because of it."""
+        self._picture_sink = sink
+
     def set_asset_reader(self, reader) -> None:
         """Let this editor show ``asset://`` pictures and copy them out as real
         pictures. ``reader(hash) -> bytes`` is the asset store's verified read."""
@@ -362,12 +368,19 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         if not image.save(buffer, "PNG"):
             return False
-        encoded = base64.b64encode(bytes(buffer.data())).decode("ascii")
+        png = bytes(buffer.data())
+        source = None
+        sink = getattr(self, "_picture_sink", None)
+        if sink is not None:
+            try:
+                source = sink(png)
+            except Exception:  # noqa: BLE001 - fall back to embedding
+                logger.exception("Could not store the picture in the asset store; embedding it instead")
+        if not source:
+            source = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
         cursor = self.textCursor()
-        cursor.insertHtml(
-            f'<img src="data:image/png;base64,{encoded}" width="{target_w}" height="{calc_h}"><br>'
-        )
+        cursor.insertHtml(f'<img src="{source}" width="{target_w}" height="{calc_h}"><br>')
         self.ensureCursorVisible()
         self.content_changed.emit()
         return True

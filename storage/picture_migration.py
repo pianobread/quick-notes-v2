@@ -77,6 +77,8 @@ class MigrationResult:
     bytes_moved: int = 0
     left_inline: List[Tuple[str, int, str]] = dataclasses.field(default_factory=list)  # (kind, id, reason)
     errors: List[str] = dataclasses.field(default_factory=list)
+    #: ``(kind, id)`` of every target that failed, so a caller running in slices can skip it
+    failed: List[Tuple[str, int]] = dataclasses.field(default_factory=list)
     stopped: bool = False
     snapshot: Optional[str] = None
 
@@ -197,11 +199,19 @@ class PictureMigration:
         *,
         should_stop: Optional[Callable[[], bool]] = None,
         progress: Optional[Callable[[int, int], None]] = None,
+        exclude: Optional[Callable[[str, int], bool]] = None,
     ) -> MigrationResult:
+        """Migrate every remaining target. ``exclude(kind, id)`` leaves a target alone
+        this time (for example the note open in the editor, or one a previous slice
+        already left inline or failed on), so a caller that runs in time slices makes
+        progress instead of meeting the same targets again."""
         result = MigrationResult()
         targets: List[Tuple[str, int]] = []
         for kind in (OWNER_NOTE, OWNER_REVISION) if self._include_revisions else (OWNER_NOTE,):
-            targets += [(kind, i) for i in self._repo.migration_candidates(kind, _MARKER)]
+            targets += [
+                (kind, i) for i in self._repo.migration_candidates(kind, _MARKER)
+                if exclude is None or not exclude(kind, i)
+            ]
         if not targets:
             return result
 
@@ -278,6 +288,7 @@ class PictureMigration:
             except Exception as exc:  # noqa: BLE001 - one failure must not stop the others
                 logger.exception("Picture migration failed for %s %s", kind, target_id)
                 result.errors.append(f"{kind} {target_id}: {exc}")
+                result.failed.append((kind, target_id))
                 return
             if outcome == "gone":
                 return
@@ -290,10 +301,12 @@ class PictureMigration:
             # done: read it back and check what is now stored
             if self._repo.migration_read_html(kind, target_id) != new_html:
                 result.errors.append(f"{kind} {target_id}: content did not read back as written")
+                result.failed.append((kind, target_id))
                 return
             for asset_hash, size, _mime in assets:
                 if self._store.verify(asset_hash, expected_size=size) != OK:
                     result.errors.append(f"{kind} {target_id}: asset {asset_hash} failed its after-check")
+                    result.failed.append((kind, target_id))
                 distinct.add(asset_hash)
                 result.bytes_moved += size
             if kind == OWNER_NOTE:
@@ -302,6 +315,7 @@ class PictureMigration:
                 result.revisions_migrated += 1
             return
         result.errors.append(f"{kind} {target_id}: kept changing during migration; will be retried next run")
+        result.failed.append((kind, target_id))
 
     @staticmethod
     def _rewrite(html: str, found, staged) -> Tuple[str, List[Tuple[str, int, Optional[str]]]]:

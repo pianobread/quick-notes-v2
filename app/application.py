@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle
 import pdfexport
 
 from app.note_manager import NoteManager
+from app.picture_validation import qt_can_decode
 from app.settings import SettingsManager
 from app.window_group import WindowGroup
 from models.note import NoteSummary
@@ -30,7 +31,10 @@ from storage.asset_health import verify_hashes
 from storage import bundle as note_bundle
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
+from storage.components import ComponentService
 from storage.gc import GcOptions, run_gc
+from storage.picture_migration import MigrationAborted, PictureMigration, snapshot_hook
+from storage.refs import asset_uri
 from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
 from ui.settings_window import SettingsWindow
@@ -69,6 +73,16 @@ EXPORT_FORMAT_VERSION = 1
 #: Asset cleanup (storage plan 4.5). The first release only *reports* what it would hold
 #: (a line in the log); set True to let it move unused pictures to the hold folder.
 ASSET_GC_LIVE = False
+
+#: Pictures in the asset store (storage plan 4.8 steps 2 and 3). When True, newly inserted
+#: pictures go to the store instead of being embedded in the note, and existing embedded
+#: pictures are moved there in small slices after start-up (a safety snapshot is taken and
+#: pinned first). Backups carry the pictures for folder destinations; Google Drive cannot
+#: hold them yet. Turn this on only after running the whole suite on Windows.
+PICTURES_IN_STORE = False
+_MIGRATION_SLICE_SECONDS = 0.15
+_MIGRATION_PAUSE_MS = 60
+_MIGRATION_START_DELAY_MS = 3000
 
 
 def _safe_filename(name: str) -> str:
@@ -180,6 +194,11 @@ class QuickNotesApp:
         self.window.toggle_backdrop_requested.connect(self.toggle_backdrop_style)
         self.window.editor.equation_dialog_opened.connect(self.windows.register)
         self.window.editor.set_asset_reader(self.read_asset)
+        self._migration_timer = None
+        self._migration_state = None
+        if PICTURES_IN_STORE and self.asset_store is not None and self.asset_catalog is not None:
+            self._components = ComponentService(self.asset_store, self.asset_catalog)
+            self.window.editor.set_picture_sink(self._store_picture)
         self.window.equation_panel_created.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
@@ -191,6 +210,8 @@ class QuickNotesApp:
         self.tray.show()
         self._register_shortcuts()
         self.window.show_and_focus()
+        if PICTURES_IN_STORE:
+            QTimer.singleShot(_MIGRATION_START_DELAY_MS, self.begin_picture_migration)
 
     def _register_shortcuts(self) -> None:
         if sys.platform != "win32":
@@ -314,6 +335,93 @@ class QuickNotesApp:
             self._open_most_recent_or_new()
         else:
             self._refresh_note_list()
+
+    # -- pictures in the asset store ----------------------------------------------------
+
+    def _store_picture(self, png: bytes):
+        """The editor's picture sink (main thread): file first, then the catalog row.
+        Returns the ``asset://`` URI, or None so the editor embeds the picture instead."""
+        try:
+            asset_hash = self._components.store_blob(png, kind="media", mime="image/png")
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not store a picture; it will be embedded in the note")
+            return None
+        return asset_uri(asset_hash)
+
+    def begin_picture_migration(self) -> None:
+        """Move pictures embedded in notes and history into the asset store, in short
+        slices on the main thread so the window stays responsive. Safe to call again;
+        resumable and idempotent; the note open in the editor is left for later."""
+        if self._migration_timer is not None or self.asset_store is None or self.asset_catalog is None:
+            return
+        migration = PictureMigration(
+            self.repository,
+            self.asset_store,
+            qt_can_decode,
+            take_snapshot=snapshot_hook(self.database, self.store.backups_dir),
+        )
+        self._migration_state = {
+            "migration": migration,
+            "skip": set(),          # (kind, id) left inline or failed: not retried in this session
+            "notes": 0, "revisions": 0, "pictures": 0, "failures": 0, "slices": 0,
+        }
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(self._picture_migration_tick)
+        self._migration_timer = timer
+        timer.start(0)
+
+    def stop_picture_migration(self) -> None:
+        timer = getattr(self, "_migration_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._migration_timer = None
+
+    def _picture_migration_tick(self) -> None:
+        import time
+
+        state = self._migration_state
+        if state is None or self._migration_timer is None:
+            return
+        deadline = time.monotonic() + _MIGRATION_SLICE_SECONDS
+        current = self.note_manager.current_note
+        open_id = current.id if current is not None else None
+        skip = state["skip"]
+        try:
+            result = state["migration"].run(
+                should_stop=lambda: time.monotonic() >= deadline,
+                exclude=lambda kind, target_id: (kind, target_id) in skip or (kind == "note" and target_id == open_id),
+            )
+        except MigrationAborted as exc:
+            logger.error("Picture migration not started: %s", exc)
+            self.stop_picture_migration()
+            return
+        except Exception:  # noqa: BLE001 - never break the app over housekeeping
+            logger.exception("Picture migration failed")
+            self.stop_picture_migration()
+            return
+        state["slices"] += 1
+        state["notes"] += result.notes_migrated
+        state["revisions"] += result.revisions_migrated
+        state["pictures"] += result.pictures_stored
+        for kind, target_id, reason in result.left_inline:
+            skip.add((kind, target_id))
+            logger.warning("Picture migration: %s %s keeps an inline picture (%s)", kind, target_id, reason)
+        for target in result.failed:
+            skip.add(target)
+        for problem in result.errors:
+            logger.error("Picture migration: %s", problem)
+        state["failures"] += len(result.failed)
+        if result.stopped:
+            self._migration_timer.start(_MIGRATION_PAUSE_MS)   # more to do
+            return
+        self.stop_picture_migration()
+        logger.info(
+            "Picture migration finished in %d slice(s): %d note(s), %d revision(s), %d picture(s); "
+            "%d left inline, %d failed.",
+            state["slices"], state["notes"], state["revisions"], state["pictures"],
+            len(skip) - state["failures"], state["failures"],
+        )
 
     def _run_asset_cleanup(self) -> None:
         """Garbage-collect unused assets: a report only unless ``ASSET_GC_LIVE``.
@@ -744,6 +852,7 @@ class QuickNotesApp:
         if self._shortcut_manager is not None:
             self._shortcut_manager.unregister_all()
         self._snapshot_timer.stop()
+        self.stop_picture_migration()
         self._take_snapshot("shutdown")
         self.offsite.sync_blocking(20.0)  # bounded wait; failures are only recorded
         notes = self._count_notes()

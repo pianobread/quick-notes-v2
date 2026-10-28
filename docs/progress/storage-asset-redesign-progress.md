@@ -165,6 +165,23 @@ Known limitation shown by a test, not fixed: the remote "already there" check is
 - Holds are on the same volume as the store (a rename). Not run on Windows (read-only attribute handling on delete is emulated by clearing the flag first).
 - The picture migration is still not switched on; when it is, the first live GC run should come after at least one full backup cycle with asset lists.
 
+## Stage 6: pictures into the store (built, switched off; 1092 passed on Linux)
+
+One switch, **`PICTURES_IN_STORE = False`** in `app/application.py`. Off: the app behaves exactly as before. On:
+
+- **New pictures** (insert, paste, drop) go to the asset store: `NoteEditor.set_picture_sink(sink)`; the app's sink (`_store_picture`, main thread) writes the file (fsynced), registers the catalog row and returns `asset://sha256/<hash>`. If the sink returns None or raises, the editor embeds the picture as before, so an insert never fails because of the store.
+- **Existing pictures** are migrated 3 s after start-up by `begin_picture_migration`, in slices of about 150 ms on the main thread with 60 ms pauses (the window stays usable; user edits win through the compare-and-swap). The safety snapshot (`prepictures`, pinned) is taken first; if it fails nothing changes and the run stops with a log line. Targets left inline (undecodable) or that failed are skipped for the rest of the session, so they cannot stall the slices; the note open in the editor is skipped and picked up on the next run. It is resumable and idempotent. Quit stops it.
+- `PictureMigration.run` gained `exclude(kind, id)`; `MigrationResult.failed` lists failed targets.
+- Progress is logged only (start, per-problem lines, one summary at the end); there is no progress widget yet.
+- Tests: `tests/test_picture_migration_app.py` (7: slices to completion, undecodable do not stall, open note skipped then picked up, second begin / stop safe, failed snapshot stops without changes, the sink, both switches default off), 3 editor sink tests, 2 `exclude`/`failed` tests. Mutation-checked (open-note skip, left-inline skip, editor fallback, continuing after a slice, `exclude`).
+
+### Before turning the switch on
+
+1. Run the full suite on Windows (file fsync and rename work in migration and the sink).
+2. Off-site destination should be a folder (Drive cannot hold pictures yet and shows a "NOT backed up" warning).
+3. Let one backup cycle with asset lists complete; consider a manual off-site sync check.
+4. Keep `ASSET_GC_LIVE` off until the migration has finished and a full backup cycle has passed; the pinned `prepictures` snapshot stays pinned until you unpin it by hand.
+
 ## Next
 
-Switch picture insertion to the store and add the trigger and progress UI for the migration; Erase now in the UI and Trash purge; remote retention for off-site assets; optional `verify_note_references` on note open; Google Drive pack files. Open items 11 and 12 remain.
+Erase now in the UI and Trash purge; remote retention for off-site assets; a progress indicator for the migration; optional `verify_note_references` on note open; Google Drive pack files. Open items 11 and 12 remain.
