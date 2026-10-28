@@ -144,6 +144,27 @@ Known limitation shown by a test, not fixed: the remote "already there" check is
 - `component://` resolvers for PDF/clipboard are still not done (no component subsystem exists yet).
 - Bundle format version 1; a newer bundle is refused with a message. Not run on Windows.
 
+## Stage 5: asset garbage collection and Erase now (done; 1079 passed on Linux)
+
+**The cleanup runs at start-up in report-only mode** (`ASSET_GC_LIVE = False` in `app/application.py`): it logs what it would hold and changes nothing. Flip the constant when you are ready.
+
+- `storage/gc.py` (main thread, uses the catalog). **Kept (mark set):** every `asset://` / `component://` reference in live notes, Trash and every revision (scanned from the HTML, never from `asset_refs`); the blobs of referenced manifests; every draft checkpoint; every asset in every retained snapshot's `.assets` list. A snapshot list that should exist but is missing or damaged **refuses the whole run**.
+- **Removed:** an unmarked object or catalog row older than the grace period (14 days; age is the newer of catalog time and file mtime) is **moved** to `hold/<yyyymmdd>/<hash>` and its catalog row dropped (file first, database second; a crash in between leaves a row with no file, dropped next run). Unreferenced manifests older than the grace period are removed, so their blobs become ordinary candidates. Holds older than 30 days are erased, after one more check that they are still unreferenced. A held object that is referenced again is **rescued** (full check, then moved back), which also covers the race where a worker re-stored an old object during a run.
+- **Re-mark before acting:** the mark set is computed twice; a candidate that became referenced in between is dropped, and an expired hold that became referenced is not erased.
+- **Grace is refreshed by re-storing:** `AssetStore.put_*` now touches the mtime of an object it finds already stored (best effort), so an old picture pasted again counts as new.
+- **Circuit breakers (run refused, nothing touched):** caller says the integrity check failed or start-up verification is incomplete; unreadable snapshot list; no notes in the database but more than 10 objects in the store; more than 25% of the store (and more than 10 objects) would be held at once.
+- **Dry run is the default** (`GcOptions.dry_run=True`) and reports exactly what a live run would do.
+- **Erase now:** `references_in_html(catalog, html)` (call before deleting the note) then `erase_now(catalog, store, assets, manifests)`. It removes the files at once (objects, holds, quarantine copies), drops the rows, writes a tombstone to the new `erased_assets` table, and ignores snapshots and holds, but **never** removes anything a live note, Trash note, revision, referenced manifest or draft still uses. Storing the same bytes again clears the tombstone. Start-up recovery no longer fetches erased assets back from off-site. Note text in old snapshots is not scrubbed. `erased_assets` is added without a schema version bump (`CREATE IF NOT EXISTS`, also created for existing format-3 files).
+- New catalog helpers: `live_references`, `list_manifest_rows`, `delete_manifests`, `drop_assets`, `count_notes`, `add_erased`, `erased_among`.
+- Tests: `tests/test_gc.py` (37): each reference location, manifests, drafts, snapshots, damaged/missing lists, preconditions, breakers, rescue, hold expiry, rows without files, files without rows, a crash between move and row drop, a failed move, changes between scan and action, Erase now cases, the start-up hook. Mutation-checked: removing each of snapshot marking, draft marking, manifest-blob marking, grace, re-mark, both breakers, rescue, the hold re-check, the Erase-now in-use check, the tombstone, and the dry-run guard each fails a test.
+
+### Limits and deviations (Stage 5)
+
+- **No UI for Erase now yet** (API and tests only); the note-delete and Trash-purge paths do not call it. Superseded draft objects keep the ordinary 14-day grace, not the 1 day in the plan (drafts are not distinguishable from other blobs in the catalog).
+- **Remote retention is not done:** off-site asset copies are still copy-only and never removed; the same union rule is to be applied to the remote store.
+- Holds are on the same volume as the store (a rename). Not run on Windows (read-only attribute handling on delete is emulated by clearing the flag first).
+- The picture migration is still not switched on; when it is, the first live GC run should come after at least one full backup cycle with asset lists.
+
 ## Next
 
-GC (the mark set must include snapshot asset lists, drafts, manifests; remote retention by the same rule), then switch picture insertion to the store and add the trigger for the migration. Open items 11 and 12 remain.
+Switch picture insertion to the store and add the trigger and progress UI for the migration; Erase now in the UI and Trash purge; remote retention for off-site assets; optional `verify_note_references` on note open; Google Drive pack files. Open items 11 and 12 remain.

@@ -113,7 +113,10 @@ def insert_asset(cursor, asset_hash: str, size: int, kind: str, mime: Optional[s
         "VALUES (?, ?, ?, ?, 0, 'present', ?)",
         (asset_hash, int(size), kind, mime, utc_now()),
     )
-    return cursor.rowcount == 1
+    added = cursor.rowcount == 1
+    # Stored again after an "Erase now": it is no longer erased.
+    cursor.execute("DELETE FROM erased_assets WHERE hash = ?", (asset_hash,))
+    return added
 
 
 def sync_refs(cursor, owner_type: str, owner_id, hashes: Iterable[str]) -> None:
@@ -225,6 +228,30 @@ def collect_asset_set(conn: sqlite3.Connection) -> Dict[str, Optional[int]]:
             if hash_ in sizes:
                 sizes[hash_] = int(size)
     return sizes
+
+
+def collect_live_references(conn: sqlite3.Connection):
+    """``(assets, manifests, drafts)``: hashes named by notes (Trash included) and
+    every revision, scanned from the HTML itself (never from ``asset_refs``), plus
+    the checkpoint hash of every draft. Over-inclusive, like ``collect_asset_set``.
+    Read-only."""
+    tables = _tables(conn)
+    assets: Set[str] = set()
+    manifests: Set[str] = set()
+    for table in ("notes", "note_revisions"):
+        if table not in tables:
+            continue
+        rows = conn.execute(
+            f"SELECT content_html FROM {table} "
+            "WHERE instr(content_html, 'asset://') > 0 OR instr(content_html, 'component://') > 0"
+        )
+        for (html,) in rows:
+            assets |= extract_asset_hashes(html)
+            manifests |= extract_manifest_hashes(html)
+    drafts: Set[str] = set()
+    if "component_drafts" in tables:
+        drafts = {r[0] for r in conn.execute("SELECT native_hash FROM component_drafts")}
+    return assets, manifests, drafts
 
 
 def _row_to_asset(row) -> AssetRow:
@@ -339,6 +366,56 @@ class AssetCatalog:
 
     def list_manifest_hashes(self) -> List[str]:
         return [r[0] for r in self._db.connection.execute("SELECT hash FROM component_manifests ORDER BY hash")]
+
+    def list_manifest_rows(self) -> List[tuple]:
+        """``(hash, created_at)`` of every stored manifest."""
+        return [(r[0], r[1]) for r in self._db.connection.execute(
+            "SELECT hash, created_at FROM component_manifests ORDER BY hash")]
+
+    def delete_manifests(self, manifest_hashes: Iterable[str]) -> int:
+        """Remove manifest rows and the index rows they own (own transaction).
+        The caller has already decided nothing refers to them."""
+        hashes = [check_hash(h) for h in manifest_hashes]
+        with self._db.transaction() as cursor:
+            for h in hashes:
+                cursor.execute("DELETE FROM component_manifests WHERE hash = ?", (h,))
+                cursor.execute("DELETE FROM asset_refs WHERE owner_type = 'manifest' AND owner_id = ?", (h,))
+        return len(hashes)
+
+    def drop_assets(self, asset_hashes: Iterable[str]) -> int:
+        """Forget assets whose files are gone from the store (moved to hold or
+        erased): the row and every index row pointing at them (own transaction)."""
+        hashes = [check_hash(h) for h in asset_hashes]
+        with self._db.transaction() as cursor:
+            for h in hashes:
+                cursor.execute("DELETE FROM assets WHERE hash = ?", (h,))
+                cursor.execute("DELETE FROM asset_refs WHERE hash = ?", (h,))
+        return len(hashes)
+
+    def live_references(self):
+        """``(assets, manifests, drafts)`` found in notes, Trash, revisions and drafts."""
+        return collect_live_references(self._db.connection)
+
+    def count_notes(self) -> int:
+        """Notes including those in the Trash."""
+        return int(self._db.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
+
+    # -- erased tombstones (plan 4.5) ---------------------------------------------------
+
+    def add_erased(self, asset_hashes: Iterable[str]) -> None:
+        now = utc_now()
+        with self._db.transaction() as cursor:
+            for h in asset_hashes:
+                cursor.execute(
+                    "INSERT OR REPLACE INTO erased_assets (hash, erased_at) VALUES (?, ?)", (check_hash(h), now)
+                )
+
+    def erased_among(self, asset_hashes: Iterable[str]) -> Set[str]:
+        wanted = {check_hash(h) for h in asset_hashes}
+        if not wanted:
+            return set()
+        rows = self._db.connection.execute("SELECT hash FROM erased_assets")
+        return {r[0] for r in rows} & wanted
 
     # -- references -------------------------------------------------------------------
 

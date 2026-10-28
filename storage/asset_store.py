@@ -145,6 +145,7 @@ class AssetStore:
         asset_hash = hash_bytes(data)
         self._step("hashed")
         if self._already_stored(asset_hash, len(data)):
+            self._touch(asset_hash)
             return asset_hash
         tmp = self._new_tmp()
         with open(tmp, "wb") as handle:
@@ -174,10 +175,20 @@ class AssetStore:
         self._step("hashed")
         if self._already_stored(asset_hash, size):
             self._discard(tmp)
+            self._touch(asset_hash)
             return asset_hash
         self._step("tmp_written")
         self._publish(tmp, asset_hash)
         return asset_hash
+
+    def _touch(self, asset_hash: str) -> None:
+        """Refresh the modified time of an object that was just asked for again, so
+        garbage collection's grace period counts from now (best effort: a failure
+        only means the object may look older than it is)."""
+        try:
+            os.utime(self.path_for(asset_hash))
+        except OSError:
+            pass
 
     def _already_stored(self, asset_hash: str, size: int) -> bool:
         """True only if a *valid* object is already there: right size and its

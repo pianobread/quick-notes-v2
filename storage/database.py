@@ -85,6 +85,13 @@ CREATE TABLE IF NOT EXISTS component_drafts (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (note_id, slot)
 );
+
+-- Assets the user explicitly erased (plan 4.5, "Erase now"). A snapshot restored
+-- later may still list them; this tells the app they were erased on purpose.
+CREATE TABLE IF NOT EXISTS erased_assets (
+    hash TEXT PRIMARY KEY,
+    erased_at TEXT NOT NULL
+);
 """
 
 

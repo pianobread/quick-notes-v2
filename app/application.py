@@ -30,6 +30,7 @@ from storage.asset_health import verify_hashes
 from storage import bundle as note_bundle
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
+from storage.gc import GcOptions, run_gc
 from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
 from ui.settings_window import SettingsWindow
@@ -64,6 +65,10 @@ from utils.paths import (
 logger = logging.getLogger(__name__)
 
 EXPORT_FORMAT_VERSION = 1
+
+#: Asset cleanup (storage plan 4.5). The first release only *reports* what it would hold
+#: (a line in the log); set True to let it move unused pictures to the hold folder.
+ASSET_GC_LIVE = False
 
 
 def _safe_filename(name: str) -> str:
@@ -141,6 +146,7 @@ class QuickNotesApp:
         except StorageError:
             logger.exception("Could not clear expired Trash entries")
         self.offsite.sync_in_background()
+        self._run_asset_cleanup()
         self._recover_missing_assets()
 
         icon = self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
@@ -309,12 +315,37 @@ class QuickNotesApp:
         else:
             self._refresh_note_list()
 
+    def _run_asset_cleanup(self) -> None:
+        """Garbage-collect unused assets: a report only unless ``ASSET_GC_LIVE``.
+        Runs on the main thread before any background asset work starts. Never
+        stops the app."""
+        if self.asset_store is None or self.asset_catalog is None:
+            return
+        result = self.startup_result
+        try:
+            report = run_gc(
+                self.asset_catalog,
+                self.asset_store,
+                self.store.backups_dir,
+                GcOptions(dry_run=not ASSET_GC_LIVE),
+                startup_verified=not result.unclean_previous_exit or result.asset_report is not None,
+            )
+            logger.info(report.summary())
+            for problem in report.errors:
+                logger.warning("Asset cleanup: %s", problem)
+        except Exception:  # noqa: BLE001 - housekeeping must never break start-up
+            logger.exception("Asset cleanup failed")
+
     def _recover_missing_assets(self) -> None:
         """If start-up found assets missing or damaged (typically after restoring an
         older backup), fetch them from the off-site copy in the background. The worker
         touches files only; the result is applied on the main thread by a timer."""
         report = self.startup_result.asset_report
         wanted = (report.missing + report.quarantined) if report else []
+        if wanted and self.asset_catalog is not None:
+            # Assets the user erased on purpose are not fetched back from a backup.
+            erased = self.asset_catalog.erased_among(wanted)
+            wanted = [h for h in wanted if h not in erased]
         if not wanted or not self.offsite.config().enabled:
             return
         outcome: dict = {}
