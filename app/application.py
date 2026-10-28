@@ -25,6 +25,7 @@ from app.note_manager import NoteManager
 from app.settings import SettingsManager
 from app.window_group import WindowGroup
 from models.note import NoteSummary
+from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
 from storage.notes_repository import NotesRepository
 from ui.main_window import MainWindow
@@ -166,6 +167,7 @@ class QuickNotesApp:
         self.window.geometry_committed.connect(self.save_window_geometry)
         self.window.toggle_backdrop_requested.connect(self.toggle_backdrop_style)
         self.window.editor.equation_dialog_opened.connect(self.windows.register)
+        self.window.editor.set_asset_reader(self.read_asset)
         self.window.equation_panel_created.connect(self.windows.register)
 
         self.tray.show_requested.connect(self.show_window)
@@ -301,6 +303,12 @@ class QuickNotesApp:
         else:
             self._refresh_note_list()
 
+    def read_asset(self, asset_hash: str) -> bytes:
+        """Verified bytes of a stored asset (raises if missing or damaged)."""
+        if self.asset_store is None:
+            raise LookupError("no asset store")
+        return self.asset_store.read(asset_hash)
+
     def export_notes(self, note_ids: List[int]) -> None:
         notes = self.note_manager.get_notes_by_ids(note_ids)
         if not notes:
@@ -325,7 +333,9 @@ class QuickNotesApp:
             "exported_at": datetime.now(timezone.utc).isoformat(),
             "notes": [
                 {
-                    "content_html": note.content_html,
+                    # Self-contained: pictures held in the asset store go back inline,
+                    # so this file works without the store (the bundle format comes later).
+                    "content_html": inline_asset_uris(note.content_html, self.read_asset),
                     "created_at": note.created_at.isoformat(),
                     "modified_at": note.modified_at.isoformat(),
                 }
@@ -405,7 +415,7 @@ class QuickNotesApp:
         try:
             for payload, path in targets:
                 batch = payload if isinstance(payload, list) else [payload]
-                result = pdfexport.export_notes_to_pdf(batch, path, options)
+                result = pdfexport.export_notes_to_pdf(batch, path, options, asset_reader=self.read_asset)
                 written.append(path)
                 warnings.extend(w for w in result.warnings if w not in warnings)
         except pdfexport.PdfExportError as exc:

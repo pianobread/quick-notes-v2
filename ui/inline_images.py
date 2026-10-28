@@ -47,6 +47,7 @@ from PySide6.QtGui import (
 )
 
 from equations.model import decode_equation_uri
+from storage.refs import ASSET_PREFIX, extract_asset_hashes
 from equations.resources import (
     POINTS_TO_PIXELS,
     REFERENCE_EM,
@@ -448,7 +449,12 @@ class InlineImageHandler(QPyTextObject):
             self._decoded.move_to_end(key)
             return self._decoded[key]
 
-        image = self._decode_picture(doc, name)
+        if name.startswith(ASSET_PREFIX):
+            image = self._decode_asset(name)
+            if image is None:
+                return None          # not cached: the file may come back (restore, off-site fetch)
+        else:
+            image = self._decode_picture(doc, name)
         if image is not None and image.width() > self._MAX_DECODED_WIDTH:
             image = self._limit_width(image)
         self._decoded[key] = image
@@ -477,6 +483,28 @@ class InlineImageHandler(QPyTextObject):
         if original.width() > 0:
             reduced.setDevicePixelRatio(reduced.width() / original.width())
         return reduced
+
+    def set_asset_reader(self, reader) -> None:
+        """``reader(hash) -> bytes`` for ``asset://sha256/<hash>`` pictures (the
+        asset store's verified read). Without one, such pictures show the
+        placeholder box."""
+        self._asset_reader = reader
+        self._decoded.clear()
+        self._decoded_bytes = 0
+        self._scaled.clear()
+        self._scaled_bytes = 0
+
+    def _decode_asset(self, name: str) -> Optional[QImage]:
+        reader = getattr(self, "_asset_reader", None)
+        hashes = extract_asset_hashes(name)
+        if reader is None or not hashes:
+            return None
+        try:
+            image = QImage.fromData(QByteArray(reader(next(iter(hashes)))))
+        except Exception:  # noqa: BLE001 - missing or damaged file: placeholder, never a crash
+            logger.warning("Could not load asset picture %.80s", name, exc_info=True)
+            return None
+        return None if image.isNull() else image
 
     @staticmethod
     def _decode_picture(doc: QTextDocument, name: str) -> Optional[QImage]:

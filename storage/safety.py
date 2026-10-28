@@ -476,13 +476,43 @@ def _publish_snapshot(
     return info
 
 
+_PINS_FILE = "pins.json"
+
+
+def _read_pins(backups_dir: Path) -> List[str]:
+    try:
+        data = json.loads((Path(backups_dir) / _PINS_FILE).read_text(encoding="utf-8"))
+        return [str(n) for n in data.get("pinned", [])]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def pinned_snapshots(backups_dir: Path) -> List[str]:
+    """File names of snapshots that retention must never remove."""
+    return _read_pins(backups_dir)
+
+
+def _write_pins(backups_dir: Path, names: List[str]) -> None:
+    _write_text_durable(Path(backups_dir) / _PINS_FILE, json.dumps({"pinned": sorted(set(names))}, indent=2))
+
+
+def pin_snapshot(backups_dir: Path, snapshot_name: str) -> None:
+    """Exempt a snapshot from pruning (the one taken before a data-rewriting
+    migration, until the owner releases it)."""
+    _write_pins(backups_dir, _read_pins(backups_dir) + [snapshot_name])
+
+
+def unpin_snapshot(backups_dir: Path, snapshot_name: str) -> None:
+    _write_pins(backups_dir, [n for n in _read_pins(backups_dir) if n != snapshot_name])
+
+
 def prune_snapshots(backups_dir: Path, keep_per_label: int = 10, protect_with_notes: int = 3) -> List[Path]:
     """Delete old snapshots. Keeps the newest ``keep_per_label`` of each label,
     and additionally always keeps the newest ``protect_with_notes`` snapshots
     that actually contain notes, so a run of empty snapshots cannot push out
-    the ones that matter."""
+    the ones that matter. Pinned snapshots (``pin_snapshot``) are never removed."""
     snapshots = list_snapshots(backups_dir)
-    keep: set = set()
+    keep: set = {snap.path for snap in snapshots if snap.path.name in set(_read_pins(backups_dir))}
     per_label: Dict[str, int] = {}
     for snap in snapshots:  # newest first
         per_label[snap.label] = per_label.get(snap.label, 0) + 1

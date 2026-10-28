@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from models.note import derive_display_name
+from storage.asset_inline import inline_asset_uris
 from storage.notes_repository import TRASH_RETENTION
 from storage.offsite import OffsiteConfig, OffsiteError, RemoteBackup
 from storage.safety import list_snapshots
@@ -237,7 +238,7 @@ class DataDialog(ThemedDialog):
         ok = 0 <= row < len(self._revisions)
         self._rev_restore.setEnabled(ok)
         if ok:
-            self._rev_preview.setHtml(self._revisions[row].content_html)
+            self._rev_preview.setHtml(inline_asset_uris(self._revisions[row].content_html, self._app.read_asset))
 
     def _restore_revision(self) -> None:
         row = self._rev_list.currentRow()

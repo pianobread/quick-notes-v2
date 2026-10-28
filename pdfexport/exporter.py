@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from models.note import Note
+from storage.asset_inline import inline_asset_uris
 
 from .assets import AssetStore
 from .compiler import PdfExportError, compile_to_pdf
@@ -73,8 +74,12 @@ def build_typst_source(
     warnings: List[str],
     *,
     title: Optional[str] = None,
+    asset_reader=None,
 ) -> str:
-    """The complete ``main.typ`` for one PDF holding ``notes`` in order."""
+    """The complete ``main.typ`` for one PDF holding ``notes`` in order.
+
+    ``asset_reader(hash) -> bytes`` resolves ``asset://`` pictures (the asset
+    store's verified read); without it such a picture is left unresolved."""
     options = options.clamped()
     combined = len(notes) > 1
     doc_title = title or (notes[0].display_name if len(notes) == 1 else "Quick Notes")
@@ -90,7 +95,9 @@ def build_typst_source(
                 "#place(hide(heading(level: 1)"
                 f"[{'#' + string_literal(note.display_name) + ';'}]))\n"
             )
-        converted = converter.convert(note.content_html, heading_offset=1 if combined else 0)
+        converted = converter.convert(
+            inline_asset_uris(note.content_html, asset_reader), heading_offset=1 if combined else 0
+        )
         out.append(converted.markup)
         for warning in converted.warnings:
             if warning not in warnings:
@@ -103,6 +110,7 @@ def export_notes_to_pdf_bytes(
     options: Optional[PdfExportOptions] = None,
     *,
     title: Optional[str] = None,
+    asset_reader=None,
 ) -> PdfExportResult:
     """Render ``notes`` into a single PDF (each note starts on a new page)."""
     if not notes:
@@ -111,7 +119,7 @@ def export_notes_to_pdf_bytes(
 
     assets = AssetStore()
     warnings: List[str] = []
-    source = build_typst_source(notes, options, assets, warnings, title=title)
+    source = build_typst_source(notes, options, assets, warnings, title=title, asset_reader=asset_reader)
 
     with tempfile.TemporaryDirectory(prefix="quicknotes-pdf-") as tmp:
         project = Path(tmp)
@@ -137,10 +145,11 @@ def export_notes_to_pdf(
     options: Optional[PdfExportOptions] = None,
     *,
     title: Optional[str] = None,
+    asset_reader=None,
 ) -> PdfExportResult:
     """Like :func:`export_notes_to_pdf_bytes` but writes the file (atomically,
     so a failed export never leaves a half-written PDF behind)."""
-    result = export_notes_to_pdf_bytes(notes, options, title=title)
+    result = export_notes_to_pdf_bytes(notes, options, title=title, asset_reader=asset_reader)
     path = Path(path)
     tmp_path = path.with_name(path.name + ".tmp")
     try:

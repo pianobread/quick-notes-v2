@@ -70,6 +70,28 @@ Tests (`tests/test_stage2_assets.py`, 38): extraction forms, blank rule for the 
 - Superseded draft objects are only reported by `put_draft` (returned hash); sweeping them after the 1-day grace belongs to GC.
 - Still unverified on Windows: everything in Stage 0 to 2 that touches files. Run the full suite there first.
 
+## Stage 3: picture migration engine and resolvers (done, committed on top of Stage 2; 938 passed on Linux)
+
+**The engine exists and is tested, but is deliberately not switched on in the app** (see "Before enabling" below).
+
+- `storage/picture_migration.py`: `PictureMigration(repository, store, validate, take_snapshot=, include_revisions=True, workers=0).run(should_stop=, progress=)`. Moves `<img src="data:...">` out of notes (Trash included) and revisions into the store, replacing only the `src` value with `asset://sha256/<hash>`.
+  - Resumable and idempotent with no progress file: a migrated note has no `data:` picture left, so a rerun continues.
+  - Each picture is decoded and validated (injected `validate`; the app passes `app/picture_validation.qt_can_decode`), stored, fsynced and re-read in full **before** the note is touched. Undecodable pictures stay inline and are listed in `left_inline`.
+  - One short transaction per target with a compare-and-swap (`NotesRepository.migration_rewrite`): written only if the HTML is still exactly what was read, else it re-reads and retries (user edits win). `modified_at` unchanged, no history entry. Read-back check after each commit.
+  - A snapshot is taken first by `snapshot_hook(database, backups_dir)` (label `prepictures`, **pinned**, reused on resume); if it fails nothing is changed (`MigrationAborted`).
+  - `workers > 0` stages files on a thread pool (files only); all SQL stays on the calling thread.
+- `storage/safety.py`: `pin_snapshot` / `unpin_snapshot` / `pinned_snapshots` (`pins.json` in the backups folder); `prune_snapshots` never removes a pinned snapshot. This is the "exempt from pruning" rule the plan asked for. **Nothing unpins automatically**: release it by hand once pictures are backed up (see below).
+- `storage/asset_inline.py`: `inline_asset_uris(html, reader)` turns `asset://` back into `data:` URIs; unresolvable references are left as they are. Used by: PDF export (`asset_reader=` on `export_notes_to_pdf*`), the JSON export (stays self-contained until the bundle format), the history preview in the Data dialog, and copy from the editor to other programs (the app's own clipboard format keeps the references).
+- `ui/inline_images.py` + `NoteEditor.set_asset_reader`: `asset://` pictures are drawn through the store's verified read; a missing or damaged file is a placeholder and is not cached, so it heals when the file returns. `QuickNotesApp.read_asset` is the reader.
+- Tests: `tests/test_picture_migration.py` (15) and `tests/test_picture_assets_ui.py` (7). Mutation-checked: removing the compare-and-swap fails the race test; removing the pin fails the pinning test.
+
+### Before enabling the migration in the app (important)
+
+1. **Pictures would have a single copy.** After migration, database snapshots and off-site copies no longer contain pictures; the asset-list manifests and the off-site asset upload (plan 4.6) do not exist yet. Until they do, a lost or damaged `assets/` folder loses the pictures (the pinned `prepictures` snapshot holds only those from before the migration). Build the snapshot `.assets` lists and a local/off-site asset copy first, or accept that knowingly.
+2. **New pictures still insert as `data:`** (`NoteEditor._insert_image` is unchanged). They are migrated on the next run. Switching insertion to the store belongs with step 1.
+3. **No UI or startup trigger yet.** To run it: `PictureMigration(app.repository, app.asset_store, qt_can_decode, take_snapshot=snapshot_hook(app.database, app.store.backups_dir), workers=2).run()`; run it on the main thread in slices (`should_stop`) or from a worker that only stages (the `workers` option already keeps SQL on the caller).
+4. Run on Windows: it adds file fsync and rename work.
+
 ## Next
 
-Picture migration (plan 4.8 step 3), then export/import bundle and PDF/clipboard resolvers, then GC and off-site asset copy. Before that, decide whether to call `verify_note_references` on note open. Open items 11 (encryption at rest) and 12 (Windows checks) remain open; 12 matters more now.
+Asset backup (snapshot `.assets` lists, local asset copy, off-site assets before the database), then the export/import bundle (`.qnotes`, note UUIDs), clipboard/`component://` resolvers, then GC; then switch picture insertion to the store and turn the migration on. Open items 11 and 12 remain.

@@ -211,6 +211,49 @@ class NotesRepository:
                 # older revision. It will show an "unsupported/missing" placeholder.
                 logger.warning("Note %s refers to unknown component manifest %s", note_id, manifest_hash)
 
+    # -- in-place content migration (storage/picture_migration.py) -------------------
+
+    _MIGRATION_TABLES = {catalog.OWNER_NOTE: "notes", catalog.OWNER_REVISION: "note_revisions"}
+
+    def _migration_table(self, kind: str) -> str:
+        try:
+            return self._MIGRATION_TABLES[kind]
+        except KeyError:
+            raise ValueError(f"cannot migrate content of {kind!r}") from None
+
+    def migration_candidates(self, kind: str, marker: str) -> List[int]:
+        """Ids of notes (Trash included) or revisions whose HTML contains ``marker``."""
+        table = self._migration_table(kind)
+        rows = self._db.connection.execute(
+            f"SELECT id FROM {table} WHERE instr(content_html, ?) > 0 ORDER BY id", (marker,)
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def migration_read_html(self, kind: str, target_id: int) -> Optional[str]:
+        table = self._migration_table(kind)
+        row = self._db.connection.execute(f"SELECT content_html FROM {table} WHERE id = ?", (target_id,)).fetchone()
+        return row[0] if row else None
+
+    def migration_rewrite(self, kind: str, target_id: int, expected_html: str, new_html: str, assets) -> str:
+        """Replace one note's or revision's HTML with ``new_html`` **only if it
+        is still exactly ``expected_html``**, registering ``assets`` (an iterable
+        of ``(hash, size, mime)`` whose files are already durable) and the new
+        references in the same transaction. It is not a user edit, so
+        ``modified_at`` is untouched and no revision is made. Returns ``"done"``,
+        ``"stale"`` (the content changed meanwhile; nothing written) or ``"gone"``."""
+        table = self._migration_table(kind)
+        with self._db.transaction() as cursor:
+            row = cursor.execute(f"SELECT content_html FROM {table} WHERE id = ?", (target_id,)).fetchone()
+            if row is None:
+                return "gone"
+            if row[0] != expected_html:
+                return "stale"
+            for asset_hash, size, mime in assets:
+                catalog.insert_asset(cursor, asset_hash, size, "media", mime)
+            cursor.execute(f"UPDATE {table} SET content_html = ? WHERE id = ?", (new_html, target_id))
+            catalog.sync_html_refs(cursor, kind, target_id, new_html)
+            return "done"
+
     # -- history -------------------------------------------------------------
 
     @staticmethod

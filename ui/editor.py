@@ -29,6 +29,7 @@ from equations.model import EquationResource
 from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
 from ui.equation_session import LiveEquationMixin
+from storage.asset_inline import inline_asset_uris
 from ui.inline_images import InlineImageHandler, is_equation_name
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,24 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
             return
         offset = QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
         self.viewport().update(rect.toAlignedRect().adjusted(-2, -2, 2, 2).translated(-offset))
+
+    def set_asset_reader(self, reader) -> None:
+        """Let this editor show ``asset://`` pictures and copy them out as real
+        pictures. ``reader(hash) -> bytes`` is the asset store's verified read."""
+        self._asset_reader = reader
+        self._image_handler.set_asset_reader(reader)
+
+    def createMimeDataFromSelection(self):  # noqa: N802
+        mime = super().createMimeDataFromSelection()
+        reader = getattr(self, "_asset_reader", None)
+        try:
+            if reader is not None and mime.hasHtml() and "asset://" in mime.html():
+                # Other programs cannot resolve asset://; hand them the pictures themselves.
+                # (The app's own format, QUICK_MIME, keeps the references for pasting back here.)
+                mime.setHtml(inline_asset_uris(mime.html(), reader))
+        except Exception:  # noqa: BLE001 - a copy must never fail because of the extras
+            logger.exception("could not inline pictures for the clipboard")
+        return mime
 
     def to_html(self) -> str:
         self.flush_live_equation()      # an equation being edited is written into the note first
