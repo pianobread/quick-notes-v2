@@ -299,6 +299,28 @@ class AssetCatalog:
             sync_refs(cursor, OWNER_MANIFEST, manifest.hash, manifest.blob_hashes)
             return created
 
+    def put_manifest_verbatim(self, manifest_hash: str, json_text: str) -> bool:
+        """Store a manifest **byte for byte** (an import, or a type this build
+        does not understand). Refused unless the text hashes to ``manifest_hash``
+        and every blob it names is registered as present. True if new."""
+        manifest_hash = check_hash(manifest_hash)
+        stored = parse_stored(manifest_hash, json_text)
+        if not stored.intact:
+            raise StorageError(f"manifest text does not match its hash {manifest_hash}")
+        with self._db.transaction() as cursor:
+            for blob in stored.blob_hashes:
+                row = cursor.execute("SELECT state FROM assets WHERE hash = ?", (blob,)).fetchone()
+                if row is None or row["state"] != STATE_PRESENT:
+                    found = "not registered" if row is None else row["state"]
+                    raise MissingBlobError(f"blob {blob} is {found}; manifest not stored")
+            cursor.execute(
+                "INSERT OR IGNORE INTO component_manifests (hash, json, created_at) VALUES (?, ?, ?)",
+                (manifest_hash, json_text, utc_now()),
+            )
+            created = cursor.rowcount == 1
+            sync_refs(cursor, OWNER_MANIFEST, manifest_hash, stored.blob_hashes)
+            return created
+
     def get_manifest(self, manifest_hash: str) -> Optional[StoredManifest]:
         """The stored manifest, verbatim. Unknown types or newer versions are
         returned untouched (``usable`` is False for what this build cannot read)."""

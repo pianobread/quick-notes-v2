@@ -27,6 +27,7 @@ from app.settings import SettingsManager
 from app.window_group import WindowGroup
 from models.note import NoteSummary
 from storage.asset_health import verify_hashes
+from storage import bundle as note_bundle
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
 from storage.notes_repository import NotesRepository
@@ -355,27 +356,49 @@ class QuickNotesApp:
         if not notes:
             return
 
-        default_name = (
-            f"{_safe_filename(notes[0].display_name)}.json"
-            if len(notes) == 1
-            else "quick_notes_export.json"
-        )
-        path_str, _ = QFileDialog.getSaveFileName(
-            self.window, "Export Notes", default_name, "Quick Notes Export (*.json)"
+        base = _safe_filename(notes[0].display_name) if len(notes) == 1 else "quick_notes_export"
+        bundle_filter = "Quick Notes Bundle (*.qnotes)"
+        json_filter = "Quick Notes JSON, pictures inline (*.json)"
+        path_str, chosen = QFileDialog.getSaveFileName(
+            self.window, "Export Notes", f"{base}.qnotes", f"{bundle_filter};;{json_filter}"
         )
         if not path_str:
             return
         path = Path(path_str)
-        if path.suffix.lower() != ".json":
-            path = path.with_suffix(".json")
+        as_json = path.suffix.lower() == ".json" or (path.suffix.lower() != ".qnotes" and chosen == json_filter)
+        if self.asset_store is None or self.asset_catalog is None:
+            as_json = True
+        path = path.with_suffix(".json" if as_json else note_bundle.BUNDLE_EXTENSION)
 
+        if not as_json:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                plan = note_bundle.plan_export(self.repository, self.asset_catalog, note_ids)
+                report = note_bundle.write_bundle(plan, self.asset_store, path)
+            except Exception as exc:  # noqa: BLE001 - never crash the app over an export
+                QApplication.restoreOverrideCursor()
+                logger.exception("Bundle export failed")
+                self._show_transient_error(f"Could not export notes: {exc}")
+                return
+            QApplication.restoreOverrideCursor()
+            text = f"Exported {report.notes} note{'s' if report.notes != 1 else ''} to {path.name}."
+            if not report.complete:
+                lost = len(report.missing_assets) + len(report.missing_manifests)
+                text += (
+                    f"\n\nWarning: {lost} picture or diagram file{'s' if lost != 1 else ''} could not be "
+                    "read from this installation and are NOT in the file. The notes still refer to them."
+                )
+            message_box.information(self.window, "Quick Notes", text)
+            return
+
+        uuids = self.repository.get_uuids([n.id for n in notes])
         payload = {
             "quick_notes_export_version": EXPORT_FORMAT_VERSION,
             "exported_at": datetime.now(timezone.utc).isoformat(),
             "notes": [
                 {
-                    # Self-contained: pictures held in the asset store go back inline,
-                    # so this file works without the store (the bundle format comes later).
+                    "uuid": uuids.get(note.id),
+                    # Self-contained: pictures held in the asset store go back inline.
                     "content_html": inline_asset_uris(note.content_html, self.read_asset),
                     "created_at": note.created_at.isoformat(),
                     "modified_at": note.modified_at.isoformat(),
@@ -487,13 +510,55 @@ class QuickNotesApp:
 
     def import_notes(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
-            self.window, "Import Notes", "", "Quick Notes Export (*.json);;All files (*)"
+            self.window,
+            "Import Notes",
+            "",
+            "Quick Notes (*.qnotes *.json);;Bundle (*.qnotes);;JSON export (*.json);;All files (*)",
         )
         if not path_str:
             return
+        path = Path(path_str)
+
+        if note_bundle.is_bundle(path):
+            if self.asset_store is None or self.asset_catalog is None:
+                self._show_transient_error("Could not import: the picture store is not available.")
+                return
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                result = note_bundle.import_bundle(path, self.repository, self.asset_catalog, self.asset_store)
+            except note_bundle.BundleError as exc:
+                QApplication.restoreOverrideCursor()
+                self._show_transient_error(f"Could not import notes: {exc}")
+                return
+            except Exception as exc:  # noqa: BLE001
+                QApplication.restoreOverrideCursor()
+                logger.exception("Bundle import failed")
+                self._show_transient_error(f"Could not import notes: {exc}")
+                return
+            QApplication.restoreOverrideCursor()
+            self._refresh_note_list()
+            self.window.editor.set_asset_reader(self.read_asset)
+            parts = [f"Imported {result.total_notes} note{'s' if result.total_notes != 1 else ''}."]
+            if result.skipped_existing:
+                parts.append(f"{result.skipped_existing} already here, left as they are.")
+            if result.copies:
+                parts.append(f"{result.copies} matched an existing note that differs, so they were added as copies.")
+            if result.invalid_notes:
+                parts.append(f"{result.invalid_notes} entries in the file were unreadable and skipped.")
+            missing = len(result.unavailable_assets) + len(result.unavailable_manifests)
+            if missing:
+                parts.append(
+                    f"Warning: {missing} picture or diagram file{'s' if missing != 1 else ''} in the file "
+                    "were missing or damaged and could not be imported."
+                )
+            if result.total_notes or result.skipped_existing:
+                message_box.information(self.window, "Quick Notes", "\n".join(parts))
+            else:
+                self._show_transient_error("No notes were found in that file.")
+            return
 
         try:
-            raw = Path(path_str).read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8")
             data = json.loads(raw)
             entries = data.get("notes") if isinstance(data, dict) else None
             if not isinstance(entries, list):
@@ -509,7 +574,7 @@ class QuickNotesApp:
                 self.window, "Quick Notes", f"Imported {imported} note{'s' if imported != 1 else ''}."
             )
         else:
-            self._show_transient_error("No notes were found in that file.")
+            self._show_transient_error("No new notes were found in that file.")
 
     def search_notes(self, query: str) -> None:
         notes = self.note_manager.search_note_summaries(query)

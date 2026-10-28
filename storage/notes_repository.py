@@ -135,6 +135,7 @@ class NotesRepository:
         plain_text: str,
         created_at: Optional[datetime] = None,
         modified_at: Optional[datetime] = None,
+        note_uuid: Optional[str] = None,
     ) -> Note:
         """Like create(), but lets the caller specify the original
         created/modified timestamps - used when importing a previously
@@ -153,7 +154,7 @@ class NotesRepository:
                     plain_text,
                     _format_timestamp(created),
                     _format_timestamp(modified),
-                    str(uuid.uuid4()),
+                    note_uuid or str(uuid.uuid4()),
                 ),
             )
             new_id = cursor.lastrowid
@@ -162,6 +163,24 @@ class NotesRepository:
         imported = self.get(new_id)
         assert imported is not None
         return imported
+
+    def get_uuids(self, note_ids: Sequence[int]) -> dict:
+        """``{note id: uuid}`` for the given notes (live or Trash)."""
+        ids = list(note_ids)
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        rows = self._db.connection.execute(f"SELECT id, uuid FROM notes WHERE id IN ({marks})", ids)
+        return {r["id"]: r["uuid"] for r in rows}
+
+    def find_by_uuid(self, note_uuid: str):
+        """``(id, content_html, in_trash)`` of the note with this UUID, or None."""
+        row = self._db.connection.execute(
+            "SELECT id, content_html, deleted_at FROM notes WHERE uuid = ?", (note_uuid,)
+        ).fetchone()
+        if row is None:
+            return None
+        return row["id"], row["content_html"], row["deleted_at"] is not None
 
     def get(self, note_id: int) -> Optional[Note]:
         cursor = self._db.connection.execute(

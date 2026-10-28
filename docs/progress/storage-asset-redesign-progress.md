@@ -127,6 +127,23 @@ Known limitation shown by a test, not fixed: the remote "already there" check is
 - **Test issue:** the kill test used `signal.SIGKILL`, which does not exist on Windows; it now uses `proc.kill()` and checks that the process did not finish on its own.
 - New tests emulate Windows text mode on Linux (`open(..., "w")` translating to CRLF), so this class of bug is caught without Windows. Lesson, same as the fsync one: **bytes you hash must be the bytes you write; open files that carry a checksum with an explicit `newline` or in binary mode.**
 
+## Stage 4: `.qnotes` export/import bundle (done; 1042 passed on Linux)
+
+- `storage/bundle.py` (no Qt). A bundle is a zip: `bundle.json` (notes with UUID, content_html, timestamps; manifests verbatim; asset list with size/kind/mime) plus `assets/<sha256>` entries. Note HTML keeps `asset://` and `component://`; old `data:` pictures stay inline. Shared pictures are stored once.
+- **Export** (`plan_export` on the main thread, `write_bundle` files only): written to `<name>.part`, fsynced (writable handle), re-opened and every asset rehashed, then renamed. A bundle that does not verify is never published and an existing bundle is untouched on failure. Missing or damaged assets and manifests never stop the export: they are left out, listed in `ExportReport` and the app warns that the file is incomplete.
+- **Import** (`import_bundle`, main thread): assets, then manifests, then notes (file first, database second). Only `bundle.json` and `assets/<64 hex>` entries are read, never extracted to a path from the zip; duplicate entry names are refused; `bundle.json` is size-bounded; each asset is copied to a temp file in the store and goes through `put_file`, so its bytes are hashed against its name (rule 12) and declared sizes must match; a manifest must hash to its key and is stored byte for byte (`catalog.put_manifest_verbatim`: requires every blob present, so unknown or newer manifest types survive). A bad asset or manifest is reported and skipped; the notes still import and show the placeholder. A crash half way leaves whole notes only; re-importing skips them by UUID.
+- **UUID policy** (single device, nothing overwritten): same UUID + identical content in a live note is skipped; same UUID with different content, or a match in the Trash, imports as a new note with a fresh UUID (a copy). The same policy now applies to the old JSON import (`NoteManager.import_notes`), and the JSON export now writes `uuid`. Old JSON files without UUIDs import as before.
+- **App:** export dialog offers `.qnotes` (default) or JSON with pictures inline; import sniffs the file (zip or JSON) and reports imported / already here / copies / unreadable / missing pictures.
+- `NotesRepository` gained `get_uuids`, `find_by_uuid` and `import_note(note_uuid=)`.
+- Tests: `tests/test_bundle.py` (36): round trip with picture, component and old inline picture, re-import no-op, copy rules, trash, missing/damaged assets and manifests at export, tampered / absent / wrong-size entries, unknown manifest type kept verbatim, manifest whose blob did not arrive is not stored, hostile names and values, oversized or duplicate entries, export failure and unverified export, crash mid import then re-run, store failure, stop request. Mutation-checked (removing the UUID skip, the copy rule, post-write verification, duplicate-name refusal, size check, `.part` cleanup, version check each fails tests). The hash check on staged assets and on manifests is double-guarded (a second guard catches it), so each was verified by removing both layers.
+
+### Limits (Stage 4)
+
+- The export and import run synchronously on the main thread behind a wait cursor, like PDF export. A bundle with very large pictures will freeze the window; `write_bundle` and `stage_asset` are files-only and can move to a worker.
+- The UI wiring in `app/application.py` (dialogs, messages) has no automated test; the storage layer under it does.
+- `component://` resolvers for PDF/clipboard are still not done (no component subsystem exists yet).
+- Bundle format version 1; a newer bundle is refused with a message. Not run on Windows.
+
 ## Next
 
-Export/import bundle (`.qnotes`, note UUIDs), then GC (the mark set must include snapshot asset lists, drafts, manifests; remote retention by the same rule), then switch picture insertion to the store and add the trigger for the migration. Open items 11 and 12 remain.
+GC (the mark set must include snapshot asset lists, drafts, manifests; remote retention by the same rule), then switch picture insertion to the store and add the trigger for the migration. Open items 11 and 12 remain.

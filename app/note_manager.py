@@ -9,10 +9,12 @@ widgets directly, and must be usable/testable independently of the UI).
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import List, Optional
 from datetime import datetime
 
 from models.note import Note, NoteSummary
+from storage.bundle import import_note_dedup
 from storage.content_rules import is_blank
 from storage.notes_repository import NoteNotFoundError, NotesRepository
 from utils.html_text import html_to_plain_text
@@ -144,7 +146,6 @@ class NoteManager:
             content_html = entry.get("content_html")
             if not isinstance(content_html, str) or not content_html.strip():
                 continue
-            plain_text = html_to_plain_text(content_html)
             created_at = None
             modified_at = None
             if isinstance(entry.get("created_at"), str):
@@ -157,12 +158,14 @@ class NoteManager:
                     modified_at = datetime.fromisoformat(entry["modified_at"])
                 except ValueError:
                     pass
-            self._repository.import_note(
-                content_html=content_html,
-                plain_text=plain_text,
-                created_at=created_at,
-                modified_at=modified_at,
-            )
+            raw_uuid = entry.get("uuid")
+            try:
+                note_uuid = str(uuid.UUID(raw_uuid)) if isinstance(raw_uuid, str) else None
+            except ValueError:
+                note_uuid = None
+            outcome = import_note_dedup(self._repository, content_html, created_at, modified_at, note_uuid)
+            if outcome == "skipped":
+                continue  # already here, unchanged
             imported += 1
         logger.info("Imported %d note(s)", imported)
         return imported
