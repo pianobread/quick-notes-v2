@@ -223,6 +223,11 @@ class SnapshotInfo:
     note_count: int
     sha256: str
     size: int
+    #: The asset list written next to the snapshot (None for snapshots made before
+    #: asset lists existed: those hold their pictures inline and need no assets).
+    assets_path: Optional[Path] = None
+    asset_count: int = 0
+    assets_sha256: Optional[str] = None
 
 
 def _count_notes(connection: sqlite3.Connection) -> int:
@@ -238,6 +243,7 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
             db_file = manifest.with_suffix(".db")
             if not db_file.exists():
                 continue
+            assets_meta = data.get("assets") if isinstance(data.get("assets"), dict) else None
             out.append(
                 SnapshotInfo(
                     path=db_file,
@@ -247,6 +253,9 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
                     note_count=int(data["note_count"]),
                     sha256=str(data["sha256"]),
                     size=int(data["size"]),
+                    assets_path=(manifest.with_suffix(".assets") if assets_meta else None),
+                    asset_count=int(assets_meta.get("count", 0)) if assets_meta else 0,
+                    assets_sha256=str(assets_meta["sha256"]) if assets_meta and assets_meta.get("sha256") else None,
                 )
             )
         except (OSError, ValueError, KeyError):
@@ -256,7 +265,7 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
 
 
 # Files a snapshot in progress leaves behind if the process dies mid-way.
-_STALE_TMP_GLOBS = (".notes-*.tmp", ".notes-*.tmp-journal", "notes-*.json.tmp")
+_STALE_TMP_GLOBS = (".notes-*.tmp", ".notes-*.tmp-journal", "notes-*.json.tmp", "notes-*.assets.tmp")
 #: A manifest with no database is only ever debris if it is older than this;
 #: a younger one may belong to a snapshot being published right now.
 _ORPHAN_MANIFEST_MIN_AGE_SECONDS = 600
@@ -326,9 +335,25 @@ def sweep_stale_snapshot_files(backups_dir: Path) -> List[Path]:
             removed.append(manifest)
         except OSError:
             logger.exception("Could not remove orphan manifest %s", manifest)
+    for listing in backups_dir.glob("notes-*.assets"):
+        if listing.with_suffix(".db").exists():
+            continue
+        try:
+            if now - listing.stat().st_mtime < _ORPHAN_MANIFEST_MIN_AGE_SECONDS:
+                continue
+            listing.unlink()
+            removed.append(listing)
+        except OSError:
+            logger.exception("Could not remove orphan asset list %s", listing)
     if removed:
         logger.info("Removed %d stale snapshot file(s) from %s", len(removed), backups_dir)
     return removed
+
+
+def _asset_set_of(conn: sqlite3.Connection) -> Dict[str, Optional[int]]:
+    from storage.catalog import collect_asset_set  # late import: catalog -> asset_store -> this module
+
+    return collect_asset_set(conn)
 
 
 def _integrity_problems(connection: sqlite3.Connection) -> List[str]:
@@ -430,9 +455,14 @@ def _publish_snapshot(
 
     # Verify the copy independently before it counts as a backup.
     check = sqlite3.connect(str(tmp_db))
+    asset_set: Dict[str, Optional[int]] = {}
     try:
         rows = [str(r[0]) for r in check.execute("PRAGMA integrity_check;").fetchall()]
         copied_count = _count_notes(check)
+        if rows == ["ok"]:
+            # Computed from the verified copy itself, so the list matches exactly
+            # what a restore of this snapshot will need.
+            asset_set = _asset_set_of(check)
     finally:
         check.close()
     if rows != ["ok"] or copied_count != note_count:
@@ -442,10 +472,15 @@ def _publish_snapshot(
             pass
         raise SnapshotRefused(f"snapshot failed verification: {rows[:3]} notes {copied_count}/{note_count}")
 
+    final_assets = final_db.with_suffix(".assets")
+    assets_text = json.dumps(
+        {"format": 1, "assets": [{"hash": h, "size": asset_set[h]} for h in sorted(asset_set)]}, indent=1
+    )
     _fsync_file(tmp_db)
     digest = _sha256(tmp_db)
     size = tmp_db.stat().st_size
     created = datetime.now(timezone.utc).isoformat()
+    _write_text_durable(final_assets, assets_text)  # before the manifest that vouches for it
     _write_text_durable(
         final_manifest,
         json.dumps(
@@ -456,6 +491,10 @@ def _publish_snapshot(
                 "sha256": digest,
                 "size": size,
                 "source": str(source_path),
+                "assets": {
+                    "count": len(asset_set),
+                    "sha256": hashlib.sha256(assets_text.encode("utf-8")).hexdigest(),
+                },
             },
             indent=2,
         ),
@@ -470,6 +509,9 @@ def _publish_snapshot(
         note_count=note_count,
         sha256=digest,
         size=size,
+        assets_path=final_assets,
+        asset_count=len(asset_set),
+        assets_sha256=hashlib.sha256(assets_text.encode("utf-8")).hexdigest(),
     )
     logger.info("Snapshot %s created (%d notes, %d bytes)", final_db.name, note_count, size)
     prune_snapshots(backups_dir, keep_per_label=keep_per_label, protect_with_notes=protect_with_notes)
@@ -528,9 +570,11 @@ def prune_snapshots(backups_dir: Path, keep_per_label: int = 10, protect_with_no
     for snap in snapshots:
         if snap.path in keep:
             continue
-        for victim in (snap.path, snap.manifest_path):
+        for victim in (snap.path, snap.manifest_path, snap.manifest_path.with_suffix(".assets")):
             try:
                 victim.unlink()
+            except FileNotFoundError:
+                pass
             except OSError:
                 logger.exception("Could not remove old snapshot file %s", victim)
         removed.append(snap.path)

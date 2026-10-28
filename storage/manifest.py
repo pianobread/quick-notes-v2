@@ -80,6 +80,9 @@ class ComponentManifest:
         ``check_limits=False`` skips the size and count limits (used only when
         reading something already stored, so a later change of the limits can
         never make an existing manifest unreadable)."""
+        for label, part in (("text", text), ("blobs", blobs)):
+            if part is not None and not isinstance(part, Mapping):
+                raise ManifestError(f"{label} must be an object, not {part.__class__.__name__}")
         text = dict(text or {})
         blobs = dict(blobs or {})
         if not isinstance(type, str) or not _TYPE_RE.match(type):

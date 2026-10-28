@@ -116,7 +116,7 @@ def test_snapshot_files_are_complete_and_no_temp_left(tmp_path):
     repo.create("<p>a</p>", "a")
     info = create_snapshot(db, tmp_path / "bk", "manual")
     names = sorted(p.name for p in (tmp_path / "bk").iterdir())
-    assert names == sorted([info.path.name, info.manifest_path.name])
+    assert names == sorted([info.path.name, info.manifest_path.name, info.assets_path.name])
     manifest = json.loads(info.manifest_path.read_text())
     assert manifest["sha256"] == safety._sha256(info.path)
     assert [s.path for s in list_snapshots(tmp_path / "bk")] == [info.path]

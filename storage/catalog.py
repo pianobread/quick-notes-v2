@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import sqlite3
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Set
 
 from storage.asset_store import check_hash
 from storage.database import Database, StorageError
 from storage.manifest import ComponentManifest, StoredManifest, parse_stored
-from storage.refs import extract_reference_hashes
+from storage.refs import extract_asset_hashes, extract_manifest_hashes, extract_reference_hashes
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,43 @@ def drop_orphans(cursor) -> None:
         "AND owner_id NOT IN (SELECT CAST(id AS TEXT) FROM note_revisions)"
     )
     cursor.execute("DELETE FROM component_drafts WHERE note_id NOT IN (SELECT id FROM notes)")
+
+
+def _tables(conn: sqlite3.Connection) -> Set[str]:
+    return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def collect_asset_set(conn: sqlite3.Connection) -> Dict[str, Optional[int]]:
+    """Every asset file the data in ``conn`` needs, as ``{hash: size or None}``.
+
+    Computed from the content itself, **not** from ``asset_refs`` (a derived index
+    nobody should trust for backups or GC): ``asset://`` references in every note
+    (Trash included) and revision, the blobs of **every** manifest in the
+    database (not only referenced ones), and the checkpoint of every draft.
+    Over-inclusive on purpose. Works on any database file, including a snapshot
+    or an older format that lacks the tables (they simply contribute nothing).
+    Read-only; runs on whatever connection it is given.
+    """
+    tables = _tables(conn)
+    needed: Set[str] = set()
+    for table in ("notes", "note_revisions"):
+        if table in tables:
+            rows = conn.execute(
+                f"SELECT content_html FROM {table} WHERE instr(content_html, 'asset://') > 0"
+            )
+            for (html,) in rows:
+                needed |= extract_asset_hashes(html)
+    if "component_manifests" in tables:
+        for hash_, text in conn.execute("SELECT hash, json FROM component_manifests"):
+            needed |= set(parse_stored(hash_, text).blob_hashes)
+    if "component_drafts" in tables:
+        needed |= {r[0] for r in conn.execute("SELECT native_hash FROM component_drafts")}
+    sizes: Dict[str, Optional[int]] = {h: None for h in needed}
+    if "assets" in tables and needed:
+        for hash_, size in conn.execute("SELECT hash, size FROM assets"):
+            if hash_ in sizes:
+                sizes[hash_] = int(size)
+    return sizes
 
 
 def _row_to_asset(row) -> AssetRow:

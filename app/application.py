@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
@@ -25,6 +26,7 @@ from app.note_manager import NoteManager
 from app.settings import SettingsManager
 from app.window_group import WindowGroup
 from models.note import NoteSummary
+from storage.asset_health import verify_hashes
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
 from storage.notes_repository import NotesRepository
@@ -121,13 +123,15 @@ class QuickNotesApp:
         self._snapshot_timer.start()
 
         self.repository = NotesRepository(self.database)
+        self.repository.on_index_error = self.store.mark_refs_dirty
         self.note_manager = NoteManager(self.repository)
 
         # Off-site copies (folder or Google Drive). Never blocks or breaks the app.
         self.google_client_path = get_google_client_path()
         self.drive_tokens = TokenStore(get_google_token_path())
         self.offsite = OffsiteManager(
-            profile_dir, self.store.backups_dir, get_offsite_config_path(), self._make_provider
+            profile_dir, self.store.backups_dir, get_offsite_config_path(), self._make_provider,
+            asset_store=self.asset_store,
         )
         try:
             expired = self.repository.purge_expired()
@@ -136,6 +140,7 @@ class QuickNotesApp:
         except StorageError:
             logger.exception("Could not clear expired Trash entries")
         self.offsite.sync_in_background()
+        self._recover_missing_assets()
 
         icon = self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
         self.window = MainWindow(self.settings)
@@ -302,6 +307,42 @@ class QuickNotesApp:
             self._open_most_recent_or_new()
         else:
             self._refresh_note_list()
+
+    def _recover_missing_assets(self) -> None:
+        """If start-up found assets missing or damaged (typically after restoring an
+        older backup), fetch them from the off-site copy in the background. The worker
+        touches files only; the result is applied on the main thread by a timer."""
+        report = self.startup_result.asset_report
+        wanted = (report.missing + report.quarantined) if report else []
+        if not wanted or not self.offsite.config().enabled:
+            return
+        outcome: dict = {}
+
+        def work() -> None:
+            try:
+                outcome["report"] = self.offsite.recover_assets(wanted)
+            except Exception:  # noqa: BLE001
+                logger.exception("Fetching missing assets from the off-site copy failed")
+                outcome["report"] = None
+
+        threading.Thread(target=work, name="asset-recovery", daemon=True).start()
+        timer = QTimer()
+        timer.setInterval(1000)
+
+        def poll() -> None:
+            if "report" not in outcome:
+                return
+            timer.stop()
+            self._recovery_timer = None
+            recovered = outcome["report"]
+            if recovered is not None:
+                logger.info("Off-site asset recovery: %s", recovered.summary())
+                verify_hashes(self.asset_catalog, self.asset_store, recovered.recovered)  # main thread
+                self.window.editor.set_asset_reader(self.read_asset)   # drop cached placeholders
+
+        timer.timeout.connect(poll)
+        timer.start()
+        self._recovery_timer = timer
 
     def read_asset(self, asset_hash: str) -> bytes:
         """Verified bytes of a stored asset (raises if missing or damaged)."""
@@ -728,6 +769,7 @@ class QuickNotesApp:
             RESTORE: (
                 "Restore latest backup"
                 + (f" ({prompt.snapshot_notes} notes)" if prompt.snapshot_notes is not None else "")
+                + (f", {prompt.snapshot_missing_assets} picture file(s) missing here" if prompt.snapshot_missing_assets else "")
             ),
             START_EMPTY: "Start empty (old files are kept)",
             KEEP_CURRENT: "Keep what is there now",

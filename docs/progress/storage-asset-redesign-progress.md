@@ -92,6 +92,35 @@ Tests (`tests/test_stage2_assets.py`, 38): extraction forms, blank rule for the 
 3. **No UI or startup trigger yet.** To run it: `PictureMigration(app.repository, app.asset_store, qt_can_decode, take_snapshot=snapshot_hook(app.database, app.store.backups_dir), workers=2).run()`; run it on the main thread in slices (`should_stop`) or from a worker that only stages (the `workers` option already keeps SQL on the caller).
 4. Run on Windows: it adds file fsync and rename work.
 
+## Stage 3b: asset backup (done, committed on top of Stage 3; 957 passed on Linux)
+
+Makes a backup a **pair**: a verified database snapshot plus the asset files it needs (plan 4.6). This is the precondition that was blocking the picture migration.
+
+- **Snapshot asset lists.** Every snapshot now also writes `notes-<label>-<stamp>.assets` (JSON, hash and size per asset), written durably before the manifest, and the manifest records its count and SHA-256 (`SnapshotInfo.assets_path / asset_count / assets_sha256`). The list is computed from the verified copy itself (`catalog.collect_asset_set`), not from `asset_refs`: `asset://` in every note (Trash included) and revision, the blobs of every manifest, every draft checkpoint. Works on old databases without the asset tables. Pruning removes the `.assets` with its snapshot; the sweep removes orphan or temp lists (orphans only after 10 minutes). Snapshots made before this change have no list and need no assets (they hold pictures inline); a list that is missing, tampered or malformed is an error, never "needs nothing".
+- `storage/asset_backup.py`: `read_asset_list`, `snapshot_coverage(snapshot, store, deep=)` (missing / damaged / unreadable; fast = existence and size), `recover_assets(store, hashes, fetch)` (files only; downloads go through `put_file`, so a remote object whose content does not match its name can never enter the store; a damaged local object is quarantined first).
+- **Off-site (`storage/offsite.py`).** `Provider` gets `supports_assets`, `has_asset`, `upload_asset`, `download_asset`, `download_asset_list`. `FolderProvider` implements them (`<folder>/assets/ab/<hash>`, copy then fsync then SHA-256 check then rename, copy-only) and also carries the `.assets` list beside the snapshot. `OffsiteManager(..., asset_store=)` uploads **and verifies the needed assets before the database snapshot**; a local file that is missing or does not rehash is never uploaded. If assets could not all be provided (or the destination cannot hold them) the snapshot is still uploaded, flagged `assets_missing` in its remote manifest, and a visible warning appears in the off-site status text: a database backup without its pictures is better than none but must never look complete. `fetch_into_backups` brings the asset list along; `recover_assets` fetches missing files.
+- **Start-up / app.** After a restore in the same start every asset is fast-checked (`verify_all`). `RecoveryPrompt.snapshot_missing_assets` and the recovery dialog say how many picture files the offered backup lacks here. If start-up found assets missing or damaged and off-site is enabled, `QuickNotesApp._recover_missing_assets` fetches them on a worker thread (files only) and a timer then re-verifies on the main thread and refreshes the editor.
+- Tests: `tests/test_asset_backup.py` (19). Mutation-checked: removing the asset-before-database step and removing the deep rehash before upload each fail tests.
+
+### Limits (Stage 3b)
+
+- **Google Drive cannot hold assets yet** (`supports_assets` is False): a Drive-only setup shows the "NOT backed up" warning. The plan's pack-file design is the way to add it.
+- Off-site assets are copy-only: nothing is removed remotely until GC exists, and the remote "already there" check is name plus size (`FolderProvider.verify_remote_asset` rehashes, but nothing schedules it).
+- No second local copy of the asset folder (optional in the plan; live plus off-site is two of the owner's three copies).
+- Not run on Windows.
+
+## Hardening pass: adversarial tests (committed on top of Stage 3b; 1003 passed on Linux)
+
+`tests/test_storage_adversarial.py` (46 tests) deliberately breaks Stage 2, 3 and 3b and checks that the failure is contained. Faults injected: database failure on the Nth note, power cut at every file-write step, disk full (`ENOSPC`) on fsync / snapshot list / off-site copy, a real **`kill -9` of a migrating process** (run 15 times: always consistent, always resumes, every picture byte-identical), a user who types during every stage, a decoder that raises, a store that reports success with bad bytes, hostile markup (upper-case or duplicated `src`, bare text, unterminated quotes) and 40 random notes (migrate then re-inline must reproduce the original HTML exactly), garbage base64, hostile hashes (`../../x`), tampered or garbage manifest rows, 3 MB garbage HTML, an unusable asset folder at start-up, torn snapshot publication, every kind of damaged `.assets` list, a connection that drops mid-upload, a destination that is full, one that silently corrupts what it receives, remote bit rot, a dead network during recovery, and two migrations overlapping. Mutation-checked: 7 deliberate breaks of the guards are each caught (the first run missed three; tests were added for them).
+
+Real weaknesses found and fixed:
+
+1. **A broken reference index blocked saving a note.** Index maintenance ran inside the save's transaction, so a failure there lost the user's save. Now it runs under a SAVEPOINT (`NotesRepository._index`): the save succeeds, only the index work is undone (never left half-edited), `refs_dirty` is set, `on_index_error` tells the app once, and `Store` remembers `refs_dirty` in `state.json`. At the next start (or after any unclean exit) the index is rebuilt from the notes. The picture migration stays strict on purpose: an index failure there aborts that note's rewrite.
+2. **A lost format-3 table did not come back.** `Database.connect` now re-creates any missing asset table (`IF NOT EXISTS`) for a database already at format 3, so a lost index table heals and the rebuild can run.
+3. **A malformed manifest row could crash a read** (`{"blobs": 5}` raised `TypeError`). The envelope now rejects non-object `text` / `blobs` with `ManifestError`, so reading stored manifests never raises.
+
+Known limitation shown by a test, not fixed: the remote "already there" check is name plus size, so remote bit rot that keeps the size is not noticed by sync (`FolderProvider.verify_remote_asset` finds it, and recovery never accepts such a copy). A scheduled remote deep-verify belongs with GC.
+
 ## Next
 
-Asset backup (snapshot `.assets` lists, local asset copy, off-site assets before the database), then the export/import bundle (`.qnotes`, note UUIDs), clipboard/`component://` resolvers, then GC; then switch picture insertion to the store and turn the migration on. Open items 11 and 12 remain.
+Export/import bundle (`.qnotes`, note UUIDs), then GC (the mark set must include snapshot asset lists, drafts, manifests; remote retention by the same rule), then switch picture insertion to the store and add the trigger for the migration. Open items 11 and 12 remain.

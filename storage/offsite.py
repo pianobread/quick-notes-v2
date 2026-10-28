@@ -33,6 +33,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from storage.asset_backup import AssetListError, RecoveryReport, read_asset_list, recover_assets
+from storage.asset_store import OK as ASSET_OK, AssetError, AssetStore, check_hash
 from storage.safety import SnapshotInfo, _sha256, list_snapshots
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,11 @@ class RemoteBackup:
     note_count: int
     label: str
     created_utc: str
+    #: ``{"count", "sha256"}`` of the asset list stored beside it (None: no list,
+    #: either an old snapshot or a destination that cannot hold assets).
+    assets: Optional[Dict[str, Any]] = None
+    #: How many needed assets could not be uploaded with it (0 = complete).
+    assets_missing: int = 0
 
 
 def _utc_now() -> str:
@@ -84,13 +91,16 @@ def _read_json(path: Path) -> Dict[str, Any]:
 
 
 def snapshot_meta(snapshot: SnapshotInfo) -> Dict[str, Any]:
-    return {
+    meta: Dict[str, Any] = {
         "label": snapshot.label,
         "created_utc": snapshot.created_utc,
         "note_count": snapshot.note_count,
         "sha256": snapshot.sha256,
         "size": snapshot.size,
     }
+    if snapshot.assets_path is not None:
+        meta["assets"] = {"count": snapshot.asset_count, "sha256": snapshot.assets_sha256}
+    return meta
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +111,24 @@ class Provider:
     """Interface every destination implements."""
 
     kind = "base"
+    #: True if this destination can also hold asset files (pictures, component data).
+    supports_assets = False
+
+    # -- assets (only when ``supports_assets``) ---------------------------------
+
+    def has_asset(self, asset_hash: str, size: Optional[int]) -> bool:
+        raise NotImplementedError
+
+    def upload_asset(self, local: Path, asset_hash: str) -> None:
+        """Copy and verify one asset. Raises OffsiteError on any mismatch."""
+        raise NotImplementedError
+
+    def download_asset(self, asset_hash: str, dest: Path) -> None:
+        """Write the remote object to ``dest``; raises if absent or damaged."""
+        raise NotImplementedError
+
+    def download_asset_list(self, backup: "RemoteBackup", dest: Path) -> None:
+        raise NotImplementedError
 
     def describe(self) -> str:  # shown in the UI
         raise NotImplementedError
@@ -125,9 +153,68 @@ class Provider:
 
 class FolderProvider(Provider):
     kind = "folder"
+    supports_assets = True
 
     def __init__(self, folder: Path):
         self.folder = Path(folder)
+
+    # -- assets: <folder>/assets/ab/<hash>, copy-only, verified ---------------------
+
+    def _asset_path(self, asset_hash: str) -> Path:
+        check_hash(asset_hash)
+        return self.folder / "assets" / asset_hash[:2] / asset_hash
+
+    def has_asset(self, asset_hash: str, size: Optional[int]) -> bool:
+        """Present with the right size. (A same-size damaged copy is not detected
+        here; ``verify_remote_asset`` rehashes.)"""
+        try:
+            actual = self._asset_path(asset_hash).stat().st_size
+        except OSError:
+            return False
+        return size is None or actual == size
+
+    def verify_remote_asset(self, asset_hash: str) -> bool:
+        try:
+            return _sha256(self._asset_path(asset_hash)) == asset_hash
+        except OSError:
+            return False
+
+    def upload_asset(self, local: Path, asset_hash: str) -> None:
+        target = self._asset_path(asset_hash)
+        tmp = target.with_name(f".{asset_hash}.part")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(local, tmp)
+            with open(tmp, "r+b") as handle:     # Windows: fsync needs a writable handle
+                os.fsync(handle.fileno())
+            if _sha256(tmp) != asset_hash:       # what arrived must be what its name says
+                raise OffsiteError(f"Copy of asset {asset_hash} did not verify; it was discarded.")
+            os.replace(tmp, target)
+        except OSError as exc:
+            raise OffsiteError(f"Could not copy asset {asset_hash} to {self.folder}: {exc}") from exc
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def download_asset(self, asset_hash: str, dest: Path) -> None:
+        src = self._asset_path(asset_hash)
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(src, dest)
+            if _sha256(dest) != asset_hash:
+                raise OffsiteError(f"Off-site copy of asset {asset_hash} is damaged.")
+        except OSError as exc:
+            raise OffsiteError(f"Could not read asset {asset_hash} from {self.folder}: {exc}") from exc
+
+    def download_asset_list(self, backup: "RemoteBackup", dest: Path) -> None:
+        src = (self.folder / backup.name).with_suffix(".assets")
+        try:
+            shutil.copyfile(src, dest)
+        except OSError as exc:
+            raise OffsiteError(f"Could not read the asset list of {backup.name}: {exc}") from exc
 
     def describe(self) -> str:
         return f"Folder: {self.folder}"
@@ -153,6 +240,10 @@ class FolderProvider(Provider):
             if _sha256(tmp) != expected:
                 raise OffsiteError(f"Copy of {name} did not verify; it was discarded.")
             os.replace(tmp, target)
+            listing = Path(local).with_suffix(".assets")
+            if meta.get("assets") and listing.exists():
+                # Before the manifest, which is what makes the backup visible.
+                shutil.copyfile(listing, target.with_suffix(".assets"))
             _write_json_atomic(target.with_suffix(".json"), meta)
         except OSError as exc:
             raise OffsiteError(f"Could not copy {name} to {self.folder}: {exc}") from exc
@@ -173,6 +264,8 @@ class FolderProvider(Provider):
             note_count=int(meta.get("note_count", 0)),
             label=str(meta.get("label", "")),
             created_utc=str(meta.get("created_utc", "")),
+            assets=meta.get("assets") if isinstance(meta.get("assets"), dict) else None,
+            assets_missing=int(meta.get("assets_missing", 0) or 0),
         )
 
     def list_backups(self) -> List[RemoteBackup]:
@@ -206,7 +299,8 @@ class FolderProvider(Provider):
                 pass
 
     def remove(self, backup: RemoteBackup) -> None:
-        for path in (self.folder / backup.name, (self.folder / backup.name).with_suffix(".json")):
+        base = self.folder / backup.name
+        for path in (base, base.with_suffix(".json"), base.with_suffix(".assets")):
             try:
                 path.unlink()
             except OSError:
@@ -244,8 +338,19 @@ class OffsiteConfig:
 class OffsiteManager:
     """Uploads new verified snapshots and applies retention."""
 
-    def __init__(self, profile_dir: Path, backups_dir: Path, config_path: Path, provider_factory):
-        """``provider_factory(config) -> Provider | None``."""
+    def __init__(
+        self,
+        profile_dir: Path,
+        backups_dir: Path,
+        config_path: Path,
+        provider_factory,
+        asset_store: Optional[AssetStore] = None,
+    ):
+        """``provider_factory(config) -> Provider | None``. With an ``asset_store``,
+        the asset files a snapshot needs are uploaded (and verified) **before** the
+        snapshot itself, so a remote snapshot never refers to an asset the
+        destination lacks."""
+        self.asset_store = asset_store
         self.profile_dir = Path(profile_dir)
         self.backups_dir = Path(backups_dir)
         self.config_path = Path(config_path)
@@ -285,6 +390,8 @@ class OffsiteManager:
             parts.append(f"Last copy: {state['last_success_utc'][:19].replace('T', ' ')} UTC")
         if state.get("last_error"):
             parts.append(f"Problem: {state['last_error']}")
+        if state.get("assets_warning"):
+            parts.append(f"Warning: {state['assets_warning']}")
         return " | ".join(parts) or "Enabled; nothing copied yet."
 
     # -- syncing ---------------------------------------------------------------
@@ -337,12 +444,54 @@ class OffsiteManager:
             if _sha256(snap.path) != snap.sha256:
                 logger.warning("Skipping %s: it no longer matches its manifest", snap.path.name)
                 continue
-            provider.upload(snap.path, snap.path.name, snapshot_meta(snap))
+            meta = snapshot_meta(snap)
+            absent = self._upload_assets_for(provider, snap)
+            if absent:
+                meta["assets_missing"] = len(absent)  # honest: this backup is missing pictures
+            provider.upload(snap.path, snap.path.name, meta)
             done[snap.sha256] = snap.path.name
             self._update_state(uploaded=done)
             count += 1
             logger.info("Off-site copy of %s done", snap.path.name)
         return count
+
+    def _upload_assets_for(self, provider: Provider, snap: SnapshotInfo) -> List[str]:
+        """Upload what ``snap`` needs and the destination lacks. Returns the hashes
+        that could **not** be provided (missing or damaged locally, or the
+        destination cannot hold assets). Records a visible warning in the state
+        instead of failing: a database backup without its pictures is still far
+        better than no backup, but it must never look complete."""
+        try:
+            needed = read_asset_list(snap)
+        except AssetListError as exc:
+            self._update_state(assets_warning=str(exc))
+            return ["<asset list unreadable>"]
+        if not needed:
+            self._update_state(assets_warning=None)
+            return []
+        if not provider.supports_assets or self.asset_store is None:
+            self._update_state(
+                assets_warning=f"{len(needed)} picture/component file(s) are NOT backed up off-site "
+                f"({'this destination cannot hold them' if self.asset_store else 'asset store not attached'})."
+            )
+            return [item.hash for item in needed]
+        absent: List[str] = []
+        for item in needed:
+            if provider.has_asset(item.hash, item.size):
+                continue
+            try:
+                status = self.asset_store.verify(item.hash, expected_size=item.size, deep=True)
+            except AssetError:
+                status = "unreadable"
+            if status != ASSET_OK:
+                absent.append(item.hash)   # never upload a file that is not what its name says
+                continue
+            provider.upload_asset(self.asset_store.path_for(item.hash), item.hash)
+        self._update_state(
+            assets_warning=(f"{len(absent)} file(s) needed by {snap.path.name} are missing or damaged locally "
+                            "and were not backed up." if absent else None)
+        )
+        return absent
 
     def _apply_retention(self, provider: Provider, cfg: OffsiteConfig) -> None:
         remote = provider.list_backups()  # newest first
@@ -392,8 +541,33 @@ class OffsiteManager:
         if _sha256(dest) != meta["sha256"]:
             dest.unlink()
             raise OffsiteError("The downloaded backup does not match its checksum.")
+        if backup.assets and provider.supports_assets:
+            listing = dest.with_suffix(".assets")
+            try:
+                provider.download_asset_list(backup, listing)
+                if backup.assets.get("sha256") and _sha256(listing) != backup.assets["sha256"]:
+                    raise OffsiteError("The asset list of the backup does not match its checksum.")
+            except OffsiteError:
+                for leftover in (listing, dest):
+                    try:
+                        leftover.unlink()
+                    except OSError:
+                        pass
+                raise
+            meta["assets"] = dict(backup.assets)
         _write_json_atomic(dest.with_suffix(".json"), meta)
         for snap in list_snapshots(self.backups_dir):
             if snap.path == dest:
                 return snap
         raise OffsiteError("The downloaded backup could not be registered.")
+
+    def recover_assets(self, hashes: List[str]) -> RecoveryReport:
+        """Fetch missing or damaged assets from the off-site copy. Files only, so it
+        may run on a worker thread; the caller then re-verifies and updates the
+        catalog on the main thread. Objects that fail verification never enter the store."""
+        provider = self._factory(self.config())
+        if self.asset_store is None or provider is None or not provider.supports_assets:
+            report = RecoveryReport()
+            report.failed = {h: "no off-site copy that holds assets" for h in hashes}
+            return report
+        return recover_assets(self.asset_store, list(hashes), provider.download_asset)

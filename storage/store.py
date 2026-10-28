@@ -130,6 +130,14 @@ class Store:
         self._update_state(clean_shutdown=False, last_start_utc=_utc_now(), last_pid=os.getpid())
         return previous if isinstance(previous, bool) else None
 
+    def mark_refs_dirty(self) -> None:
+        """The derived reference index could not be updated during a save (the save
+        itself succeeded). Remembered across a crash; start-up rebuilds the index."""
+        self._update_state(refs_dirty=True)
+
+    def clear_refs_dirty(self) -> None:
+        self._update_state(refs_dirty=False)
+
     def record_known_good(self, notes: int, db_size: int) -> None:
         self._update_state(last_good={"notes": int(notes), "db_size": int(db_size), "time_utc": _utc_now()})
 

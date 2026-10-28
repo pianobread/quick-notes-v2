@@ -185,6 +185,7 @@ class Database:
             self._check_application_id(conn)
             conn.executescript(SCHEMA)
             self._migrate(conn)
+            self._heal_asset_tables(conn)
             self._stamp_format(conn)
             self._read_back_pragmas(conn)
         except sqlite3.Error as exc:
@@ -207,6 +208,14 @@ class Database:
             self._migrate_v2(conn)
         if version < 3:
             self._migrate_v3(conn)
+
+    def _heal_asset_tables(self, conn: sqlite3.Connection) -> None:
+        """A format-3 database whose derived tables were lost (damage, a manual edit)
+        gets them back empty; ``asset_refs`` is then rebuilt from the notes at start-up.
+        Only runs for a file already at format 3 (older files are upgraded by
+        ``_migrate`` after their backup)."""
+        if conn.execute("PRAGMA user_version;").fetchone()[0] >= 3:
+            self._create_asset_tables(conn)
 
     def _migrate_v2(self, conn: sqlite3.Connection) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(notes);")}
@@ -238,10 +247,7 @@ class Database:
             # executescript() would commit our transaction, so run the schema
             # statement by statement. Comment lines are dropped first so a ";"
             # inside a comment cannot split a statement.
-            code = "\n".join(l for l in ASSETS_SCHEMA.splitlines() if not l.lstrip().startswith("--"))
-            for statement in code.split(";"):
-                if statement.strip():
-                    conn.execute(statement)
+            self._create_asset_tables(conn)
             conn.execute("COMMIT;")
         except sqlite3.Error:
             try:
@@ -250,6 +256,17 @@ class Database:
                 pass
             raise
         logger.info("Database upgraded to format 3 (assets, components, note UUIDs).")
+
+    @staticmethod
+    def _create_asset_tables(conn: sqlite3.Connection) -> None:
+        """Create the format-3 tables that are missing (``IF NOT EXISTS``, so safe to
+        repeat). Statement by statement because ``executescript`` would commit the
+        caller's transaction; comment lines are dropped first so a ";" inside a
+        comment cannot split a statement."""
+        code = "\n".join(l for l in ASSETS_SCHEMA.splitlines() if not l.lstrip().startswith("--"))
+        for statement in code.split(";"):
+            if statement.strip():
+                conn.execute(statement)
 
     @staticmethod
     def _run_script(conn: sqlite3.Connection, script: str) -> None:

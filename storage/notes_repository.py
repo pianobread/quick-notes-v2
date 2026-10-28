@@ -4,6 +4,7 @@ objects and SQL rows.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence
@@ -80,6 +81,36 @@ class NotesRepository:
 
     def __init__(self, database: Database):
         self._db = database
+        #: True once the derived reference index could not be updated (the user's
+        #: save still went through). It is rebuilt from the notes at the next start.
+        self.refs_dirty = False
+        #: Called (on the main thread) the first time that happens, so the app can
+        #: persist the fact in case it exits before the next start.
+        self.on_index_error = None
+
+    def _index(self, cursor, work, *args) -> None:
+        """Run derived-index maintenance inside the caller's transaction **without
+        letting it fail the user's change**. ``asset_refs`` can always be rebuilt
+        from the notes, but a lost save cannot be rebuilt. A savepoint undoes only
+        the index work if it fails."""
+        try:
+            cursor.execute("SAVEPOINT index_work")
+            work(cursor, *args)
+            cursor.execute("RELEASE index_work")
+        except sqlite3.Error:
+            logger.exception("Reference index update failed; the change itself is saved and the index will be rebuilt")
+            try:
+                cursor.execute("ROLLBACK TO index_work")
+                cursor.execute("RELEASE index_work")
+            except sqlite3.Error:
+                logger.exception("Could not undo the failed index update")
+            first = not self.refs_dirty
+            self.refs_dirty = True
+            if first and self.on_index_error is not None:
+                try:
+                    self.on_index_error()
+                except Exception:  # noqa: BLE001
+                    logger.exception("on_index_error callback failed")
 
     def create(self, content_html: str, plain_text: str) -> Note:
         now = _format_timestamp(datetime.now(timezone.utc))
@@ -196,16 +227,18 @@ class NotesRepository:
 
     # -- asset references (derived index; see storage/catalog.py) -------------------
 
-    @staticmethod
-    def _sync_note_refs(cursor, note_id: int, content_html: str) -> None:
+    def _sync_note_refs(self, cursor, note_id: int, content_html: str) -> None:
         """Keep ``asset_refs`` in step with the HTML, inside the save's own
         transaction. The index is derived (GC never trusts it), so this only
         has to be right enough to answer "where is this used"."""
-        hashes = catalog.sync_html_refs(cursor, catalog.OWNER_NOTE, note_id, content_html)
+        self._index(cursor, catalog.sync_html_refs, catalog.OWNER_NOTE, note_id, content_html)
         for manifest_hash in extract_manifest_hashes(content_html):
-            known = cursor.execute(
-                "SELECT 1 FROM component_manifests WHERE hash = ?", (manifest_hash,)
-            ).fetchone()
+            try:
+                known = cursor.execute(
+                    "SELECT 1 FROM component_manifests WHERE hash = ?", (manifest_hash,)
+                ).fetchone()
+            except sqlite3.Error:
+                return                      # only a warning depends on it
             if known is None:
                 # Never refuse or alter the note: it may come from an import or an
                 # older revision. It will show an "unsupported/missing" placeholder.
@@ -278,7 +311,7 @@ class NotesRepository:
             """,
             (note_id, content_html, plain_text, saved_at, reason),
         )
-        catalog.sync_html_refs(cursor, catalog.OWNER_REVISION, cursor.lastrowid, content_html)
+        self._index(cursor, catalog.sync_html_refs, catalog.OWNER_REVISION, cursor.lastrowid, content_html)
 
     def _prune_revisions(self, cursor, note_id: int, now: datetime) -> None:
         """Keep everything from the last 24 h, the newest per day for 30 days,
@@ -308,7 +341,7 @@ class NotesRepository:
         ordered = [r["id"] for r in rows if r["id"] in keep][:REVISION_HARD_CAP]
         drop = [r["id"] for r in rows if r["id"] not in set(ordered)]
         if drop:
-            catalog.clear_owner_refs(cursor, catalog.OWNER_REVISION, drop)
+            self._index(cursor, catalog.clear_owner_refs, catalog.OWNER_REVISION, drop)
             cursor.executemany("DELETE FROM note_revisions WHERE id = ?", [(i,) for i in drop])
 
     def list_revisions(self, note_id: int) -> List[Revision]:
@@ -369,7 +402,7 @@ class NotesRepository:
             if blank_ids:
                 # Nothing worth keeping: a blank note is erased, not trashed.
                 marks = ",".join("?" for _ in blank_ids)
-                catalog.forget_notes(cursor, blank_ids)
+                self._index(cursor, catalog.forget_notes, blank_ids)
                 cursor.execute(f"DELETE FROM note_revisions WHERE note_id IN ({marks})", tuple(blank_ids))
                 cursor.execute(f"DELETE FROM notes WHERE id IN ({marks})", tuple(blank_ids))
             return moved
@@ -409,7 +442,7 @@ class NotesRepository:
             if not ids:
                 return 0
             marks = ",".join("?" for _ in ids)
-            catalog.forget_notes(cursor, ids)
+            self._index(cursor, catalog.forget_notes, ids)
             cursor.execute(f"DELETE FROM note_revisions WHERE note_id IN ({marks})", tuple(ids))
             cursor.execute(f"DELETE FROM notes WHERE id IN ({marks})", tuple(ids))
             return len(ids)
@@ -445,7 +478,7 @@ class NotesRepository:
             )
             removed = cursor.rowcount
             if removed:
-                catalog.drop_orphans(cursor)
+                self._index(cursor, catalog.drop_orphans)
             return removed
 
     def search_summaries(self, query: str) -> List[NoteSummary]:

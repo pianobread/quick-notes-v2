@@ -23,6 +23,7 @@ import logging
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional
 
+from storage.asset_backup import snapshot_coverage
 from storage.asset_health import PendingDraft, VerifyReport, check_drafts, verify_assets
 from storage.asset_store import AssetStore
 from storage.catalog import AssetCatalog
@@ -60,6 +61,10 @@ class RecoveryPrompt:
     snapshot_name: Optional[str]
     snapshot_notes: Optional[int]
     choices: List[str]
+    #: Asset files the newest verified backup needs that this machine lacks (0 when
+    #: complete or when the backup predates asset lists). Restoring is still offered:
+    #: missing pictures show placeholders and can be fetched from an off-site copy.
+    snapshot_missing_assets: int = 0
 
 
 AskFn = Callable[[RecoveryPrompt], str]
@@ -216,7 +221,9 @@ def open_store(
     _snapshot(database, store, "startup", events)
     store.record_known_good(_count_notes(database), _db_size(db_path))
     previous_clean = store.mark_started()
-    asset_store, asset_catalog, asset_report, drafts = _prepare_assets(database, store, previous_clean, events)
+    asset_store, asset_catalog, asset_report, drafts = _prepare_assets(
+        database, store, previous_clean, events, verify_all=any(e.startswith('restored ') for e in events)
+    )
     return StartupResult(
         database=database,
         store=store,
@@ -232,7 +239,11 @@ def open_store(
 
 
 def _prepare_assets(
-    database: Database, store: Store, previous_clean: Optional[bool], events: List[str]
+    database: Database,
+    store: Store,
+    previous_clean: Optional[bool],
+    events: List[str],
+    verify_all: bool = False,
 ):
     """Open the asset store and run the cheap start-up checks (plan 4.7).
 
@@ -246,13 +257,24 @@ def _prepare_assets(
     drafts: List[PendingDraft] = []
     try:
         asset_store.ensure_layout()
+        if store.state().get("refs_dirty") or previous_clean is not True:
+            # The reference index is derived: rebuild it from the notes after anything
+            # that could have left it stale (a failed index update, an unclean exit).
+            try:
+                rebuilt = catalog.rebuild_refs()
+                store.clear_refs_dirty()
+                events.append(f"reference index rebuilt ({rebuilt.refs} references)")
+            except Exception:  # noqa: BLE001 - the index is never required to start
+                logger.exception("Could not rebuild the reference index")
+                events.append("reference index rebuild failed")
         swept = asset_store.sweep_tmp()  # nothing can be in flight at start
         if swept:
             events.append(f"removed {swept} stale asset temp file(s)")
-        if previous_clean is not True:
-            # Unclean (or unknown) exit: re-check what was written since the last
-            # clean shutdown, or everything if no such time was recorded.
-            since = store.state().get("last_clean_shutdown_utc")
+        if verify_all or previous_clean is not True:
+            # After a restore the database is an older copy: check every asset it
+            # knows. After an unclean (or unknown) exit: re-check what was written
+            # since the last clean shutdown, or everything if none was recorded.
+            since = None if verify_all else store.state().get("last_clean_shutdown_utc")
             report = verify_assets(catalog, asset_store, catalog.list_assets(created_since=since))
             events.append(f"asset check: {report.summary()}")
         drafts = check_drafts(catalog, asset_store)
@@ -288,12 +310,20 @@ def _ask(
     if allow_keep:
         choices.append(KEEP_CURRENT)
     choices.append(QUIT)
+    missing_assets = 0
+    if snapshot is not None:
+        try:
+            coverage = snapshot_coverage(snapshot, AssetStore(store.assets_dir))
+            missing_assets = len(coverage.problems) + (1 if coverage.list_problem else 0)
+        except Exception:  # noqa: BLE001 - informational only
+            logger.exception("Could not check the assets of %s", snapshot.path.name)
     prompt = RecoveryPrompt(
         health=health,
         quarantine_folder=folder,
         snapshot_name=snapshot.path.name if snapshot else None,
         snapshot_notes=snapshot.note_count if snapshot else None,
         choices=choices,
+        snapshot_missing_assets=missing_assets,
     )
     choice = ask(prompt)
     events.append(f"user chose '{choice}' for {health.kind}")
