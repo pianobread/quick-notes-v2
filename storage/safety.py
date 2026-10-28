@@ -299,9 +299,13 @@ def _fsync_file(path: Path) -> None:
 
 
 def _write_text_durable(path: Path, text: str) -> None:
-    """temp file, flush, fsync, rename: the file is either absent or complete."""
+    """temp file, flush, fsync, rename: the file is either absent or complete.
+
+    Written with ``newline="\n"`` so the bytes on disk are exactly ``text`` encoded.
+    Text mode would turn every ``\n`` into ``\r\n`` on Windows, and a checksum
+    computed over ``text`` (the asset list's) would then never match the file."""
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())

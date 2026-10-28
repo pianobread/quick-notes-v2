@@ -121,6 +121,12 @@ Real weaknesses found and fixed:
 
 Known limitation shown by a test, not fixed: the remote "already there" check is name plus size, so remote bit rot that keeps the size is not noticed by sync (`FolderProvider.verify_remote_asset` finds it, and recovery never accepts such a copy). A scheduled remote deep-verify belongs with GC.
 
+### Windows fix (found by the owner's first Windows run: 12 failures, one root cause plus one test issue)
+
+- **Root cause:** `safety._write_text_durable` wrote in text mode, so on Windows every `\n` became `\r\n` and the asset list on disk no longer matched the SHA-256 computed over its text. Every snapshot's list looked tampered, so assets were never uploaded and recovery refused the list. Fixed by writing with `newline="\n"`. Snapshots already made by the first Windows build (CRLF lists) still verify: `asset_backup.list_checksum_ok` also accepts the CRLF form (entries and count are still checked; real tampering is still caught), used for local lists and for lists fetched from off-site.
+- **Test issue:** the kill test used `signal.SIGKILL`, which does not exist on Windows; it now uses `proc.kill()` and checks that the process did not finish on its own.
+- New tests emulate Windows text mode on Linux (`open(..., "w")` translating to CRLF), so this class of bug is caught without Windows. Lesson, same as the fsync one: **bytes you hash must be the bytes you write; open files that carry a checksum with an explicit `newline` or in binary mode.**
+
 ## Next
 
 Export/import bundle (`.qnotes`, note UUIDs), then GC (the mark set must include snapshot asset lists, drafts, manifests; remote retention by the same rule), then switch picture insertion to the store and add the trigger for the migration. Open items 11 and 12 remain.

@@ -279,10 +279,10 @@ def test_process_killed_mid_migration_leaves_a_consistent_store_and_resumes(tmp_
         if line.startswith("done"):
             seen += 1
             if seen >= 8:
-                proc.send_signal(signal.SIGKILL)
+                proc.kill()                      # SIGKILL on POSIX, TerminateProcess on Windows
                 break
     proc.wait()
-    assert proc.returncode == -signal.SIGKILL
+    assert proc.returncode != 0                  # it did not finish by itself
 
     db = Database(db_path); db.connect()
     store = AssetStore(assets)
@@ -702,3 +702,61 @@ def test_running_two_migrations_at_once_never_corrupts_anything(env):
     assert all("data:" not in repo.get(i).content_html for i in ids)
     assert_every_reference_resolves(db, store)
     assert db.quick_check() == []
+
+
+# =====================================================================================
+# Windows behaviour, emulated so Linux catches it too
+# =====================================================================================
+
+def _windows_text_mode(monkeypatch, module):
+    """Make ``open(..., "w")`` in ``module`` translate ``\n`` to ``\r\n`` unless the
+    caller passed ``newline`` explicitly: exactly what Windows does."""
+    import builtins
+    real = builtins.open
+    def fake(file, mode="r", *args, **kwargs):
+        if "w" in mode and "b" not in mode and "newline" not in kwargs and len(args) < 4:
+            kwargs["newline"] = "\r\n"
+        return real(file, mode, *args, **kwargs)
+    monkeypatch.setattr(module, "open", fake, raising=False)
+
+
+def test_asset_list_checksum_holds_when_text_mode_would_use_windows_line_endings(env, monkeypatch):
+    db, store, repo, cat, tmp = env
+    svc = ComponentService(store, cat)
+    h = svc.store_blob(b"pic")
+    repo.create(f'<img src="{asset_uri(h)}">', "t")
+    import storage.safety as safety
+    _windows_text_mode(monkeypatch, safety)
+    s = create_snapshot(db, tmp / "bk", "manual")
+    assert b"\r\n" not in s.assets_path.read_bytes()                                     # bytes on disk are exactly what was hashed
+    assert snapshot_coverage(s, store).complete
+
+
+def test_asset_lists_written_with_windows_line_endings_by_the_first_build_still_verify(env):
+    """Snapshots already made on Windows by the first build hold CRLF while the manifest hashed LF."""
+    db, store, repo, cat, tmp = env
+    svc = ComponentService(store, cat)
+    h = svc.store_blob(b"pic")
+    repo.create(f'<img src="{asset_uri(h)}">', "t")
+    s = create_snapshot(db, tmp / "bk", "manual")
+    s.assets_path.write_bytes(s.assets_path.read_bytes().replace(b"\n", b"\r\n"))
+    legacy = list_snapshots(tmp / "bk")[0]
+    assert snapshot_coverage(legacy, store).complete
+    s.assets_path.write_bytes(s.assets_path.read_bytes().replace(b'"size": 3', b'"size": 4'))   # real tampering still caught
+    assert not snapshot_coverage(list_snapshots(tmp / "bk")[0], store).complete
+
+
+def test_the_off_site_copy_of_a_crlf_list_is_accepted_on_fetch(env):
+    db, store, repo, cat, tmp = env
+    svc = ComponentService(store, cat)
+    h = svc.store_blob(b"pic")
+    repo.create(f'<img src="{asset_uri(h)}">', "t")
+    s = create_snapshot(db, tmp / "backups", "auto", keep_per_label=50)
+    s.assets_path.write_bytes(s.assets_path.read_bytes().replace(b"\n", b"\r\n"))
+    prov = FolderProvider(tmp / "remote")
+    m = make_manager(tmp, prov, store)
+    assert m.sync() == 1
+    for f in (tmp / "backups").iterdir():
+        f.unlink()
+    local = m.fetch_into_backups(prov.list_backups()[0])
+    assert snapshot_coverage(local, store).complete

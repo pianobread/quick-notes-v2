@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from storage.asset_backup import AssetListError, RecoveryReport, read_asset_list, recover_assets
+from storage.asset_backup import AssetListError, RecoveryReport, list_checksum_ok, read_asset_list, recover_assets
 from storage.asset_store import OK as ASSET_OK, AssetError, AssetStore, check_hash
 from storage.safety import SnapshotInfo, _sha256, list_snapshots
 
@@ -545,7 +545,7 @@ class OffsiteManager:
             listing = dest.with_suffix(".assets")
             try:
                 provider.download_asset_list(backup, listing)
-                if backup.assets.get("sha256") and _sha256(listing) != backup.assets["sha256"]:
+                if not list_checksum_ok(listing.read_bytes(), backup.assets.get("sha256")):
                     raise OffsiteError("The asset list of the backup does not match its checksum.")
             except OffsiteError:
                 for leftover in (listing, dest):

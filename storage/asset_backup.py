@@ -25,6 +25,21 @@ from storage.safety import SnapshotInfo
 logger = logging.getLogger(__name__)
 
 
+def list_checksum_ok(raw: bytes, expected: Optional[str]) -> bool:
+    """Does ``raw`` match the checksum its manifest recorded?
+
+    Accepts the exact bytes, and also the same text with Windows line endings:
+    the first build wrote asset lists through text mode, so on Windows the file
+    holds ``\r\n`` while the manifest hashed ``\n``. Line endings cannot change
+    what a JSON list says (its entries and count are still checked), so such
+    snapshots stay usable instead of looking damaged forever."""
+    if not expected:
+        return True
+    if hashlib.sha256(raw).hexdigest() == expected:
+        return True
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() == expected
+
+
 class AssetListError(Exception):
     """The asset list of a snapshot is missing, damaged or does not match its manifest."""
 
@@ -46,7 +61,7 @@ def read_asset_list(snapshot: SnapshotInfo) -> Optional[List[NeededAsset]]:
         raw = snapshot.assets_path.read_bytes()
     except OSError as exc:
         raise AssetListError(f"asset list of {snapshot.path.name} cannot be read: {exc}") from exc
-    if snapshot.assets_sha256 and hashlib.sha256(raw).hexdigest() != snapshot.assets_sha256:
+    if not list_checksum_ok(raw, snapshot.assets_sha256):
         raise AssetListError(f"asset list of {snapshot.path.name} does not match its manifest")
     try:
         data = json.loads(raw.decode("utf-8"))
