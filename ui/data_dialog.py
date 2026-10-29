@@ -143,7 +143,8 @@ class DataDialog(ThemedDialog):
         v = QVBoxLayout(page)
         v.addWidget(QLabel(
             f"Deleted notes stay here for {TRASH_RETENTION.days} days. "
-            "Use Delete now to erase one immediately."
+            "Delete now removes a note at once; its pictures are cleaned up later. "
+            "Erase now also removes its pictures and diagrams from this computer immediately."
         ))
         self._trash_list = QListWidget()
         self._trash_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -152,10 +153,12 @@ class DataDialog(ThemedDialog):
         self._restore_btn = QPushButton("Restore")
         self._purge_btn = QPushButton("Delete now")
         self._empty_btn = QPushButton("Empty Trash")
+        self._erase_btn = QPushButton("Erase now")
+        self._erase_btn.clicked.connect(self._trash_erase_now)
         self._restore_btn.clicked.connect(self._trash_restore)
         self._purge_btn.clicked.connect(self._trash_purge)
         self._empty_btn.clicked.connect(self._trash_empty)
-        for b in (self._restore_btn, self._purge_btn, self._empty_btn):
+        for b in (self._restore_btn, self._purge_btn, self._erase_btn, self._empty_btn):
             row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
@@ -181,6 +184,7 @@ class DataDialog(ThemedDialog):
         has = bool(self._selected_trash_ids())
         self._restore_btn.setEnabled(has)
         self._purge_btn.setEnabled(has)
+        self._erase_btn.setEnabled(has)
         self._empty_btn.setEnabled(self._trash_list.count() > 0)
 
     def _trash_restore(self) -> None:
@@ -195,6 +199,16 @@ class DataDialog(ThemedDialog):
         if ids and self._confirm(f"Permanently delete {len(ids)} note(s)? This cannot be undone."):
             self._app.repository.purge(ids)
             self._reload_trash()
+
+    def _trash_erase_now(self) -> None:
+        ids = self._selected_trash_ids()
+        if ids and self._confirm(
+            f"Erase {len(ids)} note(s) and their pictures and diagrams from this computer right now? "
+            "This cannot be undone. Older backups keep a copy until they expire."
+        ):
+            summary = self._app.erase_trashed_now(ids)
+            self._reload_trash()
+            message_box.information(self, "Quick Notes", summary)
 
     def _trash_empty(self) -> None:
         if self._confirm("Permanently delete everything in the Trash? This cannot be undone."):

@@ -184,6 +184,13 @@ One switch, **`PICTURES_IN_STORE = False`** in `app/application.py`. Off: the ap
 3. Let one backup cycle with asset lists complete; consider a manual off-site sync check.
 4. Keep `ASSET_GC_LIVE` off until the migration has finished and a full backup cycle has passed; the pinned `prepictures` snapshot stays pinned until you unpin it by hand.
 
+## Stage 7a: Erase now in the Trash tab (done; 1101 passed on Linux)
+
+- Data dialog, Trash tab: new **Erase now** button next to Delete now and Empty Trash. Delete now / Empty Trash keep the ordinary path (the note goes at once, its pictures are cleaned up later by GC); Erase now also removes the pictures and diagram files immediately.
+- `storage.gc.erase_notes_now(repository, catalog, store, note_ids)`: for the selected Trash notes (live notes are never touched) it collects what the note **and its history** refer to (assets, manifests, their blobs), purges the notes, then runs `erase_now` on those files: each is removed only if nothing else still uses it, holds and quarantine copies go too, and a tombstone is written. The result is a one-line summary shown to the user. Old backups keep a copy until they expire; the confirmation says so.
+- `QuickNotesApp.erase_trashed_now` wraps it (failures are logged and reported, never raised).
+- Tests: 4 in `tests/test_gc.py` (notes + history + manifest blobs erased, shared files kept, live notes ignored, app wrapper) and `tests/test_data_dialog_erase.py` (the button asks first, erases, reports, and disables). Mutation-checked: removing the confirmation fails the UI test.
+
 ## Next
 
 Erase now in the UI and Trash purge; remote retention for off-site assets; a progress indicator for the migration; optional `verify_note_references` on note open; Google Drive pack files. Open items 11 and 12 remain.

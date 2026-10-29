@@ -472,3 +472,40 @@ def _erase_files(store: AssetStore, asset_hash: str) -> None:
                 _remove_file(leftover)
             except FileNotFoundError:
                 pass
+
+
+@dataclasses.dataclass
+class EraseNotesReport:
+    notes_erased: int
+    files: EraseReport
+
+    def summary(self) -> str:
+        parts = [f"{self.notes_erased} note(s) erased"]
+        parts.append(f"{len(self.files.erased)} picture or diagram file(s) removed from this computer")
+        if self.files.kept:
+            parts.append(f"{len(self.files.kept)} kept because something else still uses them")
+        if self.files.errors:
+            parts.append(f"{len(self.files.errors)} could not be removed")
+        return "; ".join(parts) + "."
+
+
+def erase_notes_now(repository, catalog: AssetCatalog, store: AssetStore, note_ids: Iterable[int]) -> EraseNotesReport:
+    """"Erase now" for notes in the Trash: collect what they and their history refer
+    to, delete the notes for good, then ``erase_now`` those files and manifests (each
+    one only if nothing else still uses it). Old backups keep the note text and the
+    pictures until they expire; that is stated to the user."""
+    wanted = set(note_ids)
+    assets: Set[str] = set()
+    manifests: Set[str] = set()
+    ids: List[int] = []
+    for note in repository.list_trash():
+        if note.id not in wanted:
+            continue
+        ids.append(note.id)
+        htmls = [note.content_html] + [r.content_html for r in repository.list_revisions(note.id)]
+        for html in htmls:
+            a, m = references_in_html(catalog, html)
+            assets |= a
+            manifests |= m
+    erased = repository.purge(ids) if ids else 0
+    return EraseNotesReport(erased, erase_now(catalog, store, assets, manifests))

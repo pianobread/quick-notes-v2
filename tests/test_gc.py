@@ -430,3 +430,63 @@ def test_app_startup_cleanup_is_report_only_and_never_raises(env, monkeypatch, c
     app._run_asset_cleanup()                                       # swallowed, logged
     app.asset_store = None
     app._run_asset_cleanup()                                       # no store: no-op
+
+
+# ------------------------------------------------------- Erase now for Trash notes
+
+
+def test_erase_notes_now_removes_notes_history_and_their_files(env):
+    from storage.gc import erase_notes_now
+    keep_note, keep = pic_note(env, b"keep")
+    note, pic = pic_note(env, b"gone")
+    old = env.put(b"only-in-history")
+    env.db.connection.execute(
+        "INSERT INTO note_revisions (note_id, content_html, plain_text, saved_at, reason) VALUES (?, ?, 'x', ?, 'edit')",
+        (note.id, f'<img src="{asset_uri(old)}">', "2026-01-01T00:00:00+00:00"))
+    env.db.connection.commit()
+    handle = env.svc.create_manifest("chemistry", 1, {"smiles": "C"}, blob_data={"native": b"doc"})
+    blob = env.catalog.get_manifest(handle.hash).manifest.blobs["native"]
+    env.db.connection.execute("UPDATE notes SET content_html = content_html || ? WHERE id = ?",
+                              (f'<img src="{component_uri(handle.hash)}">', note.id))
+    env.db.connection.commit()
+    env.repo.delete(note.id)
+    report = erase_notes_now(env.repo, env.catalog, env.store, [note.id])
+    assert report.notes_erased == 1
+    assert sorted(report.files.erased) == sorted([pic, old, blob])
+    for h in (pic, old, blob):
+        assert not env.store.exists(h) and env.catalog.erased_among([h]) == {h}
+    assert not env.catalog.has_manifest(handle.hash)
+    assert env.store.exists(keep) and [n.id for n in env.repo.get_all()] == [keep_note.id]
+    assert "1 note(s) erased" in report.summary()
+
+
+def test_erase_notes_now_keeps_files_another_note_uses_and_ignores_live_notes(env):
+    from storage.gc import erase_notes_now
+    shared = env.put(b"shared")
+    html = f'<img src="{asset_uri(shared)}">'
+    a, b = env.note(html), env.note(html)
+    env.repo.delete(a.id)
+    report = erase_notes_now(env.repo, env.catalog, env.store, [a.id, b.id])   # b is live: untouched
+    assert report.notes_erased == 1 and report.files.erased == [] and shared in report.files.kept
+    assert env.store.exists(shared) and env.repo.get(b.id) is not None
+
+
+def test_erase_notes_now_with_nothing_selected(env):
+    from storage.gc import erase_notes_now
+    assert erase_notes_now(env.repo, env.catalog, env.store, []).notes_erased == 0
+
+
+def test_app_erase_trashed_now_reports_and_survives_failures(env, monkeypatch):
+    import types
+    from app import application
+    app = application.QuickNotesApp.__new__(application.QuickNotesApp)
+    app.repository, app.asset_store, app.asset_catalog = env.repo, env.store, env.catalog
+    note, pic = pic_note(env, b"gone")
+    env.repo.delete(note.id)
+    assert "1 note(s) erased" in app.erase_trashed_now([note.id]) and not env.store.exists(pic)
+    monkeypatch.setattr(application, "erase_notes_now", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+    assert "Could not" in app.erase_trashed_now([1])
+    app.asset_store = None
+    n2 = env.note("<p>t</p>")
+    env.repo.delete(n2.id)
+    assert app.erase_trashed_now([n2.id]) == "1 note(s) erased."

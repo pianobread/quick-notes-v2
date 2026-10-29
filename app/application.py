@@ -32,7 +32,7 @@ from storage import bundle as note_bundle
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
 from storage.components import ComponentService
-from storage.gc import GcOptions, run_gc
+from storage.gc import GcOptions, erase_notes_now, run_gc
 from storage.picture_migration import MigrationAborted, PictureMigration, snapshot_hook
 from storage.refs import asset_uri
 from storage.notes_repository import NotesRepository
@@ -422,6 +422,18 @@ class QuickNotesApp:
             state["slices"], state["notes"], state["revisions"], state["pictures"],
             len(skip) - state["failures"], state["failures"],
         )
+
+    def erase_trashed_now(self, note_ids: List[int]):
+        """Trash "Erase now": delete these notes for good and remove their pictures and
+        diagram files from this computer straight away (instead of after the usual
+        grace and hold periods). Returns a one-line summary for the user."""
+        if self.asset_store is None or self.asset_catalog is None:
+            return f"{self.repository.purge(list(note_ids))} note(s) erased."
+        try:
+            return erase_notes_now(self.repository, self.asset_catalog, self.asset_store, note_ids).summary()
+        except Exception:  # noqa: BLE001
+            logger.exception("Erase now failed")
+            return "Could not erase those notes completely; nothing was left half-done that matters, but please try again."
 
     def _run_asset_cleanup(self) -> None:
         """Garbage-collect unused assets: a report only unless ``ASSET_GC_LIVE``.
