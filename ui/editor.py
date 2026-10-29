@@ -29,7 +29,8 @@ from equations.model import EquationResource
 from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
 from ui.equation_session import LiveEquationMixin
-from storage.asset_inline import inline_asset_uris
+from storage.asset_inline import inline_asset_uris, sniff_image_mime
+from storage.picture_migration import PictureMigration, decode_data_uri
 from ui.inline_images import InlineImageHandler, is_equation_name
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         self.viewport().update(rect.toAlignedRect().adjusted(-2, -2, 2, 2).translated(-offset))
 
     def set_picture_sink(self, sink) -> None:
-        """Store newly inserted pictures through ``sink(png_bytes) -> asset URI or None``
+        """Store newly inserted pictures through ``sink(bytes[, mime]) -> asset URI or None``
         (the asset store) instead of embedding them in the note. If it returns None or
         raises, the picture is embedded as before, so an insert never fails because of it."""
         self._picture_sink = sink
@@ -458,7 +459,53 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
 
         if self._insert_latex_paste(source):      # LaTeX in plain text becomes equations
             return
+        source = self._with_pictures_in_store(source)
         super().insertFromMimeData(source)
+
+    def _externalize_pictures(self, html: str) -> str:
+        """Move ``data:`` pictures in pasted or dropped HTML into the asset store (through
+        the picture sink), so they are not embedded in the note. A picture that cannot be
+        decoded or stored stays as it is."""
+        sink = getattr(self, "_picture_sink", None)
+        if sink is None:
+            return html
+        found = PictureMigration.find_pictures(html)
+        if not found:
+            return html
+        replaced: dict = {}
+        out, last = [], 0
+        for match in found:
+            uri = match.group("uri")
+            if uri not in replaced:
+                replaced[uri] = None
+                try:
+                    declared, data = decode_data_uri(uri)
+                    if data and not QImage.fromData(data).isNull():
+                        mime = declared if declared and declared.startswith("image/") else sniff_image_mime(data)
+                        replaced[uri] = sink(data, mime or "image/png")
+                except Exception:  # noqa: BLE001 - leave this picture embedded
+                    logger.exception("Could not move a pasted picture into the asset store")
+            if replaced[uri]:
+                start, end = match.span("uri")
+                out.append(html[last:start])
+                out.append(replaced[uri])
+                last = end
+        out.append(html[last:])
+        return "".join(out)
+
+    def _with_pictures_in_store(self, source: QMimeData) -> QMimeData:
+        """The same clipboard content with its embedded pictures moved into the store."""
+        if getattr(self, "_picture_sink", None) is None or not source.hasHtml():
+            return source
+        html = source.html()
+        new_html = self._externalize_pictures(html)
+        if new_html == html:
+            return source
+        copy = QMimeData()
+        copy.setHtml(new_html)
+        if source.hasText():
+            copy.setText(source.text())
+        return copy
 
     @staticmethod
     def _is_image_path(path: str) -> bool:

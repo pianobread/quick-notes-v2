@@ -173,3 +173,80 @@ def test_without_a_sink_pictures_are_embedded_as_before(qt_app):
         assert "data:image/png;base64," in ed.to_html()
     finally:
         ed.close()
+
+
+def _store_sink(store):
+    seen = []
+
+    def sink(data, mime="image/png"):
+        seen.append((data, mime))
+        return asset_uri(store.put_bytes(data))
+
+    return sink, seen
+
+
+def _paste_html(ed, html):
+    from PySide6.QtCore import QMimeData
+    mime = QMimeData()
+    mime.setHtml(html)
+    ed.insertFromMimeData(mime)
+
+
+def test_pasted_html_with_embedded_pictures_goes_to_the_store(qt_app, store):
+    """Copying a picture inside a note hands out data: HTML (for other programs);
+    pasting it back must not embed it again."""
+    data = png_bytes(30, 15)
+    uri = "data:image/png;base64," + base64.b64encode(data).decode()
+    ed = NoteEditor()
+    try:
+        sink, seen = _store_sink(store)
+        ed.set_asset_reader(store.read)
+        ed.set_picture_sink(sink)
+        _paste_html(ed, f'<p>hi</p><img src="{uri}" width="30" height="15"><img src="{uri}" width="30" height="15">')
+        html = ed.to_html()
+        assert "data:image" not in html and html.count(asset_uri(hash_bytes(data))) == 2
+        assert len(seen) == 1 and seen[0][1] == "image/png"           # the same picture is stored once
+    finally:
+        ed.close()
+
+
+def test_copy_then_paste_within_the_editor_keeps_asset_references(qt_app, store):
+    data = png_bytes(30, 15)
+    h = store.put_bytes(data)
+    ed = NoteEditor()
+    try:
+        sink, _ = _store_sink(store)
+        ed.set_asset_reader(store.read)
+        ed.set_picture_sink(sink)
+        ed.set_html(f'<p><img src="{asset_uri(h)}" width="30" height="15"></p>')
+        ed.selectAll()
+        mime = ed.createMimeDataFromSelection()
+        ed.moveCursor(QTextCursor.MoveOperation.End)
+        ed.insertFromMimeData(mime)
+        html = ed.to_html()
+        assert "data:image" not in html and html.count(asset_uri(h)) == 2
+    finally:
+        ed.close()
+
+
+def test_undecodable_or_unstorable_pasted_pictures_stay_embedded_and_paste_still_works(qt_app, store):
+    good = "data:image/png;base64," + base64.b64encode(png_bytes(5, 5)).decode()
+    junk = "data:image/png;base64," + base64.b64encode(b"not an image").decode()
+    ed = NoteEditor()
+    try:
+        ed.set_picture_sink(lambda data, mime="image/png": (_ for _ in ()).throw(OSError("disk full")))
+        _paste_html(ed, f'<p>a</p><img src="{good}"><img src="{junk}">')
+        html = ed.to_html()
+        assert html.count("data:image/png;base64,") == 2 and ">a<" in html
+    finally:
+        ed.close()
+
+
+def test_pasting_html_without_a_sink_is_unchanged(qt_app):
+    uri = "data:image/png;base64," + base64.b64encode(png_bytes(5, 5)).decode()
+    ed = NoteEditor()
+    try:
+        _paste_html(ed, f'<p>a</p><img src="{uri}">')
+        assert "data:image/png;base64," in ed.to_html()
+    finally:
+        ed.close()

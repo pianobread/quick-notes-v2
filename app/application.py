@@ -338,11 +338,11 @@ class QuickNotesApp:
 
     # -- pictures in the asset store ----------------------------------------------------
 
-    def _store_picture(self, png: bytes):
+    def _store_picture(self, png: bytes, mime: str = "image/png"):
         """The editor's picture sink (main thread): file first, then the catalog row.
         Returns the ``asset://`` URI, or None so the editor embeds the picture instead."""
         try:
-            asset_hash = self._components.store_blob(png, kind="media", mime="image/png")
+            asset_hash = self._components.store_blob(png, kind="media", mime=mime)
         except Exception:  # noqa: BLE001
             logger.exception("Could not store a picture; it will be embedded in the note")
             return None

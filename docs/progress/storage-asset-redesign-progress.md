@@ -175,6 +175,8 @@ One switch, **`PICTURES_IN_STORE = False`** in `app/application.py`. Off: the ap
 - Progress is logged only (start, per-problem lines, one summary at the end); there is no progress widget yet.
 - Tests: `tests/test_picture_migration_app.py` (7: slices to completion, undecodable do not stall, open note skipped then picked up, second begin / stop safe, failed snapshot stops without changes, the sink, both switches default off), 3 editor sink tests, 2 `exclude`/`failed` tests. Mutation-checked (open-note skip, left-inline skip, editor fallback, continuing after a slice, `exclude`).
 
+- **Pasted pictures (fix, found by the owner's first real test):** copying a picture inside a note hands other programs `data:` HTML, so pasting it back (or dropping or pasting HTML from a browser) embedded it again. `NoteEditor.insertFromMimeData` now moves `data:` pictures in pasted HTML into the store through the sink (decoded and validated first; the same picture is stored once; anything undecodable or unstorable stays embedded and the paste still works). The sink is now `sink(bytes, mime="image/png")`. Such pictures were never lost, only embedded; the migration moves them once the note is not open.
+
 ### Before turning the switch on
 
 1. Run the full suite on Windows (file fsync and rename work in migration and the sink).
