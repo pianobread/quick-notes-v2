@@ -10,3 +10,12 @@ native/ratex_bridge/target/
 # Rust build output and backup copies
 target/
 *.dll.bak
+
+# web host (see docs/briefs/webhost.md)
+webui/node_modules/
+webui/dist/
+resources/web/
+resources/native/QuickNotes.WebHost.exe
+native/webhost/**/bin/
+native/webhost/**/obj/
+native/webhost/out/

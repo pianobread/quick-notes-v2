@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The real host: WinForms windows with a WebView2 control. Windows only.
+       Build: dotnet publish -c Release   (self-contained single file, so the user needs no .NET install).
+       Output: bin/Release/net8.0-windows/win-x64/publish/QuickNotes.WebHost.exe -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>QuickNotes.WebHost</AssemblyName>
+    <RootNamespace>QuickNotes.WebHost.Windows</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Floating on purpose while this is a prototype; pin it once it works on your machine. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+    <ProjectReference Include="../WebHost.Core/WebHost.Core.csproj" />
+  </ItemGroup>
+</Project>

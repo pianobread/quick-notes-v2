@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platform neutral: protocol, sessions, stdio transport. No UI, no WebView2.
+       Builds and runs on Linux, which is how it is tested. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>QuickNotes.WebHost</RootNamespace>
+  </PropertyGroup>
+</Project>

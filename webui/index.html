@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quick Notes editor</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100%; }
+    #bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #f3f3f3; border-bottom: 1px solid #d0d0d0; flex: 0 0 auto; }
+    #title { flex: 1; font-size: 13px; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #status { font-size: 12px; color: #666; }
+    #status.error { color: #b00020; }
+    #bar button { font: inherit; font-size: 13px; padding: 5px 16px; border-radius: 4px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+    #bar button.primary { background: #0b57d0; border-color: #0b57d0; color: #fff; }
+    #bar button:disabled { opacity: .5; cursor: default; }
+    #stage { flex: 1 1 auto; min-height: 0; position: relative; }
+    #root { position: absolute; inset: 0; }
+    #modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; z-index: 100000; }
+    #modal.show { display: flex; }
+    #modal .box { background: #fff; padding: 18px 20px; border-radius: 8px; min-width: 300px; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
+    #modal p { margin: 0 0 14px; font-size: 14px; }
+    #modal .row { display: flex; gap: 8px; justify-content: flex-end; }
+    #modal button { font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 4px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+    #modal button.primary { background: #0b57d0; border-color: #0b57d0; color: #fff; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="bar">
+      <div id="title"></div>
+      <div id="status">Loading editor…</div>
+      <button id="cancel" type="button">Cancel</button>
+      <button id="done" type="button" class="primary" disabled>Done</button>
+    </div>
+    <div id="stage"><div id="root"></div></div>
+  </div>
+  <div id="modal"><div class="box">
+    <p>Save your changes to this diagram?</p>
+    <div class="row">
+      <button id="m-keep" type="button">Keep editing</button>
+      <button id="m-discard" type="button">Discard</button>
+      <button id="m-save" type="button" class="primary">Save</button>
+    </div>
+  </div></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

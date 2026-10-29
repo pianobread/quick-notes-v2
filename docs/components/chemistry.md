@@ -1,0 +1,13 @@
+# Component: chemistry
+
+Follows the component spec template (`docs/components/README.md` in the project docs). Owner: `webhost/chemistry.py` (app side) and `webui/src/adapters/chemistry.tsx` (editor side). Editor: **Ketcher 3.18.0** (standalone: Indigo WASM in the page, no server). Protocol and process model: `../briefs/webhost.md`.
+
+1. **Purpose.** Chemical structures and reactions drawn in an editor window and shown in the note as a picture. Manifest `type` = `chemistry`.
+2. **Text fields** (`schema_version` 1): `text` = clipboard text, SMILES (reaction SMILES for reactions; a V3000 molfile if SMILES cannot be made), left out if over 64 KiB; `text_format` = `smiles` or `molfile`; `native_format` = `ket`; `editor` = `ketcher@3.18.0`. `text` is also the best candidate for the note's searchable text.
+3. **Blobs.** `native`: KET JSON, UTF-8, typically 2 to 50 KB; the editor's own document and the only thing needed to edit again. Never parsed by the app.
+4. **Editing.** The host opens a window with the blob (or blank). Ketcher edits in memory; the shell posts a `draft` (native only) 2.5 s after edits stop, to be saved as a component draft (`ComponentService.save_draft`). Done posts `submit` with native + svg + text. `changed=False` means keep the old manifest.
+5. **Preview.** SVG from Ketcher's `generateImage` (Indigo renderer): Cairo-style, glyphs as paths (no font needed), transparent background, black bonds. Verified to render with Qt's `QSvgRenderer`. Cache key: `chemistry.preview_cache_key(manifest_hash, editor_version)`. Re-rendering a missing preview needs the editor page (open it headless, or keep the SVG as an ordinary asset); the placeholder is the app's call.
+6. **Export.** Not defined yet. PDF export can use the SVG like the equation SVGs.
+7. **Schema versions.** 1 today. KET carries its own `ket_version` ("2.0.0"); Ketcher reads older ones. An unknown newer manifest version is kept intact and shown as unsupported (envelope rule).
+8. **Failure behaviour.** Blob missing or corrupt: show the preview if cached, else a placeholder; editing is unavailable. Garbage blob: the editor reports `could not open the document` and stays on a blank canvas. Host or WebView2 missing: `open_editor` raises `HostError("webview2_missing" | "host_missing")`; the note is untouched.
+9. **Tests.** `webui/test/adapter.test.mjs` (open blank, draw, Done; reopen with the blob; changed flag; empty; reaction; draft; snapshot; close prompt; garbage blob). `tests/test_webhost.py::test_result_fits_the_component_manifest_and_round_trips` (result to manifest to blob read back). **Not yet written** (needs the app wiring): round trip through note HTML, restore from a snapshot, regeneration of a missing preview.
