@@ -191,6 +191,23 @@ One switch, **`PICTURES_IN_STORE = False`** in `app/application.py`. Off: the ap
 - `QuickNotesApp.erase_trashed_now` wraps it (failures are logged and reported, never raised).
 - Tests: 4 in `tests/test_gc.py` (notes + history + manifest blobs erased, shared files kept, live notes ignored, app wrapper) and `tests/test_data_dialog_erase.py` (the button asks first, erases, reports, and disables). Mutation-checked: removing the confirmation fails the UI test.
 
+## Stage 7b: off-site asset cleanup (done, report-only; 1121 passed on Linux)
+
+Off-site asset copies were copy-only. `storage/offsite_gc.py` (files only, no database, safe on a worker) now applies the same union rule to a **folder** destination:
+
+- **Kept:** every asset in the `.assets` list of every backup still at the destination (each list checked against the checksum and count in that backup's manifest; a list that is missing, damaged or silently altered **refuses the whole run**), plus `keep_local`, the hashes live data and local backups need, computed on the main thread by the app (`mark_in_use`) and passed in. A backup made before lists existed needs nothing.
+- **Removed:** remote assets not kept and older than 14 days (remote modified time) are **moved** to `<folder>/assets-hold/<yyyymmdd>/`, never deleted; a held copy that is needed again is put back; holds older than 30 days are erased if still unneeded.
+- **Breakers (refused, nothing touched):** the destination cannot be listed; an unreadable or mismatching list; no backups but more than 10 asset files; more than 25% of the files (and more than 10) would be held at once. Dry run is the default.
+- `Provider` gained `supports_asset_cleanup`, `list_remote_assets`, `hold_asset`, `list_held`, `restore_held`, `erase_held` (implemented by `FolderProvider`; Google Drive cannot hold assets, so it is skipped). `OffsiteManager.cleanup_remote_assets(keep_local, dry_run)` takes the manager lock (skips if a sync is running), records the summary in `offsite-state.json` and never raises. `asset_backup.parse_asset_list` was factored out of `read_asset_list` so remote lists get the same checks.
+- **App:** at start-up the main thread computes `keep_local`, then a worker waits for the start-up sync and runs the sweep. **Report-only** (`OFFSITE_ASSET_GC_LIVE = False` in `app/application.py`): a log line says what it would hold.
+- Tests: `tests/test_offsite_gc.py` (20). Mutation-checked: ignoring remote lists, ignoring local needs, no grace, no breaker, no empty-destination check, dry run acting, early hold erase, no rescue, and the checksum check on remote lists (a valid-but-shortened list) each fail a test.
+
+### Limits (Stage 7b)
+
+- Not for Google Drive. Remote hold is a rename at the destination; synced folders (Drive for desktop, OneDrive) will sync the moves like any other change.
+- A remote asset whose size matches but whose bytes rotted is still not detected here (`verify_remote_asset` exists; nothing schedules it).
+- Not run on Windows.
+
 ## Next
 
 Erase now in the UI and Trash purge; remote retention for off-site assets; a progress indicator for the migration; optional `verify_note_references` on note open; Google Drive pack files. Open items 11 and 12 remain.

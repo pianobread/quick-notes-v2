@@ -32,7 +32,7 @@ from storage import bundle as note_bundle
 from storage.asset_inline import inline_asset_uris
 from storage.database import Database, StorageError
 from storage.components import ComponentService
-from storage.gc import GcOptions, erase_notes_now, run_gc
+from storage.gc import GcOptions, GcRefused, erase_notes_now, mark_in_use, run_gc
 from storage.picture_migration import MigrationAborted, PictureMigration, snapshot_hook
 from storage.refs import asset_uri
 from storage.notes_repository import NotesRepository
@@ -73,6 +73,9 @@ EXPORT_FORMAT_VERSION = 1
 #: Asset cleanup (storage plan 4.5). The first release only *reports* what it would hold
 #: (a line in the log); set True to let it move unused pictures to the hold folder.
 ASSET_GC_LIVE = False
+#: The same for asset copies at the off-site destination (folder destinations only): report-only
+#: until set to True, then unused copies are moved to ``assets-hold`` there, never deleted outright.
+OFFSITE_ASSET_GC_LIVE = False
 
 #: Pictures in the asset store (storage plan 4.8 steps 2 and 3). When True, newly inserted
 #: pictures go to the store instead of being embedded in the note, and existing embedded
@@ -161,6 +164,7 @@ class QuickNotesApp:
             logger.exception("Could not clear expired Trash entries")
         self.offsite.sync_in_background()
         self._run_asset_cleanup()
+        self._run_offsite_asset_cleanup()
         self._recover_missing_assets()
 
         icon = self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
@@ -422,6 +426,36 @@ class QuickNotesApp:
             state["slices"], state["notes"], state["revisions"], state["pictures"],
             len(skip) - state["failures"], state["failures"],
         )
+
+    def _run_offsite_asset_cleanup(self) -> None:
+        """Off-site asset cleanup in the background (files only): the set of hashes this
+        computer still needs is worked out here on the main thread, then a worker waits
+        for the start-up sync to finish and runs the sweep. Report-only unless
+        ``OFFSITE_ASSET_GC_LIVE``. Never stops the app."""
+        if self.asset_store is None or self.asset_catalog is None:
+            return
+        try:
+            if not self.offsite.config().enabled:
+                return
+            keep_local, _manifests = mark_in_use(self.asset_catalog, self.store.backups_dir)
+        except GcRefused as exc:
+            logger.warning("Off-site asset cleanup skipped: %s", exc)
+            return
+        except Exception:  # noqa: BLE001
+            logger.exception("Off-site asset cleanup could not start")
+            return
+
+        def work() -> None:
+            sync_thread = getattr(self.offsite, "_thread", None)
+            if sync_thread is not None:
+                sync_thread.join()
+            report = self.offsite.cleanup_remote_assets(keep_local, dry_run=not OFFSITE_ASSET_GC_LIVE)
+            if report is not None:
+                logger.info(report.summary())
+                for problem in report.errors:
+                    logger.warning("Off-site asset cleanup: %s", problem)
+
+        threading.Thread(target=work, name="offsite-asset-cleanup", daemon=True).start()
 
     def erase_trashed_now(self, note_ids: List[int]):
         """Trash "Erase now": delete these notes for good and remove their pictures and

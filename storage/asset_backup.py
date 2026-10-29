@@ -50,6 +50,25 @@ class NeededAsset:
     size: Optional[int]
 
 
+def parse_asset_list(raw: bytes, name: str, expected_sha256: Optional[str], expected_count: Optional[int]) -> List[NeededAsset]:
+    """Parse the bytes of an asset list, checking them against the checksum and entry
+    count their manifest recorded. Raises ``AssetListError``; a damaged list must never
+    read as "needs nothing"."""
+    if not list_checksum_ok(raw, expected_sha256):
+        raise AssetListError(f"asset list of {name} does not match its manifest")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        items = [
+            NeededAsset(check_hash(entry["hash"]), None if entry.get("size") is None else int(entry["size"]))
+            for entry in data["assets"]
+        ]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise AssetListError(f"asset list of {name} is malformed: {exc}") from exc
+    if expected_count is not None and len(items) != expected_count:
+        raise AssetListError(f"asset list of {name} has {len(items)} entries, manifest says {expected_count}")
+    return items
+
+
 def read_asset_list(snapshot: SnapshotInfo) -> Optional[List[NeededAsset]]:
     """The assets ``snapshot`` needs, or None for a snapshot that predates asset
     lists (nothing needed). Raises ``AssetListError`` if the list should exist but
@@ -61,19 +80,7 @@ def read_asset_list(snapshot: SnapshotInfo) -> Optional[List[NeededAsset]]:
         raw = snapshot.assets_path.read_bytes()
     except OSError as exc:
         raise AssetListError(f"asset list of {snapshot.path.name} cannot be read: {exc}") from exc
-    if not list_checksum_ok(raw, snapshot.assets_sha256):
-        raise AssetListError(f"asset list of {snapshot.path.name} does not match its manifest")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-        items = [
-            NeededAsset(check_hash(entry["hash"]), None if entry.get("size") is None else int(entry["size"]))
-            for entry in data["assets"]
-        ]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise AssetListError(f"asset list of {snapshot.path.name} is malformed: {exc}") from exc
-    if len(items) != snapshot.asset_count:
-        raise AssetListError(f"asset list of {snapshot.path.name} has {len(items)} entries, manifest says {snapshot.asset_count}")
-    return items
+    return parse_asset_list(raw, snapshot.path.name, snapshot.assets_sha256, snapshot.asset_count)
 
 
 @dataclasses.dataclass
