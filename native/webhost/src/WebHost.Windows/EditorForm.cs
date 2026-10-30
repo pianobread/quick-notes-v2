@@ -41,6 +41,7 @@ internal sealed class EditorForm : Form, IEditorWindow
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-32000, -32000);
         }
+        TopMost = options.TopMost && !_hidden;   // follows the note window, which is always on top
         Controls.Add(_web);
 
         // WebView2 needs a window handle before it can start, so create it now; the

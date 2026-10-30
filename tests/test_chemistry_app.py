@@ -125,8 +125,17 @@ class FakeWindow:
         self.editor = editor
         self.loaded = []
 
+    on_top = False
+
     def winId(self):
         return 0
+
+    def window(self):
+        return self
+
+    def windowFlags(self):
+        from PySide6.QtCore import Qt
+        return Qt.WindowType.Window | (Qt.WindowType.WindowStaysOnTopHint if self.on_top else Qt.WindowType(0))
 
     def flush_pending_edits(self):
         pass
@@ -424,3 +433,12 @@ def test_insert_menu_holds_image_and_chemistry_and_nothing_else_is_on_the_bar(en
     bar.add_insert_entry("Mind map", lambda: called.append(1))   # a later editor adds a line, not a button
     button.menu().actions()[-1].trigger()
     assert called == [1]
+
+
+def test_the_editor_window_is_asked_to_stay_on_top_when_the_note_window_is(env):
+    env.ctl.new_diagram()
+    assert env.client.opened[0]["topmost"] is False
+    env.client.opened[0]["on_closed"]("user_closed")
+    env.window.on_top = True
+    env.ctl.new_diagram()
+    assert env.client.opened[1]["topmost"] is True

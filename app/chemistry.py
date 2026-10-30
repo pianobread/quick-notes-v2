@@ -27,6 +27,7 @@ from storage.asset_store import AssetError, hash_bytes
 from storage.components import ComponentService
 from storage.preview_cache import PreviewCache
 from storage.refs import parse_component_uri
+from ui import stay_on_top
 from webhost import EditorResult, HostError, WebHostClient, chemistry, default_command
 
 logger = logging.getLogger(__name__)
@@ -236,6 +237,7 @@ class ChemistryController(QObject):
                 native=native,
                 title="Chemistry diagram",
                 owner_hwnd=hwnd,
+                topmost=stay_on_top.is_on_top(self._window),
                 on_loaded=lambda j=job: self._on_loaded(j),
                 on_draft=lambda data, empty, j=job: self._on_draft(j, data, empty),
                 on_submitted=lambda result, j=job: self._on_submitted(j, result),

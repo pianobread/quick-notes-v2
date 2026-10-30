@@ -464,3 +464,15 @@ def test_open_editor_async_reports_a_host_that_never_starts():
     assert box.closed.wait(10)
     assert failures[0].code == "startup_timeout"
     client.close()
+
+
+def test_topmost_is_sent_to_the_host_only_when_asked(client, monkeypatch):
+    sent = []
+    real = client.request
+    monkeypatch.setattr(client, "request", lambda cmd, **kw: sent.append((cmd, kw)) or real(cmd, **kw))
+    a, b = Box(), Box()
+    sa = client.open_editor("chemistry", on_closed=a.on_closed)
+    sb = client.open_editor("chemistry", topmost=True, on_closed=b.on_closed)
+    opens = [kw for cmd, kw in sent if cmd == "open"]
+    assert "topmost" not in opens[0] and opens[1]["topmost"] is True
+    sa.close(); sb.close()

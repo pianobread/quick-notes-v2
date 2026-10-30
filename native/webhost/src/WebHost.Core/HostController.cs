@@ -88,7 +88,9 @@ public sealed class HostController
         var title = Str(cmd, "title");
         long? owner = cmd["owner_hwnd"] is JsonValue v && v.TryGetValue(out long h) ? h : null;
 
-        var window = _factory.Create(new WindowOptions(sessionId, component, title, owner));
+        bool topMost = cmd["topmost"] is JsonValue t && t.TryGetValue(out bool tm) && tm;
+
+        var window = _factory.Create(new WindowOptions(sessionId, component, title, owner, TopMost: topMost));
         var session = new EditorSession(sessionId, component, window, native, title,
             emit: (name, fill) => Emit(name, sessionId, fill),
             onFinished: () => _sessions.Remove(sessionId));

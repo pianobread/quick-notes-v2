@@ -14,7 +14,7 @@ Windows with extras (the note editor, the equation palette) override
 from __future__ import annotations
 
 from ui.appearance import Appearance, appearance_manager
-from ui import popup_surface, scroll_reveal
+from ui import popup_surface, scroll_reveal, stay_on_top
 from ui.backdrop import BackdropMixin
 
 
@@ -22,6 +22,7 @@ class ThemedWindowMixin(BackdropMixin):
     def init_themed(self) -> None:
         popup_surface.install()          # menus / drop-downs / autocomplete lists: Acrylic or opaque
         scroll_reveal.install()          # horizontal scroll bars only on hover
+        stay_on_top.install()            # windows opened from an always-on-top window stay on top
         self.init_backdrop()
         # Marks the windows that paint their own backdrop. Other dialogs that inherit the
         # stylesheet (QColorDialog...) keep an opaque background, see ui/theme.py.

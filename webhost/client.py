@@ -197,6 +197,7 @@ class WebHostClient:
         native: Optional[bytes] = None,
         title: Optional[str] = None,
         owner_hwnd: Optional[int] = None,
+        topmost: bool = False,
         on_loaded: Handler = None,
         on_draft: Handler = None,
         on_submitted: Handler = None,
@@ -211,6 +212,8 @@ class WebHostClient:
 
         ``native``: the bytes an earlier session returned (``EditorResult.native``) to continue
         editing, or ``None`` for a blank canvas. ``owner_hwnd``: the note window's handle.
+        ``topmost``: keep the editor above other windows (pass True when the note window is always
+        on top; the host is a separate process and cannot see Qt's window flags).
 
         Callbacks: ``on_loaded()``, ``on_draft(native: bytes, empty: bool)``,
         ``on_submitted(result: EditorResult)``, ``on_cancelled()``,
@@ -219,7 +222,7 @@ class WebHostClient:
         ``on_closed("open_failed")``; none of the others do.
         """
         options = dict(
-            native=native, title=title, owner_hwnd=owner_hwnd, on_loaded=on_loaded, on_draft=on_draft,
+            native=native, title=title, owner_hwnd=owner_hwnd, topmost=topmost, on_loaded=on_loaded, on_draft=on_draft,
             on_submitted=on_submitted, on_cancelled=on_cancelled, on_error=on_error, on_closed=on_closed,
             on_open_failed=on_open_failed,
         )
@@ -249,6 +252,8 @@ class WebHostClient:
             cmd["title"] = options["title"]
         if options.get("owner_hwnd"):
             cmd["owner_hwnd"] = int(options["owner_hwnd"])
+        if options.get("topmost"):
+            cmd["topmost"] = True
         self.request("open", timeout=self._open_timeout, **cmd)
 
     def _open_in_background(self, session: EditorSession, options: Mapping[str, Any]) -> None:
