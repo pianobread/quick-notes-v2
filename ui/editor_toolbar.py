@@ -48,9 +48,10 @@ class EditorToolbar(QToolBar):
         self.addSeparator()
 
         self._add_action("🔗", "Insert link", self._prompt_link, icon="link")
-        self._add_action("🖼", "Insert image", self._prompt_image, icon="image")
         self._add_equation_button()
-        self._chemistry_button = self._add_action("⚗", "Insert chemistry diagram", self._editor.new_chemistry, icon="chemistry")
+        self._insert_menu = self._add_insert_menu()
+        self.add_insert_entry("Image...", self._prompt_image)
+        self.add_insert_entry("Chemistry diagram", self._editor.new_chemistry)
 
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
@@ -67,6 +68,24 @@ class EditorToolbar(QToolBar):
         if icon:
             self._icon_buttons.append((button, icon))
         return button
+
+    def _add_insert_menu(self) -> QMenu:
+        """One button for everything that is put into a note from outside it (pictures, and the
+        editors that open in a window of their own). A new kind of content adds a line with
+        :meth:`add_insert_entry`; the toolbar itself stays the same size."""
+        button = QToolButton()
+        button.setText("Insert")
+        button.setToolTip("Insert image, chemistry diagram...")
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        button.setMenu(menu)
+        self.addWidget(button)
+        self._insert_button = button
+        self._icon_buttons.append((button, "insert"))
+        return menu
+
+    def add_insert_entry(self, label: str, callback) -> None:
+        self._insert_menu.addAction(label).triggered.connect(lambda _=False: callback())
 
     def apply_icons(self, color: str) -> None:
         """Use the drawn SVG icons (``resources/icons``) tinted with ``color``; a button whose

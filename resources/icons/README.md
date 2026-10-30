@@ -26,7 +26,8 @@ one at a time.
 | `code` | code format |
 | `size-up` `size-down` | text size |
 | `font` | cycle font |
-| `link` `image` | insert link / picture |
+| `link` | insert link |
+| `insert` | the Insert menu (Image, Chemistry diagram, ...) |
 | `equation` | insert equation |
 | `help` | equation editor: shortcut list |
 | `matrix` | equation editor: insert matrix |

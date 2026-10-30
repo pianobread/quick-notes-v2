@@ -101,13 +101,13 @@ class FakeClient:
         self.sessions, self.opened, self.renders, self.fail_open = [], [], [], None
         self.render_result = result()
 
-    def open_editor(self, component, **handlers):
-        if self.fail_open:
-            raise self.fail_open
+    def open_editor_async(self, component, **handlers):
         s = FakeSession(self, f"s{len(self.sessions)}", handlers)
-        s.native = handlers.get("native") if False else None
         self.opened.append(handlers)
         self.sessions.append(s)
+        if self.fail_open:
+            handlers["on_open_failed"](self.fail_open)
+            handlers["on_closed"]("open_failed")
         return s
 
     def render(self, component, native, timeout=60.0):
@@ -143,6 +143,8 @@ class Env:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     e = Env()
+    while QApplication.overrideCursor() is not None:
+        QApplication.restoreOverrideCursor()
     e.db = Database(tmp_path / "n.db")
     e.db.connect()
     e.store = AssetStore(tmp_path / "assets")
@@ -162,6 +164,8 @@ def env(tmp_path, monkeypatch):
         window=e.window, show_error=e.errors.append, client_factory=lambda cmd, **kw: e.client,
     )
     yield e
+    while QApplication.overrideCursor() is not None:   # a test that left an editor "starting"
+        QApplication.restoreOverrideCursor()
     e.editor.close()
 
 
@@ -276,6 +280,43 @@ def test_open_failures_are_reported(env):
     assert env.errors and "WebView2" in env.errors[-1]
 
 
+def test_a_second_click_while_the_editor_starts_opens_nothing_more(env):
+    env.ctl.new_diagram()
+    env.ctl.new_diagram()
+    assert len(env.client.opened) == 1
+    env.client.opened[0]["on_loaded"]()
+    env.ctl.new_diagram()                                   # once it is up, the next one is allowed
+    assert len(env.client.opened) == 2
+
+
+def test_busy_cursor_is_on_only_while_the_editor_starts(env):
+    app = QApplication.instance()
+    assert app.overrideCursor() is None
+    env.ctl.new_diagram()
+    assert app.overrideCursor() is not None
+    env.client.opened[0]["on_loaded"]()
+    assert app.overrideCursor() is None
+    env.client.opened[0]["on_closed"]("user_closed")
+    assert app.overrideCursor() is None
+
+
+def test_busy_cursor_is_released_when_opening_fails(env):
+    env.client.fail_open = HostError("startup_timeout", "slow")
+    env.ctl.new_diagram()
+    assert QApplication.instance().overrideCursor() is None
+    assert env.errors
+    env.client.fail_open = None
+    env.ctl.new_diagram()                                   # a failed start does not block the next try
+    assert len(env.client.opened) == 2
+    env.client.opened[1]["on_closed"]("user_closed")
+
+
+def test_a_window_closed_as_saved_without_a_result_is_reported(env):
+    env.ctl.new_diagram()
+    env.client.opened[0]["on_closed"]("submitted")
+    assert len(env.errors) == 1 and "without handing back" in env.errors[0]
+
+
 def test_host_dying_is_reported_once(env):
     env.ctl.new_diagram()
     env.client.opened[0]["on_closed"]("host_died")
@@ -343,10 +384,9 @@ def test_pdf_with_a_diagram_has_a_picture_not_a_placeholder(env):
     uri = make_diagram(env)
     note = dataclasses.replace(env.notes.current_note, content_html=f'<p>x</p><p><img src="{uri}"></p>')
     (prepared,) = env.ctl.notes_for_export([note])
-    data = pdfexport.export_notes_to_pdf_bytes([prepared], pdfexport.PdfExportOptions()).pdf \
-        if hasattr(pdfexport, "export_notes_to_pdf_bytes") else None
-    if data is not None:
-        assert data.startswith(b"%PDF")
+    result = pdfexport.export_notes_to_pdf_bytes([prepared], pdfexport.PdfExportOptions())
+    assert result.pdf_bytes.startswith(b"%PDF")
+    assert not any("picture" in w.lower() for w in result.warnings)
 
 
 def test_typst_source_sizes_a_diagram_without_stated_size(env):
@@ -362,3 +402,25 @@ def test_typst_source_sizes_a_diagram_without_stated_size(env):
     source = build_typst_source([prepared], PdfExportOptions(), PdfAssets(), warnings)
     assert "image(" in source and "[picture]" not in source and not warnings
     assert "width: 0" not in source
+
+
+# -- the toolbar ----------------------------------------------------------------------------------------
+
+def test_insert_menu_holds_image_and_chemistry_and_nothing_else_is_on_the_bar(env):
+    from PySide6.QtWidgets import QToolButton
+    from ui.editor_toolbar import EditorToolbar
+
+    bar = EditorToolbar(env.editor)
+    (button,) = [b for b in bar.findChildren(QToolButton) if b.text() == "Insert"]
+    assert [a.text() for a in button.menu().actions()] == ["Image...", "Chemistry diagram"]
+    assert not [b for b in bar.findChildren(QToolButton) if b.text() in ("🖼", "⚗")]
+
+    asked = []
+    env.editor.chemistry_new_requested.connect(lambda: asked.append(1))
+    button.menu().actions()[1].trigger()
+    assert asked == [1]
+
+    called = []
+    bar.add_insert_entry("Mind map", lambda: called.append(1))   # a later editor adds a line, not a button
+    button.menu().actions()[-1].trigger()
+    assert called == [1]

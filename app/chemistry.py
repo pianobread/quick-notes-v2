@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import QApplication
 
 from storage.asset_store import AssetError, hash_bytes
 from storage.components import ComponentService
@@ -71,6 +72,8 @@ class _Job:
     slot: str                    # draft slot
     session: object = None
     done: bool = False
+    loaded: bool = False
+    waiting: bool = False        # the busy cursor is on for this job
 
 
 class ChemistryController(QObject):
@@ -204,6 +207,8 @@ class ChemistryController(QObject):
         return note.id if note is not None else 0
 
     def _open(self, native: Optional[bytes], cursor: QTextCursor, old_uri: Optional[str]) -> None:
+        if any(not j.loaded and not j.done for j in self._jobs.values()):
+            return  # an editor is still starting: a second click must not open a second window
         if not self.available():
             self._show_error(
                 "The chemistry editor is not installed. Build it with build_webhost.ps1 "
@@ -221,24 +226,47 @@ class ChemistryController(QObject):
             hwnd = int(self._window.winId())
         except Exception:  # noqa: BLE001
             hwnd = None
+        # Never wait for the host here: starting it and loading the editor takes seconds the first time, and
+        # the host's window is owned by ours, so a blocked main thread would freeze both. The call returns at
+        # once; the host's answers come back on the main thread.
+        self._set_waiting(job, True)
         try:
-            job.session = self._get_client().open_editor(
+            job.session = self._get_client().open_editor_async(
                 chemistry.COMPONENT,
                 native=native,
                 title="Chemistry diagram",
                 owner_hwnd=hwnd,
+                on_loaded=lambda j=job: self._on_loaded(j),
                 on_draft=lambda data, empty, j=job: self._on_draft(j, data, empty),
                 on_submitted=lambda result, j=job: self._on_submitted(j, result),
                 on_cancelled=lambda j=job: self._on_cancelled(j),
                 on_error=lambda message, fatal, j=job: self._on_error(j, message, fatal),
                 on_closed=lambda reason, j=job: self._on_closed(j, reason),
+                on_open_failed=lambda exc, j=job: self._open_failed(j, exc),
             )
         except HostError as exc:
-            self._open_failed(exc)
+            self._open_failed(job, exc)
             return
-        self._jobs[job.session.id] = job
+        if not job.done:
+            self._jobs[job.session.id] = job
 
-    def _open_failed(self, exc: HostError) -> None:
+    def _set_waiting(self, job: _Job, on: bool) -> None:
+        """A busy cursor while the editor starts, so the click visibly did something."""
+        if job.waiting == on:
+            return
+        job.waiting = on
+        if on:
+            QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        else:
+            QApplication.restoreOverrideCursor()
+
+    def _on_loaded(self, job: _Job) -> None:
+        job.loaded = True
+        self._set_waiting(job, False)
+
+    def _open_failed(self, job: _Job, exc: HostError) -> None:
+        job.done = True
+        self._set_waiting(job, False)
         logger.warning("could not open the chemistry editor: %s (%s)", exc, exc.code)
         if exc.code == "webview2_missing":
             self._show_error("The Microsoft WebView2 Runtime is required for the chemistry editor and is not installed.")
@@ -261,12 +289,22 @@ class ChemistryController(QObject):
 
     def _on_error(self, job: _Job, message: str, fatal: bool) -> None:
         logger.warning("chemistry editor: %s%s", message, " (fatal)" if fatal else "")
+        if fatal:
+            self._set_waiting(job, False)
         if fatal and not job.done:
             self._show_error(f"The chemistry editor reported a problem:\n\n{message}")
 
     def _on_closed(self, job: _Job, reason: str) -> None:
+        self._set_waiting(job, False)
         if job.session is not None:
             self._jobs.pop(job.session.id, None)
+        job.loaded = True
+        if reason == "submitted" and not job.done:
+            job.done = True  # the window closed as if saved, but its result never reached us
+            self._show_error(
+                "The chemistry editor closed without handing back the diagram. Your work was checkpointed "
+                "a moment before and is kept; please try again."
+            )
         if reason == "host_died" and not job.done:
             job.done = True
             self._show_error(

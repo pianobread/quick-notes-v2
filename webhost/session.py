@@ -133,7 +133,17 @@ class EditorSession:
                 self._closed.set()
                 self._call("on_closed", self.close_reason)
         except (ProtocolError, KeyError, ValueError, binascii.Error) as e:
-            self._call("on_error", f"bad event from the host: {e}", False)
+            self._call("on_error", f"bad event from the host: {e}", True)
+
+    def _deliver_open_failed(self, error: Exception) -> None:
+        """The host could not create the window: tell the owner, then close (once). If the host's exit
+        already closed this session, ``on_closed`` has fired and is not repeated."""
+        already = self._closed.is_set()
+        self._call("on_open_failed", error)
+        if not already:
+            self.close_reason = "open_failed"
+            self._closed.set()
+            self._call("on_closed", "open_failed")
 
     def _call(self, name: str, *args: Any) -> None:
         fn = self._h.get(name)
