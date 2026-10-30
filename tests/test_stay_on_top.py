@@ -81,3 +81,13 @@ def test_is_on_top_looks_at_the_whole_window():
     child = QWidget(owner)
     assert stay_on_top.is_on_top(child) and stay_on_top.is_on_top(owner)
     assert not stay_on_top.is_on_top(make_window(False)) and not stay_on_top.is_on_top(None)
+
+
+def test_themed_dialogs_need_no_flag_of_their_own():
+    from ui.message_box import ThemedMessageBox
+    from ui.themed_dialog import ThemedDialog
+
+    owner = make_window(True)
+    assert shown_flags(ThemedMessageBox(owner)) & TOP
+    assert shown_flags(ThemedDialog(owner)) & TOP
+    assert not shown_flags(ThemedMessageBox(make_window(False))) & TOP

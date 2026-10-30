@@ -77,11 +77,7 @@ class EditorToolbar(QToolBar):
         button.setText("Insert")
         button.setToolTip("Insert image, chemistry diagram...")
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        # The drop-down arrow is drawn in the button's padding, to the right of the text, not over it.
-        button.setStyleSheet(
-            "QToolButton { padding: 2px 18px 2px 6px; }"
-            "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 5px; }"
-        )
+        button.setProperty("menuButton", True)   # theme.py draws its arrow beside the text, not over it
         menu = QMenu(button)
         button.setMenu(menu)
         self.addWidget(button)
