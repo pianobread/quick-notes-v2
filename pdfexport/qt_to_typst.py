@@ -599,12 +599,15 @@ class NoteConverter:
         if fmt.width() > 0 and fmt.height() > 0:
             width, height = fmt.width() * PX_TO_PT, fmt.height() * PX_TO_PT
         else:
-            if image is None:
-                image = QImage.fromData(QByteArray(data))
-            if image.isNull():
-                width, height = 0.0, 0.0
+            if extension == "svg":
+                width, height = _svg_size_pt(data)
             else:
-                width, height = image.width() * PX_TO_PT, image.height() * PX_TO_PT
+                if image is None:
+                    image = QImage.fromData(QByteArray(data))
+                if image.isNull():
+                    width, height = 0.0, 0.0
+                else:
+                    width, height = image.width() * PX_TO_PT, image.height() * PX_TO_PT
         width, height = self._fit(width * self._scale, height * self._scale)
 
         path = self._assets.picture(data, extension)
@@ -630,6 +633,21 @@ class NoteConverter:
             "#box(stroke: 0.5pt + luma(160), inset: (x: 4pt, y: 2pt), radius: 2pt)"
             "[#text(fill: luma(120))[#\"[picture]\";]];"
         )
+
+
+def _svg_size_pt(data: bytes) -> Tuple[float, float]:
+    """The size a picture without a stated size (a chemistry diagram) takes: its natural size at the
+    editor's default scale, no wider than the editor's limit. (0, 0) when it cannot be read."""
+    from PySide6.QtSvg import QSvgRenderer
+
+    from webhost.chemistry import DEFAULT_MAX_WIDTH, DEFAULT_SCALE
+
+    renderer = QSvgRenderer(QByteArray(data))
+    natural = renderer.defaultSize()
+    if not renderer.isValid() or natural.width() <= 0 or natural.height() <= 0:
+        return 0.0, 0.0
+    scale = min(DEFAULT_SCALE, DEFAULT_MAX_WIDTH / natural.width())
+    return natural.width() * scale * PX_TO_PT, natural.height() * scale * PX_TO_PT
 
 
 def _encode_png(image: QImage) -> bytes:

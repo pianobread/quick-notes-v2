@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections import OrderedDict
 from typing import Optional
 from urllib.parse import unquote_to_bytes
 
 from PySide6.QtCore import QByteArray, QObject, QPointF, QRectF, QSize, QSizeF, Qt, QUrl, Signal
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -47,7 +49,7 @@ from PySide6.QtGui import (
 )
 
 from equations.model import decode_equation_uri
-from storage.refs import ASSET_PREFIX, extract_asset_hashes
+from storage.refs import ASSET_PREFIX, COMPONENT_PREFIX, extract_asset_hashes
 from equations.resources import (
     POINTS_TO_PIXELS,
     REFERENCE_EM,
@@ -63,6 +65,25 @@ _MAX_EM_POINTS = 200.0
 
 def is_equation_name(name: str) -> bool:
     return bool(name) and name.startswith("equation://")
+
+
+def is_component_name(name: str) -> bool:
+    """A diagram made by a web editor (``component://v<n>/<manifest hash>``)."""
+    return bool(name) and name.startswith("component://")
+
+
+#: The editor draws diagrams with pure black; recolour that one colour to the note's colour so a
+#: diagram stays readable on a dark theme. Hetero-atom colours (red O, blue N, ...) are kept.
+_SVG_BLACK_RE = re.compile(rb"rgb\(\s*0(?:\.0*)?%\s*,\s*0(?:\.0*)?%\s*,\s*0(?:\.0*)?%\s*\)|#000000\b|\"black\"")
+
+
+def tint_svg(data: bytes, color: QColor) -> bytes:
+    """``data`` (an SVG) with every pure black replaced by ``color``."""
+    css = f"rgb({color.red()},{color.green()},{color.blue()})".encode("ascii")
+    return _SVG_BLACK_RE.sub(lambda m: b'"' + css + b'"' if m.group(0) == b'"black"' else css, data)
+
+from webhost.chemistry import DEFAULT_MAX_WIDTH as COMPONENT_DEFAULT_MAX_WIDTH  # noqa: E402
+from webhost.chemistry import DEFAULT_SCALE as COMPONENT_DEFAULT_SCALE  # noqa: E402
 
 
 #: Breathing room kept around every equation inside the slot the text reserves for it, as a
@@ -117,6 +138,8 @@ class InlineImageHandler(QPyTextObject):
         self._active_canvas = None
         self._active_rect = QRectF()                        # where the object was last painted
         self._accent = QColor("#4c9ffe")                    # the outline drawn around the live equation
+        self._component_provider = None                     # preview_svg(uri) -> bytes | None
+        self._svgs: "OrderedDict[tuple, Optional[tuple]]" = OrderedDict()   # (uri, colour) -> (renderer, size)
 
     # -- the live equation ------------------------------------------------------
 
@@ -343,6 +366,8 @@ class InlineImageHandler(QPyTextObject):
                 mx, my = equation_margin(self._active_canvas.em_px())
                 return QSizeF(width + 2 * mx, height + 2 * my)
             return self._equation_size(image_fmt)
+        if is_component_name(name):
+            return self._component_size(image_fmt)
         return self._picture_size(doc, image_fmt)
 
     def drawObject(
@@ -355,6 +380,8 @@ class InlineImageHandler(QPyTextObject):
                 self._draw_active(painter, rect)
             else:
                 self._draw_equation(painter, rect, image_fmt)
+        elif is_component_name(name):
+            self._draw_component(painter, rect, image_fmt)
         else:
             self._draw_picture(painter, rect, doc, image_fmt)
 
@@ -426,6 +453,82 @@ class InlineImageHandler(QPyTextObject):
         font.setPixelSize(max(9, int(rect.height() * 0.45)))
         painter.setFont(font)
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "⚠ equation error")
+
+    # -- diagrams (component://) ---------------------------------------------
+
+    def set_component_provider(self, provider) -> None:
+        """``provider.preview_svg(uri) -> bytes | None``: the diagram's picture from the preview
+        cache. It must not block (a missing picture is drawn again in the background and the
+        editor is told to repaint with :meth:`clear_component_cache`)."""
+        self._component_provider = provider
+        self.clear_component_cache()
+
+    def clear_component_cache(self) -> None:
+        self._svgs.clear()
+
+    def _component_svg(self, uri: str) -> Optional[tuple]:
+        """``(renderer, natural size)`` for a diagram, or None while there is no picture. A miss is not
+        cached, so the picture appears as soon as it exists."""
+        key = (uri, self._foreground.name())
+        if key in self._svgs:
+            self._svgs.move_to_end(key)
+            return self._svgs[key]
+        provider = self._component_provider
+        if provider is None:
+            return None
+        try:
+            data = provider.preview_svg(uri)
+        except Exception:  # noqa: BLE001 - a broken provider must not break painting
+            logger.exception("Could not get the picture of %.80s", uri)
+            return None
+        if not data:
+            return None
+        renderer = QSvgRenderer(QByteArray(tint_svg(data, self._foreground)))
+        size = renderer.defaultSize()
+        entry = (renderer, QSizeF(size)) if renderer.isValid() and size.width() > 0 and size.height() > 0 else None
+        if entry is None:
+            logger.warning("The picture of %.80s is not a usable SVG", uri)
+            return None
+        self._svgs[key] = entry
+        while len(self._svgs) > 48:
+            self._svgs.popitem(last=False)
+        return entry
+
+    def _component_size(self, fmt: QTextImageFormat) -> QSizeF:
+        width, height = fmt.width(), fmt.height()
+        if width > 0 and height > 0:
+            return QSizeF(width, height)
+        entry = self._component_svg(fmt.name())
+        if entry is None:
+            return QSizeF(160.0, 96.0)                       # the placeholder box
+        natural = entry[1]
+        scale = min(COMPONENT_DEFAULT_SCALE, COMPONENT_DEFAULT_MAX_WIDTH / natural.width())
+        if width > 0:
+            return QSizeF(width, width * natural.height() / natural.width())
+        if height > 0:
+            return QSizeF(height * natural.width() / natural.height(), height)
+        return QSizeF(natural.width() * scale, natural.height() * scale)
+
+    def _draw_component(self, painter: QPainter, rect: QRectF, fmt: QTextImageFormat) -> None:
+        entry = self._component_svg(fmt.name())
+        painter.save()
+        try:
+            painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            if entry is None:
+                pen = QPen(QColor(128, 128, 128))
+                pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                box = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+                painter.drawRoundedRect(box, 4, 4)
+                font = QFont(painter.font())
+                font.setPixelSize(max(9, int(min(rect.height() * 0.2, 14))))
+                painter.setFont(font)
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "diagram")
+            else:
+                entry[0].render(painter, rect)
+        finally:
+            painter.restore()
 
     # -- pictures -------------------------------------------------------------
 

@@ -53,6 +53,7 @@ public sealed class HostController
                 case "ping": Reply(id); break;
                 case "open": Open(id, cmd); break;
                 case "snapshot": Snapshot(id, cmd); break;
+                case "render": Render(id, cmd); break;
                 case "request_close": Session(cmd).RequestCloseFromApp(); Reply(id); break;
                 case "close": Session(cmd).ForceClose("app_request"); Reply(id); break;
                 case "focus": Session(cmd).Window.Focus(); Reply(id); break;
@@ -93,6 +94,26 @@ public sealed class HostController
             onFinished: () => _sessions.Remove(sessionId));
         _sessions[sessionId] = session;
         Reply(id);
+    }
+
+    /// <summary>
+    /// Draw a document without an editing session: open it in a hidden window, take one snapshot,
+    /// close. The reply carries <c>result</c>, exactly like a snapshot. No events are sent for it.
+    /// </summary>
+    private void Render(JsonNode? id, JsonObject cmd)
+    {
+        var sessionId = Str(cmd, "session") ?? throw new HostException("bad_request", "render needs \"session\"");
+        var component = Str(cmd, "component") ?? throw new HostException("bad_request", "render needs \"component\"");
+        var native = Str(cmd, "native") ?? throw new HostException("bad_request", "render needs \"native\"");
+        if (_sessions.ContainsKey(sessionId)) throw new HostException("duplicate_session", $"session {sessionId} is already open");
+
+        var idClone = id?.DeepClone();
+        var window = _factory.Create(new WindowOptions(sessionId, component, null, null, Hidden: true));
+        var session = new EditorSession(sessionId, component, window, native, null,
+            emit: (_, _) => { }, onFinished: () => _sessions.Remove(sessionId),
+            render: (result => Reply(idClone, o => o["result"] = result), (code, message) => Fail(idClone, code, message)));
+        _sessions[sessionId] = session;
+        // No reply yet: it is sent when the picture is ready (or the render failed).
     }
 
     private void Snapshot(JsonNode? id, JsonObject cmd)

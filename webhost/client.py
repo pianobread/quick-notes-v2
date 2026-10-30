@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
-from webhost.session import EditorSession, Handler
+from webhost.session import EditorResult, EditorSession, Handler
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +221,27 @@ class WebHostClient:
                 self._sessions.pop(sid, None)
             raise
         return session
+
+    def render(self, component: str, native: bytes, *, timeout: float = 60.0) -> "EditorResult":
+        """Draw a document without an editing session: the host opens it in a window the user never
+        sees, takes one snapshot and closes it. Blocks (call from a worker thread, never the UI
+        thread). Raises :class:`HostError` (``render_failed`` when the editor cannot open the
+        document, ``timeout``, ``host_died``, ...)."""
+        self.start()
+        sid = f"r{next(self._session_ids)}"
+        try:
+            reply = self.request(
+                "render", session=sid, component=component,
+                native=base64.b64encode(native).decode("ascii"), timeout=timeout,
+            )
+        except HostError as e:
+            if e.code == "timeout":  # do not leave a hidden window behind
+                try:
+                    self.request("close", session=sid, timeout=5)
+                except HostError:
+                    pass
+            raise
+        return EditorResult.from_wire(reply["result"])
 
     # -- requests ------------------------------------------------------------------------
 

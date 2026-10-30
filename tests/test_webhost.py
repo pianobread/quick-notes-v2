@@ -404,3 +404,23 @@ def test_malformed_result_is_reported_not_raised():
     s = EditorSession(WebHostClient(["x"]), "s1", "chemistry", on_error=box.on_error, on_submitted=box.on_submitted)
     s._deliver({"event": "submitted", "result": {"native": "***not base64***"}, "changed": True})
     assert box.names() == ["on_error"] and "malformed" in box.log[0][1]
+
+
+# -- headless render ---------------------------------------------------------------------------
+
+def test_render_returns_a_picture_without_events_or_sessions(client):
+    blob = base64.b64decode(FIXTURE["result"]["native"])
+    r = client.render("chemistry", blob, timeout=10)
+    assert r.native == blob and r.svg.startswith("<svg") and r.text == "C" and r.changed is None
+    assert client._sessions == {}
+    # the app never hears about it as an editing session
+    assert not [e for e in client.events if e.get("event") in ("loaded", "closed", "editor_ready")]
+    # and the host is still fine
+    assert client.request("ping")["ok"]
+
+
+def test_render_of_an_unreadable_document_fails_cleanly(client):
+    with pytest.raises(HostError) as e:
+        client.render("chemistry", b"FAIL", timeout=10)
+    assert e.value.code == "render_failed"
+    assert client.request("ping")["ok"]

@@ -22,6 +22,9 @@ internal sealed class EditorSession
     private readonly Dictionary<string, (Action<JsonNode> ok, Action<string, string> fail)> _snapshots = new();
     private int _snapshotSeq;
     private bool _loaded, _closeAsked, _finished;
+    // Render mode: no events for the app; on load take one snapshot, answer the render command with it, close.
+    private readonly (Action<JsonNode> ok, Action<string, string> fail)? _render;
+    private bool _renderDone;
     private string _closeReason = "closed";
 
     public string Id { get; }
@@ -29,10 +32,12 @@ internal sealed class EditorSession
     public IEditorWindow Window { get; }
 
     public EditorSession(string id, string component, IEditorWindow window, string? native, string? title,
-        Action<string, Action<JsonObject>?> emit, Action onFinished)
+        Action<string, Action<JsonObject>?> emit, Action onFinished,
+        (Action<JsonNode> ok, Action<string, string> fail)? render = null)
     {
         Id = id; Component = component; Window = window;
-        _initialNative = native; _title = title; _emit = emit; _onFinished = onFinished;
+        _initialNative = native; _title = title; _onFinished = onFinished; _render = render;
+        _emit = render == null ? emit : (_, _) => { }; // a render is not an editing session: the app hears only the reply
         window.PageMessage += OnPage;
         window.CloseRequested += OnCloseRequested;
         window.Closed += OnClosed;
@@ -58,6 +63,13 @@ internal sealed class EditorSession
         Window.Close();
     }
 
+    private void FinishRender(JsonNode? result, string code, string message)
+    {
+        if (_render == null || _renderDone) return;
+        _renderDone = true;
+        if (result != null) _render.Value.ok(result); else _render.Value.fail(code, message);
+    }
+
     // ---- from the window -------------------------------------------------------------
 
     private void OnCloseRequested()
@@ -81,6 +93,7 @@ internal sealed class EditorSession
         _finished = true;
         foreach (var (_, pending) in _snapshots) pending.fail("closed", "the editor was closed");
         _snapshots.Clear();
+        FinishRender(null, "closed", "the render window closed before it produced a picture");
         var reason = _closeReason;
         _emit("closed", o => o["reason"] = reason);
         _onFinished();
@@ -105,6 +118,10 @@ internal sealed class EditorSession
             case "loaded":
                 _loaded = true;
                 _emit("loaded", o => o["blank"] = m["blank"]?.DeepClone());
+                if (_render != null)
+                    RequestSnapshot(
+                        result => { FinishRender(result, "", ""); ForceClose("rendered"); },
+                        (code, message) => { FinishRender(null, code, message); ForceClose("render_failed"); });
                 break;
 
             case "draft":
@@ -146,6 +163,18 @@ internal sealed class EditorSession
             }
 
             case "error":
+                if (_render != null && m["fatal"] is JsonValue fv && fv.TryGetValue(out bool isFatal) && isFatal)
+                {
+                    FinishRender(null, "render_failed", HostController.Str(m, "message") ?? "the editor failed");
+                    ForceClose("render_failed");
+                    break;
+                }
+                if (_render != null && !_loaded)
+                {   // e.g. a document the editor cannot read: nothing to draw
+                    FinishRender(null, "render_failed", HostController.Str(m, "message") ?? "the editor failed");
+                    ForceClose("render_failed");
+                    break;
+                }
                 _emit("error", o =>
                 {
                     o["message"] = m["message"]?.DeepClone();

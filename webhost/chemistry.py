@@ -10,6 +10,11 @@ from typing import Any, Dict, Optional
 from storage.manifest import MAX_TEXT_FIELD_BYTES
 from webhost.session import EditorResult
 
+#: A diagram is shown (note editor and PDF) at this fraction of the size the editor drew it, capped
+#: at this width, unless the person resized it. One definition so both agree.
+DEFAULT_SCALE = 0.6
+DEFAULT_MAX_WIDTH = 480.0
+
 COMPONENT = "chemistry"
 MANIFEST_TYPE = "chemistry"
 SCHEMA_VERSION = 1

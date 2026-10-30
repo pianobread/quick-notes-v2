@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 namespace QuickNotes.WebHost;
 
 /// <summary>Everything the host needs to know to open one editor window.</summary>
-public sealed record WindowOptions(string Session, string Component, string? Title, long? OwnerHandle);
+/// <param name="Hidden">A render-only window: never shown to the user (the real host keeps it off screen,
+/// without taskbar entry or focus). Used to draw a picture of a document without an editing session.</param>
+public sealed record WindowOptions(string Session, string Component, string? Title, long? OwnerHandle, bool Hidden = false);
 
 /// <summary>A failure with a short machine-readable code, reported back to the caller.</summary>
 public sealed class HostException : Exception

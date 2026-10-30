@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Callable, Optional
 
-from storage.refs import _ASSET_RE  # same shape the reference index uses
+from storage.refs import _ASSET_RE, _COMPONENT_RE  # same shapes the reference index uses
 
 logger = logging.getLogger(__name__)
 
@@ -65,3 +65,30 @@ def inline_asset_uris(content_html: str, reader: Optional[AssetReader]) -> str:
         return cache[asset_hash] or match.group(0)
 
     return _ASSET_RE.sub(replace, content_html)
+
+
+ComponentPictureReader = Callable[[str], Optional[bytes]]  # component uri -> SVG bytes, or None
+
+
+def inline_component_uris(content_html: str, reader: Optional[ComponentPictureReader]) -> str:
+    """``content_html`` with every resolvable ``component://v<n>/<hash>`` replaced by a ``data:`` URI of
+    the component's picture (an SVG). Unresolvable ones stay untouched, like :func:`inline_asset_uris`."""
+    if not content_html or reader is None or "component://" not in content_html:
+        return content_html
+    cache = {}
+
+    def replace(match: "re.Match[str]") -> str:
+        uri = match.group(0)
+        if uri not in cache:
+            try:
+                data = reader(uri)
+                cache[uri] = data_uri(data) if data else None
+            except Exception as exc:  # noqa: BLE001 - one bad diagram must not abort an export or a copy
+                logger.warning("Could not inline component %s: %s", uri, exc)
+                cache[uri] = None
+        return cache[uri] or uri
+
+    return _COMPONENT_RE_FULL.sub(replace, content_html)
+
+
+_COMPONENT_RE_FULL = re.compile(r"component://v\d+/[0-9a-fA-F]{64}(?![0-9a-zA-Z])")

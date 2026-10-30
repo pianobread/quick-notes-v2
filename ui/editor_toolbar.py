@@ -50,6 +50,7 @@ class EditorToolbar(QToolBar):
         self._add_action("🔗", "Insert link", self._prompt_link, icon="link")
         self._add_action("🖼", "Insert image", self._prompt_image, icon="image")
         self._add_equation_button()
+        self._chemistry_button = self._add_action("⚗", "Insert chemistry diagram", self._editor.new_chemistry, icon="chemistry")
 
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())

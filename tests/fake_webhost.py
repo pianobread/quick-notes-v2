@@ -20,8 +20,10 @@ def send(obj):
 
 
 class Session:
-    def __init__(self, sid, native, title):
+    def __init__(self, sid, native, title, render_cid=None):
         self.id, self.native, self.title = sid, native, title
+        self.render_cid = render_cid          # set for a hidden render: no events, one reply
+        self.quiet = render_cid is not None
         self.loaded = False
         self.close_asked = False
         self.finished = False
@@ -31,17 +33,33 @@ class Session:
 
     def post(self, message):
         send({"event": "test_posted", "session": self.id, "message": message})
-        if message.get("type") == "load":
-            self.from_page({"type": "loaded", "blank": message.get("native") is None})
+        t = message.get("type")
+        if t == "load":
+            if message.get("native") == "RkFJTA==":      # "FAIL": a document the editor cannot open
+                self.from_page({"type": "error", "message": "could not open the document", "fatal": False})
+            else:
+                self.from_page({"type": "loaded", "blank": message.get("native") is None})
+        elif t == "snapshot" and self.render_cid is not None:
+            self.from_page({"type": "snapshot_result", "request_id": message["request_id"], "result": {
+                "empty": False, "native": self.native, "native_format": "ket",
+                "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+                "text": "C", "text_format": "smiles", "warnings": [], "editor_version": "fake@0"}})
 
     def emit(self, name, **kw):
-        send({"event": name, "session": self.id, **kw})
+        if not self.quiet:
+            send({"event": name, "session": self.id, **kw})
+
+    def finish_render(self, ok, **kw):
+        cid, self.render_cid = self.render_cid, None
+        if cid is not None:
+            send({"id": cid, "ok": ok, **kw})
 
     def close(self, reason):
         if self.finished:
             return
         self.reason = reason
         self.finished = True
+        self.finish_render(False, code="closed", error="the render window closed before it produced a picture")
         for rid, cid in self.snaps.items():
             send({"id": cid, "ok": False, "code": "closed", "error": "the editor was closed"})
         self.emit("closed", reason=reason)
@@ -61,6 +79,9 @@ class Session:
         elif t == "loaded":
             self.loaded = True
             self.emit("loaded", blank=m.get("blank"))
+            if self.render_cid is not None:
+                self.seq += 1
+                self.post({"type": "snapshot", "request_id": f"snap{self.seq}"})
         elif t == "draft":
             self.emit("draft", native=m.get("native"), native_format=m.get("native_format"), empty=m.get("empty"))
         elif t == "submit":
@@ -71,6 +92,9 @@ class Session:
             self.close("cancelled")
         elif t == "close_aborted":
             self.close_asked = False
+        elif t == "snapshot_result" and self.render_cid is not None:
+            self.finish_render(True, result=m.get("result"))
+            self.close("rendered")
         elif t == "snapshot_result":
             cid = self.snaps.pop(m.get("request_id"), None)
             if cid is not None:
@@ -78,6 +102,9 @@ class Session:
                     send({"id": cid, "ok": True, "result": m["result"]})
                 else:
                     send({"id": cid, "ok": False, "code": "snapshot_failed", "error": m.get("error", "snapshot failed")})
+        elif t == "error" and self.render_cid is not None:
+            self.finish_render(False, code="render_failed", error=m.get("message", "the editor failed"))
+            self.close("render_failed")
         elif t == "error":
             self.emit("error", message=m.get("message"), fatal=bool(m.get("fatal")))
 
@@ -110,6 +137,14 @@ def handle(cmd):
                 return fail(cid, "duplicate_session", f"session {sid} is already open")
             s = sessions[sid] = Session(sid, cmd.get("native"), cmd.get("title"))
             reply(cid)
+            s.from_page({"type": "ready", "protocol": 1, "component": cmd["component"], "editor_version": "fake@0"})
+        elif name == "render":
+            sid = cmd.get("session")
+            if sid in sessions:
+                return fail(cid, "duplicate_session", f"session {sid} is already open")
+            if cmd.get("native") is None:
+                return fail(cid, "bad_request", "render needs \"native\"")
+            s = sessions[sid] = Session(sid, cmd.get("native"), None, render_cid=cid)
             s.from_page({"type": "ready", "protocol": 1, "component": cmd["component"], "editor_version": "fake@0"})
         elif name in ("snapshot", "request_close", "close", "focus"):
             s = sessions.get(cmd.get("session"))

@@ -42,6 +42,8 @@ Error codes: `webview2_missing`, `web_root_missing`, `no_such_session`, `duplica
 
 **Closing rule.** First X: the page checks for unsaved changes and asks (Save / Discard / Keep editing). A second X while that is pending, or any X before the editor has loaded, closes for real, so a broken editor never traps the user.
 
+`render` (command): `{session, component, native}` opens a hidden window, loads the blob, takes one snapshot and closes it. No events; the reply is `{"result": ...}` or an error code (`render_failed`, `closed`). Python: `WebHostClient.render(component, native, timeout=60)`.
+
 ## Page protocol (host ⇄ page), version 1
 
 JSON objects through `window.chrome.webview` (`bridge.ts` is the only file that touches it). page → host: `ready`, `loaded`, `draft`, `submit`, `cancel`, `snapshot_result`, `close_aborted`, `error`. host → page: `load` (`native` base64 or null), `snapshot`, `request_close`. Wire names are snake_case.
