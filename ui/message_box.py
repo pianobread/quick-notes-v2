@@ -50,9 +50,6 @@ class ThemedMessageBox(ThemedDialog):
         super().__init__(parent, title=title)
         self.setModal(True)
         self.setMinimumWidth(360)
-        top = parent.window() if parent is not None else None
-        if top is not None and bool(top.windowFlags() & Qt.WindowType.WindowStaysOnTopHint):
-            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)   # the note window floats
 
         body = self.body_layout()
         row = QHBoxLayout()

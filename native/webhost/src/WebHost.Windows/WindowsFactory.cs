@@ -38,9 +38,13 @@ internal sealed class WindowsFactory : IEditorWindowFactory
         _env ??= CoreWebView2Environment.CreateAsync(null, _userDataFolder);
 
         var form = new EditorForm(options, _env, _webRoot, _debug);
-        if (options.OwnerHandle is long h) form.Show(new Win32Owner(new IntPtr(h)));
-        else form.Show();
-        form.Activate();
+        if (options.Hidden) form.Show();                                   // off screen, no focus (see EditorForm)
+        else
+        {
+            if (options.OwnerHandle is long h) form.Show(new Win32Owner(new IntPtr(h)));
+            else form.Show();
+            form.Activate();
+        }
         return form;
     }
 

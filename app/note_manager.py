@@ -119,6 +119,27 @@ class NoteManager:
         self._current_note = updated
         return updated
 
+    def modify_note_html(self, note_id: int, transform) -> Optional[Note]:
+        """Rewrite one stored note with ``transform(content_html) -> new html`` (or None for "no change").
+
+        For work that finishes after the person has moved on to another note (a diagram editor that
+        was left open). It is an ordinary edit: it gets a modified time and may make a history entry.
+        Returns the updated note, or None if the note is gone or ``transform`` declined.
+        """
+        note = self._repository.get(note_id)
+        if note is None:
+            return None
+        new_html = transform(note.content_html)
+        if new_html is None or new_html == note.content_html:
+            return None
+        try:
+            updated = self._repository.update(note_id, content_html=new_html, plain_text=html_to_plain_text(new_html))
+        except NoteNotFoundError:
+            return None
+        if self._current_note is not None and self._current_note.id == note_id:
+            self._current_note = updated
+        return updated
+
     def delete_note(self, note_id: int) -> None:
         self._repository.delete(note_id)
         if self._current_note is not None and self._current_note.id == note_id:

@@ -42,6 +42,8 @@ Error codes: `webview2_missing`, `web_root_missing`, `no_such_session`, `duplica
 
 **Closing rule.** First X: the page checks for unsaved changes and asks (Save / Discard / Keep editing). A second X while that is pending, or any X before the editor has loaded, closes for real, so a broken editor never traps the user.
 
+`render` (command): `{session, component, native}` opens a hidden window, loads the blob, takes one snapshot and closes it. No events; the reply is `{"result": ...}` or an error code (`render_failed`, `closed`). Python: `WebHostClient.render(component, native, timeout=60)`.
+
 ## Page protocol (host ⇄ page), version 1
 
 JSON objects through `window.chrome.webview` (`bridge.ts` is the only file that touches it). page → host: `ready`, `loaded`, `draft`, `submit`, `cancel`, `snapshot_result`, `close_aborted`, `error`. host → page: `load` (`native` base64 or null), `snapshot`, `request_close`. Wire names are snake_case.
@@ -50,9 +52,11 @@ JSON objects through `window.chrome.webview` (`bridge.ts` is the only file that 
 
 ```python
 client = WebHostClient(default_command())          # one per app; starts lazily
-session = client.open_editor("chemistry", native=blob_or_None, owner_hwnd=int(window.winId()),
+session = client.open_editor_async("chemistry", native=blob_or_None, owner_hwnd=int(window.winId()),
                              on_submitted=..., on_cancelled=..., on_draft=..., on_error=..., on_closed=...)
 ```
+
+**Never open an editor from a UI thread with `open_editor`** (it waits for the host to start, seconds on a cold start, and the host's window is owned by the app's window, so a blocked app thread freezes both). `open_editor_async` returns the session at once; a worker starts the host and sends `open`. If that fails, `on_open_failed(HostError)` fires and the session is closed (`on_closed("open_failed")`, or the host's own reason if its exit got there first). `open_timeout` (default 45 s) bounds the `open` reply.
 
 `on_submitted(EditorResult)`: `native` (bytes to store, opaque), `svg`, `text` + `text_format`, `empty`, `changed`, `warnings`, `editor_version`. Callbacks run on the client's reader thread; pass `dispatch=` to move them to the Qt main thread. `idle_exit_seconds=` stops the host after the last editor closes (its web view processes hold memory); the next open restarts it. If the host dies, every open session gets `on_error(fatal)` then `on_closed("host_died")`.
 

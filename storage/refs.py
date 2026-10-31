@@ -23,6 +23,7 @@ COMPONENT_PREFIX = "component://v1/"
 _HEX = r"[0-9a-fA-F]{64}"
 _ASSET_RE = re.compile(r"asset://sha256/(" + _HEX + r")(?![0-9a-zA-Z])")
 # Any version number: a future ``component://v2/`` must still count as a reference.
+_COMPONENT_URI_RE = re.compile(r"^component://v(\d+)/(" + _HEX + r")$")
 _COMPONENT_RE = re.compile(r"component://v\d+/(" + _HEX + r")(?![0-9a-zA-Z])")
 
 
@@ -32,6 +33,13 @@ def asset_uri(asset_hash: str) -> str:
 
 def component_uri(manifest_hash: str) -> str:
     return COMPONENT_PREFIX + manifest_hash
+
+
+def parse_component_uri(uri: Optional[str]) -> Optional[tuple]:
+    """``(version, manifest_hash)`` for a whole ``component://v<n>/<hash>`` URI, else None.
+    The hash is lower-cased. Unlike the extractors this is strict: the string must be exactly one URI."""
+    match = _COMPONENT_URI_RE.match(uri or "")
+    return (int(match.group(1)), match.group(2).lower()) if match else None
 
 
 def extract_asset_hashes(content_html: Optional[str]) -> Set[str]:

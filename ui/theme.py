@@ -325,6 +325,14 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             min-height: 0px;
             min-width: 0px;
         }}
+        QToolButton[menuButton="true"] {{
+            padding: 2px 18px 2px 6px;
+        }}
+        QToolButton[menuButton="true"]::menu-indicator {{
+            subcontrol-origin: padding;
+            subcontrol-position: center right;
+            right: 5px;
+        }}
         QToolBar QPushButton:hover, QToolBar QToolButton:hover, QToolButton:hover {{
             background-color: {hover_bg};
             border: 1px solid transparent;

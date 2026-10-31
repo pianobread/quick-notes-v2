@@ -14,6 +14,7 @@ internal sealed class EditorForm : Form, IEditorWindow
     private readonly string _webRoot;
     private readonly bool _debug;
     private readonly List<JsonObject> _beforeReady = new();
+    private readonly bool _hidden;
     private bool _coreReady, _forceClose, _closedRaised;
 
     public event Action<JsonObject>? PageMessage;
@@ -25,12 +26,22 @@ internal sealed class EditorForm : Form, IEditorWindow
         _envTask = envTask;
         _webRoot = webRoot;
         _debug = debug;
+        _hidden = options.Hidden;
 
         Text = string.IsNullOrWhiteSpace(options.Title) ? "Quick Notes editor" : options.Title;
         Size = new Size(1100, 760);
         MinimumSize = new Size(640, 480);
         ShowInTaskbar = true;
         StartPosition = options.OwnerHandle is null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
+        if (_hidden)
+        {
+            // A render-only window: a real window (WebView2 needs one to lay the page out) that the user never
+            // sees: off screen, not in the taskbar, never takes focus.
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-32000, -32000);
+        }
+        TopMost = options.TopMost && !_hidden;   // follows the note window, which is always on top
         Controls.Add(_web);
 
         // WebView2 needs a window handle before it can start, so create it now; the
@@ -91,6 +102,8 @@ internal sealed class EditorForm : Form, IEditorWindow
         => new() { ["type"] = "error", ["message"] = message, ["fatal"] = fatal };
 
     private void Raise(JsonObject m) => PageMessage?.Invoke(m);
+
+    protected override bool ShowWithoutActivation => _hidden;
 
     // ---- IEditorWindow -----------------------------------------------------------------
 

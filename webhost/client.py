@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
-from webhost.session import EditorSession, Handler
+from webhost.session import EditorResult, EditorSession, Handler
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,7 @@ class WebHostClient:
         dispatch: Optional[Callable[..., None]] = None,
         startup_timeout: float = 30.0,
         request_timeout: float = 15.0,
+        open_timeout: float = 45.0,
         idle_exit_seconds: Optional[float] = None,
     ):
         """``idle_exit_seconds``: stop the host (and its web view processes, which
@@ -84,6 +85,7 @@ class WebHostClient:
         self._dispatch_fn = dispatch
         self._startup_timeout = startup_timeout
         self._request_timeout = request_timeout
+        self._open_timeout = open_timeout
         self._idle_exit = idle_exit_seconds
 
         self._lock = threading.RLock()
@@ -133,9 +135,11 @@ class WebHostClient:
             threading.Thread(target=self._read_stderr, args=(proc,), name="webhost-err", daemon=True).start()
 
         if not self._ready.wait(self._startup_timeout):
+            self._stopping = True  # our own doing: sessions are told "host_shutdown", not "host_died"
             self._kill(proc)
             raise HostError("startup_timeout", "the web host did not report ready in time")
         if self._ready_info.get("protocol") != PROTOCOL_VERSION:
+            self._stopping = True
             self._kill(proc)
             raise HostError(
                 "protocol_mismatch",
@@ -173,54 +177,122 @@ class WebHostClient:
 
     # -- editors -------------------------------------------------------------------------
 
-    def open_editor(
+    def open_editor(self, component: str, **kwargs: Any) -> EditorSession:
+        """Show an editor window and wait until the host has created it. Blocks (host start-up
+        included, up to ``startup_timeout``): never call it from a UI thread, use
+        :meth:`open_editor_async` there. Takes the same arguments as that method, minus
+        ``on_open_failed``; raises :class:`HostError` instead."""
+        session = self._new_session(component, kwargs)
+        try:
+            self._send_open(session, kwargs)
+        except BaseException:
+            self._forget(session)
+            raise
+        return session
+
+    def open_editor_async(
         self,
         component: str,
         *,
         native: Optional[bytes] = None,
         title: Optional[str] = None,
         owner_hwnd: Optional[int] = None,
+        topmost: bool = False,
         on_loaded: Handler = None,
         on_draft: Handler = None,
         on_submitted: Handler = None,
         on_cancelled: Handler = None,
         on_error: Handler = None,
         on_closed: Handler = None,
+        on_open_failed: Handler = None,
     ) -> EditorSession:
-        """Show an editor window.
+        """Show an editor window without waiting: returns the session at once (it does not block,
+        so it is safe on a UI thread) while a worker thread starts the host if needed and sends
+        the open command.
 
-        ``native``: the bytes an earlier session returned (``EditorResult.native``) to
-        continue editing, or ``None`` for a blank canvas. ``owner_hwnd``: the note
-        window's handle, so the editor stays above it.
+        ``native``: the bytes an earlier session returned (``EditorResult.native``) to continue
+        editing, or ``None`` for a blank canvas. ``owner_hwnd``: the note window's handle.
+        ``topmost``: keep the editor above other windows (pass True when the note window is always
+        on top; the host is a separate process and cannot see Qt's window flags).
 
         Callbacks: ``on_loaded()``, ``on_draft(native: bytes, empty: bool)``,
         ``on_submitted(result: EditorResult)``, ``on_cancelled()``,
         ``on_error(message: str, fatal: bool)``, ``on_closed(reason: str)``.
+        If the window cannot be opened, ``on_open_failed(HostError)`` fires and then
+        ``on_closed("open_failed")``; none of the others do.
         """
-        self.start()
-        sid = f"s{next(self._session_ids)}"
-        session = EditorSession(
-            self, sid, component,
-            on_loaded=on_loaded, on_draft=on_draft, on_submitted=on_submitted,
-            on_cancelled=on_cancelled, on_error=on_error, on_closed=on_closed,
+        options = dict(
+            native=native, title=title, owner_hwnd=owner_hwnd, topmost=topmost, on_loaded=on_loaded, on_draft=on_draft,
+            on_submitted=on_submitted, on_cancelled=on_cancelled, on_error=on_error, on_closed=on_closed,
+            on_open_failed=on_open_failed,
         )
+        session = self._new_session(component, options)
+        threading.Thread(target=self._open_in_background, args=(session, options), name="webhost-open", daemon=True).start()
+        return session
+
+    def _new_session(self, component: str, options: Mapping[str, Any]) -> EditorSession:
+        sid = f"s{next(self._session_ids)}"
+        handlers = {k: v for k, v in options.items() if k.startswith("on_")}
+        session = EditorSession(self, sid, component, **handlers)
         with self._lock:
             self._cancel_idle_timer()
             self._sessions[sid] = session
-        cmd: Dict[str, Any] = {"session": sid, "component": component}
-        if native is not None:
-            cmd["native"] = base64.b64encode(native).decode("ascii")
-        if title:
-            cmd["title"] = title
-        if owner_hwnd:
-            cmd["owner_hwnd"] = int(owner_hwnd)
-        try:
-            self.request("open", **cmd)
-        except BaseException:
-            with self._lock:
-                self._sessions.pop(sid, None)
-            raise
         return session
+
+    def _forget(self, session: EditorSession) -> None:
+        with self._lock:
+            self._sessions.pop(session.id, None)
+
+    def _send_open(self, session: EditorSession, options: Mapping[str, Any]) -> None:
+        self.start()
+        cmd: Dict[str, Any] = {"session": session.id, "component": session.component}
+        if options.get("native") is not None:
+            cmd["native"] = base64.b64encode(options["native"]).decode("ascii")
+        if options.get("title"):
+            cmd["title"] = options["title"]
+        if options.get("owner_hwnd"):
+            cmd["owner_hwnd"] = int(options["owner_hwnd"])
+        if options.get("topmost"):
+            cmd["topmost"] = True
+        self.request("open", timeout=self._open_timeout, **cmd)
+
+    def _open_in_background(self, session: EditorSession, options: Mapping[str, Any]) -> None:
+        try:
+            self._send_open(session, options)
+        except HostError as e:
+            self._open_failed(session, e)
+        except Exception as e:  # noqa: BLE001 - the person must always hear about a failure
+            logger.exception("opening an editor failed")
+            self._open_failed(session, HostError("internal", str(e)))
+
+    def _open_failed(self, session: EditorSession, error: HostError) -> None:
+        with self._lock:
+            self._sessions.pop(session.id, None)
+            idle = not self._sessions
+        if idle:
+            self._start_idle_timer()
+        session._deliver_open_failed(error)
+
+    def render(self, component: str, native: bytes, *, timeout: float = 60.0) -> "EditorResult":
+        """Draw a document without an editing session: the host opens it in a window the user never
+        sees, takes one snapshot and closes it. Blocks (call from a worker thread, never the UI
+        thread). Raises :class:`HostError` (``render_failed`` when the editor cannot open the
+        document, ``timeout``, ``host_died``, ...)."""
+        self.start()
+        sid = f"r{next(self._session_ids)}"
+        try:
+            reply = self.request(
+                "render", session=sid, component=component,
+                native=base64.b64encode(native).decode("ascii"), timeout=timeout,
+            )
+        except HostError as e:
+            if e.code == "timeout":  # do not leave a hidden window behind
+                try:
+                    self.request("close", session=sid, timeout=5)
+                except HostError:
+                    pass
+            raise
+        return EditorResult.from_wire(reply["result"])
 
     # -- requests ------------------------------------------------------------------------
 

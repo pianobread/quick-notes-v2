@@ -26,12 +26,13 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
 from equations.model import EquationResource
+from ui.chemistry_support import ChemistryMixin
 from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
 from ui.equation_session import LiveEquationMixin
-from storage.asset_inline import inline_asset_uris, sniff_image_mime
+from storage.asset_inline import inline_asset_uris, inline_component_uris, sniff_image_mime
 from storage.picture_migration import PictureMigration, decode_data_uri
-from ui.inline_images import InlineImageHandler, is_equation_name
+from ui.inline_images import InlineImageHandler, is_component_name, is_equation_name
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +40,15 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
-class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
+class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
     equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
     equation_session_changed = Signal(bool)  # an equation became live (True) / the live one was left (False)
     equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
+    chemistry_new_requested = Signal()       # the person asked for a new diagram at the caret
+    chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting the diagram)
 
     # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600
@@ -108,6 +111,9 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         mime = super().createMimeDataFromSelection()
         reader = getattr(self, "_asset_reader", None)
         try:
+            if mime.hasHtml() and "component://" in mime.html():
+                # Other programs cannot resolve component:// either: hand them each diagram as a picture.
+                mime.setHtml(inline_component_uris(mime.html(), self._component_png_for_copy))
             if reader is not None and mime.hasHtml() and "asset://" in mime.html():
                 # Other programs cannot resolve asset://; hand them the pictures themselves.
                 # (The app's own format, QUICK_MIME, keeps the references for pasting back here.)
@@ -116,11 +122,19 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
             logger.exception("could not inline pictures for the clipboard")
         return mime
 
+    def _component_png_for_copy(self, uri: str) -> Optional[bytes]:
+        return self.component_png_bytes(uri)
+
     def to_html(self) -> str:
         self.flush_live_equation()      # an equation being edited is written into the note first
         return self.toHtml()
 
+    #: Bumped every time a note is loaded into the editor (``set_html``). A web editor window that
+    #: was opened for a diagram remembers it, to tell whether "its" note is still what is shown.
+    document_generation = 0
+
     def set_html(self, html: str) -> None:
+        self.document_generation += 1
         # Loading a note invalidates every cursor: an open equation window has nowhere
         # valid to insert any more, so it is closed (discarding what was typed).
         self.close_equation_dialog()
@@ -886,7 +900,9 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
             image_format = cursor.charFormat().toImageFormat()
             resource = equation_model.decode_equation_uri(image_format.name())
             menu = QMenu(self)
-            if resource is not None:
+            if is_component_name(image_format.name()):
+                self._build_component_menu(menu, cursor, image_format.name())
+            elif resource is not None:
                 self._build_equation_menu(menu, cursor, resource)
             else:
                 self._build_picture_menu(menu, cursor, image_format)
@@ -985,6 +1001,9 @@ class NoteEditor(EquationClipboardMixin, LiveEquationMixin, QTextEdit):
         cursor = self._object_cursor_at(event.position().toPoint())
         if cursor is not None:
             image_format = cursor.charFormat().toImageFormat()
+            if is_component_name(image_format.name()):
+                self.request_chemistry_edit(cursor)
+                return
             resource = equation_model.decode_equation_uri(image_format.name())
             if resource is not None:
                 self._open_equation_editor_for(resource, cursor)

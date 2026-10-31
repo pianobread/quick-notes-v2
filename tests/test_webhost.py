@@ -404,3 +404,75 @@ def test_malformed_result_is_reported_not_raised():
     s = EditorSession(WebHostClient(["x"]), "s1", "chemistry", on_error=box.on_error, on_submitted=box.on_submitted)
     s._deliver({"event": "submitted", "result": {"native": "***not base64***"}, "changed": True})
     assert box.names() == ["on_error"] and "malformed" in box.log[0][1]
+
+
+# -- headless render ---------------------------------------------------------------------------
+
+def test_render_returns_a_picture_without_events_or_sessions(client):
+    blob = base64.b64decode(FIXTURE["result"]["native"])
+    r = client.render("chemistry", blob, timeout=10)
+    assert r.native == blob and r.svg.startswith("<svg") and r.text == "C" and r.changed is None
+    assert client._sessions == {}
+    # the app never hears about it as an editing session
+    assert not [e for e in client.events if e.get("event") in ("loaded", "closed", "editor_ready")]
+    # and the host is still fine
+    assert client.request("ping")["ok"]
+
+
+def test_render_of_an_unreadable_document_fails_cleanly(client):
+    with pytest.raises(HostError) as e:
+        client.render("chemistry", b"FAIL", timeout=10)
+    assert e.value.code == "render_failed"
+    assert client.request("ping")["ok"]
+
+
+def test_open_editor_async_never_blocks_the_caller(tmp_path):
+    """A slow host start (WebView2 cold start) must not freeze the thread that asked: the main app's."""
+    slow = [sys.executable, "-I", "-c",
+            f"import time, runpy; time.sleep(1.5); runpy.run_path({str(FAKE)!r}, run_name='__main__')"]
+    client = Recording(slow, startup_timeout=20)
+    box = Box()
+    try:
+        began = time.time()
+        s = client.open_editor_async("chemistry", on_loaded=box.on_loaded, on_closed=box.on_closed)
+        assert time.time() - began < 0.5                # returned before the host even existed
+        assert s.is_open
+        client.wait_for(lambda e: e.get("event") == "loaded", timeout=15)
+        s.close()
+        assert box.closed.wait(10)
+    finally:
+        client.close()
+
+
+def test_open_editor_async_reports_failure_then_closes(client):
+    box = Box()
+    failures = []
+    client.open_editor_async("boom", on_open_failed=failures.append, on_closed=box.on_closed)
+    assert box.closed.wait(10)
+    assert failures and failures[0].code == "webview2_missing"
+    assert box.get("on_closed")[1] == "open_failed"
+    assert client._sessions == {}
+
+
+def test_open_editor_async_reports_a_host_that_never_starts():
+    client = WebHostClient([sys.executable, "-I", "-c", "import time; time.sleep(30)"], startup_timeout=0.5)
+    box, failures = Box(), []
+    client.open_editor_async("chemistry", on_open_failed=failures.append, on_closed=box.on_closed)
+    deadline = time.time() + 10
+    while not failures and time.time() < deadline:
+        time.sleep(0.02)
+    assert box.closed.wait(10)
+    assert failures[0].code == "startup_timeout"
+    client.close()
+
+
+def test_topmost_is_sent_to_the_host_only_when_asked(client, monkeypatch):
+    sent = []
+    real = client.request
+    monkeypatch.setattr(client, "request", lambda cmd, **kw: sent.append((cmd, kw)) or real(cmd, **kw))
+    a, b = Box(), Box()
+    sa = client.open_editor("chemistry", on_closed=a.on_closed)
+    sb = client.open_editor("chemistry", topmost=True, on_closed=b.on_closed)
+    opens = [kw for cmd, kw in sent if cmd == "open"]
+    assert "topmost" not in opens[0] and opens[1]["topmost"] is True
+    sa.close(); sb.close()
