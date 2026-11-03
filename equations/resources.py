@@ -168,6 +168,55 @@ def equation_vector(latex: str, color: QColor) -> Optional[VectorEquation]:
     _vector_cache.set(key, vector)
     return vector
 
+
+# -- export ---------------------------------------------------------------------------------
+
+#: Breathing room around an exported equation, in em, so nothing touches the edge of the file.
+EXPORT_PADDING_EM = 0.1
+
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*>", re.IGNORECASE)
+_SIZE_ATTR_RE = {name: re.compile(rf'(\s{name}=")[^"]*(")', re.IGNORECASE) for name in ("width", "height")}
+
+
+@dataclass(frozen=True)
+class EquationSvg:
+    """A standalone SVG of one equation and its size in logical pixels."""
+
+    svg: str
+    width: float
+    height: float
+
+
+def equation_svg(latex: str, *, foreground: str = "#000000", font_size: float = 16.0) -> EquationSvg:
+    """``latex`` as a standalone SVG file for export, drawn for a font size of ``font_size`` points.
+
+    The shapes are laid out once at ``REFERENCE_EM`` (so the engine's rounding is negligible) and the
+    file's ``width``/``height`` are then set in plain pixels at the requested size; the ``viewBox``
+    keeps it a true vector, so it scales to anything. Raises EquationRenderError like any render.
+    """
+    latex = (latex or "").strip()
+    if not latex:
+        raise EquationRenderError("Empty equation.")
+    color = QColor(foreground)
+    if not color.isValid():
+        color = QColor("#000000")
+
+    result = renderer.render_svg(latex, font_size=REFERENCE_EM, padding=EXPORT_PADDING_EM * REFERENCE_EM)
+    if result.width <= 0 or result.height <= 0:
+        raise EquationRenderError("RaTeX produced an SVG with no size.")
+    scale = max(1.0, float(font_size)) * POINTS_TO_PIXELS / REFERENCE_EM
+    width, height = result.width * scale, result.height * scale
+
+    def with_size(match: "re.Match[str]") -> str:
+        tag = match.group(0)
+        for name, value in (("width", width), ("height", height)):
+            tag = _SIZE_ATTR_RE[name].sub(lambda m, v=value: f"{m.group(1)}{v:.3f}{m.group(2)}", tag, count=1)
+        return tag
+
+    svg = _SVG_TAG_RE.sub(with_size, _recolor_svg(result.svg, color), count=1)
+    return EquationSvg(svg=svg, width=width, height=height)
+
+
 def render_equation_image(
     latex: str,
     *,

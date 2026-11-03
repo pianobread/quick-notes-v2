@@ -943,6 +943,8 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         for caption, how in (("LaTeX", "latex"), ("Markdown ($...$)", "markdown"), ("Image", "image")):
             copy_menu.addAction(caption).triggered.connect(
                 lambda _=False, c=QTextCursor(cursor), h=how: self.copy_equation_as(c, h))
+        menu.addAction("Save equation as...").triggered.connect(
+            lambda _=False, c=QTextCursor(cursor): self.save_equation_as(c))
         size_menu = menu.addMenu(f"Equation Size ({size_text})")
         size_menu.addAction("Larger").triggered.connect(
             lambda _=False, c=cursor: self._resize_equation(c, self._EQUATION_SIZE_STEP)

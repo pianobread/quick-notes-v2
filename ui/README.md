@@ -32,6 +32,7 @@ each kind of surface gets that look.
 | `equation_session.py` | In-place equation editing in the note (mixed into `NoteEditor`): the live equation, keys/mouse/IME routing, write-back, the hidden text caret, the "invalid LaTeX" tooltip. |
 | `equation_panel.py` | The side panel beside the note while an equation is live (symbols and tools); never takes keyboard focus; draggable by its title (place saved relative to the note), snaps back to the dock, closed/reopened with ✕ and Ctrl+Shift+S. |
 | `equation_clipboard.py` | Copy/paste of equations (mixed into `NoteEditor`). |
+| `image_export.py` | *Save as* SVG / PNG for equations and diagrams, and the sharp images the clipboard gets. One `ExportPicture` (SVG + size in the note) in, file or `QImage` out. |
 | `inline_images.py` | Paints pictures and rendered equations inside the editor. |
 | `tray.py` | Tray icon and menu. |
 | `dialog_lifetime.py` | `run_modal()`: `exec()` then `deleteLater()` (stops dialogs leaking). |

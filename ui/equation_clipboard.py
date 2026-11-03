@@ -23,14 +23,17 @@ import logging
 import re
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QByteArray, QMimeData, QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit
 
 from equations import latex_detect, renderer
 from equations import model as equation_model
 from equations.latex_detect import DISPLAY, HEURISTIC, LIKELY, TEXT, Segment
-from equations.resources import render_equation_image
+from equations.renderer import EquationRenderError
+from equations.resources import equation_svg
+from ui import image_export, message_box
+from ui.image_export import ExportPicture
 from ui.inline_images import is_equation_name
 
 logger = logging.getLogger(__name__)
@@ -192,20 +195,18 @@ class EquationClipboardMixin:
             logger.exception("could not build the equation clipboard formats")
             return base
 
+    def equation_export_picture(self, latex: str, position: int) -> Optional[ExportPicture]:
+        """The equation as an exportable vector picture, black, at its size in the note."""
+        try:
+            drawn = equation_svg(latex, foreground="#000000", font_size=self._equation_size_pt(position))
+        except EquationRenderError:
+            return None
+        return ExportPicture(drawn.svg.encode("utf-8"), drawn.width, drawn.height)
+
     def _picture_for_clipboard(self, latex: str, position: int) -> Optional[QImage]:
         """The equation in black on transparent, sharp enough for Word / mail."""
-        try:
-            return render_equation_image(latex, foreground="#000000",
-                                         font_size=self._equation_size_pt(position), dpi=192, quiet=True)
-        except Exception:  # noqa: BLE001
-            return None
-
-    @staticmethod
-    def _png_bytes(image: QImage) -> bytes:
-        buf = QBuffer()
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(buf, "PNG")
-        return bytes(buf.data())
+        picture = self.equation_export_picture(latex, position)
+        return image_export.render_image(picture) if picture is not None else None
 
     def _html_with_pictures(self, original_html: str, found) -> str:
         tags = list(_IMG_TAG.finditer(original_html))
@@ -232,7 +233,7 @@ class EquationClipboardMixin:
                 out.append(html_lib.escape(latex_detect.wrap_latex(latex, False, "dollar")))
                 continue
             ratio = max(1.0, image.devicePixelRatio())
-            data = base64.b64encode(self._png_bytes(image)).decode("ascii")
+            data = base64.b64encode(image_export.png_bytes(image)).decode("ascii")
             out.append(
                 f'<img src="data:image/png;base64,{data}" alt="{html_lib.escape(latex, quote=True)}"'
                 f' width="{round(image.width() / ratio)}" height="{round(image.height() / ratio)}"'
@@ -243,17 +244,8 @@ class EquationClipboardMixin:
 
     def _equation_png_image(self, latex: str, position: int) -> Optional[QImage]:
         """One equation as a picture for chat apps: black on white."""
-        picture = self._picture_for_clipboard(latex, position)
-        if picture is None:
-            return None
-        ratio = max(1.0, picture.devicePixelRatio())
-        canvas = QImage(picture.size(), QImage.Format.Format_ARGB32)
-        canvas.fill(QColor("#ffffff"))
-        painter = QPainter(canvas)
-        painter.drawImage(0, 0, picture)
-        painter.end()
-        canvas.setDevicePixelRatio(ratio)
-        return canvas
+        picture = self.equation_export_picture(latex, position)
+        return image_export.render_image(picture, QColor("#ffffff")) if picture is not None else None
 
     # -- explicit copy actions (context menu) ---------------------------------------------
     def copy_equation_as(self, cursor: QTextCursor, how: str) -> None:
@@ -269,6 +261,17 @@ class EquationClipboardMixin:
                 clipboard.setImage(image)
             return
         clipboard.setText(self.selection_as_text(cursor, "bare" if how == "latex" else "dollar"))
+
+    def save_equation_as(self, cursor: QTextCursor) -> None:
+        """Ask where, then save the equation selected by ``cursor`` as an SVG or PNG file."""
+        found = [f for f in self._selection_equations(cursor) if f[0] is not None]
+        if not found:
+            return
+        picture = self.equation_export_picture(found[0][0], found[0][2])
+        if picture is None:
+            message_box.warning(self, "Quick Notes", "This equation could not be drawn, so it cannot be saved.")
+            return
+        image_export.save_picture(self, "Save equation as", "equation", picture)
 
     # ---- paste ---------------------------------------------------------------------------
     def _insert_latex_paste(self, source: QMimeData) -> bool:

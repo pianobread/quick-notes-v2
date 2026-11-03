@@ -10,7 +10,7 @@ docs/
   detailed/             the full reference for each subsystem
     ui.md  storage.md  equations.md  pdf-export.md  app-shell.md
   guides/               user and operator how-tos
-    google-drive-setup.md  pdf-export.md
+    google-drive-setup.md  pdf-export.md  build-and-ci.md
   reports/              dated measurements and audits (snapshots)
     2026-10-15-technical-audit.md  2026-10-17-memory-leaks-stability.md
   project/              cross-cutting, kept current

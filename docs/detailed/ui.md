@@ -29,6 +29,7 @@ each kind of surface gets that look.
 | `latex_line_edit.py` | The LaTeX-mode input with its autocomplete list. |
 | `equation_palette.py` | The symbol list of the equation editor. |
 | `equation_clipboard.py` | Copy/paste of equations (mixed into `NoteEditor`). |
+| `image_export.py` | *Save as* SVG / PNG for equations and diagrams, and the sharp images the clipboard gets. One `ExportPicture` (SVG + size in the note) in, file or `QImage` out. |
 | `inline_images.py` | Paints pictures and rendered equations inside the editor. |
 | `tray.py` | Tray icon and menu. |
 | `dialog_lifetime.py` | `run_modal()`: `exec()` then `deleteLater()` (stops dialogs leaking). |

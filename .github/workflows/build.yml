@@ -1,0 +1,168 @@
+# Builds the files a fresh clone needs but the repo does not hold as source:
+#
+#   resources/native/quick_notes_ratex_bridge.dll   the RaTeX equation engine (Rust)
+#   resources/native/QuickNotes.WebHost.exe         the web host (C# / WebView2)
+#   resources/web/                                  the Ketcher chemistry editor (Vite bundle)
+#
+# It runs when any of their sources change (and by hand: Actions > Build binaries > Run workflow).
+# On a push it then
+#   * publishes all three as one zip on a rolling release, `prebuilt-<branch>`
+#     (`python dev_tools/fetch_prebuilt.py` downloads it into resources/), and
+#   * commits the rebuilt DLL back to the branch when the Rust sources changed, because the DLL is
+#     the one binary the repo already tracks.
+# Pull requests only build and test; they publish nothing. See docs/guides/build-and-ci.md.
+name: Build binaries
+
+on:
+  push:
+    paths:
+      - "native/ratex_bridge/**"
+      - "native/webhost/**"
+      - "webui/**"
+      - "build_webhost.ps1"
+      - ".github/workflows/build.yml"
+  pull_request:
+    paths:
+      - "native/ratex_bridge/**"
+      - "native/webhost/**"
+      - "webui/**"
+      - "build_webhost.ps1"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ratex-dll:
+    name: RaTeX bridge DLL
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Same pinned toolchain as native/ratex_bridge/rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/ratex_bridge
+      # Vendors + patches the two RaTeX crates, runs cargo test, builds, checks the layout JSON,
+      # and copies the DLL to resources/native/.
+      - name: Build (build_windows.ps1)
+        shell: pwsh
+        run: ./native/ratex_bridge/build_windows.ps1
+      - name: Check the exports
+        run: python dev_tools/check_dll_exports.py resources/native/quick_notes_ratex_bridge.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ratex-dll
+          path: resources/native/quick_notes_ratex_bridge.dll
+          if-no-files-found: error
+
+  webui:
+    name: Web editor bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: webui/dist
+          if-no-files-found: error
+      # The browser test is not in package.json (it needs Playwright's Chromium).
+      - name: Test against the built bundle
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          npm test
+
+  webhost:
+    name: Web host exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish (self-contained single file)
+        run: dotnet publish native/webhost/src/WebHost.Windows -c Release -o native/webhost/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webhost-exe
+          path: native/webhost/out/QuickNotes.WebHost.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish prebuilt files
+    needs: [ratex-dll, webui, webhost]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Lay out resources/
+        run: |
+          mkdir -p stage/native stage/web
+          cp built/ratex-dll/quick_notes_ratex_bridge.dll stage/native/
+          cp built/webhost-exe/QuickNotes.WebHost.exe stage/native/
+          cp -r built/webui-dist/. stage/web/
+          cat > stage/manifest.json <<JSON
+          {"commit": "${GITHUB_SHA}", "branch": "${GITHUB_REF_NAME}", "built_at": "$(date -u +%FT%TZ)", "run": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"}
+          JSON
+          (cd stage && zip -qr ../quicknotes-prebuilt.zip .)
+          ls -l quicknotes-prebuilt.zip
+      - name: Rolling release prebuilt-<branch>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="prebuilt-${GITHUB_REF_NAME//\//-}"
+          gh release delete "$tag" --yes --cleanup-tag || true
+          gh release create "$tag" quicknotes-prebuilt.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Prebuilt files ($GITHUB_REF_NAME)" \
+            --notes "Built from ${GITHUB_SHA}. Run \`python dev_tools/fetch_prebuilt.py\` to put these into resources/."
+      # The DLL is tracked in git; keep it in step with its sources. Only when the Rust sources
+      # changed in this push, because a Windows rebuild is never byte-identical.
+      - name: Did the Rust sources change?
+        id: rust
+        if: github.event_name == 'push'
+        run: |
+          before="${{ github.event.before }}"
+          if [ "${before//0/}" = "" ] || ! git cat-file -e "$before" 2>/dev/null \
+             || git diff --name-only "$before" "$GITHUB_SHA" -- native/ratex_bridge ':!native/ratex_bridge/README.md' | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit the rebuilt DLL
+        if: steps.rust.outputs.changed == 'true'
+        run: |
+          cp stage/native/quick_notes_ratex_bridge.dll resources/native/quick_notes_ratex_bridge.dll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add resources/native/quick_notes_ratex_bridge.dll
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Rebuild quick_notes_ratex_bridge.dll [skip ci]"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

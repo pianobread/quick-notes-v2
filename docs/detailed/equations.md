@@ -171,7 +171,7 @@ with separators, collapsible; all symbols) works in both modes. Settings fields:
   offers "Keep as text"; bare LaTeX lines are only offered via the chip). Ctrl+Shift+V pastes plain text.
 * **Copy**: text with the LaTeX written per `latex_copy_format` (`dollar`, `paren`, `bare` or `fenced`), HTML
   with pictures, a lossless Quick Notes format and, for a single equation, an image. Right-click:
-  Copy equation as LaTeX / Markdown / Image, Convert to equation. Ctrl+Shift+E with selected text opens the dialog prefilled.
+  Copy equation as LaTeX / Markdown / Image, Save equation as SVG / PNG (`ui/image_export.py`, `resources.equation_svg`: black, vector, padded 0.1 em; PNG about 1600 px wide), Convert to equation. Ctrl+Shift+E with selected text opens the dialog prefilled.
 * **PDF**: `pdfexport/assets.py` asks `equations.pdf_export` for one vector PDF per distinct
   equation, sized like the editor sizes it, and Typst places them as images. An equation RaTeX
   cannot render is exported as its LaTeX source and reported in the completion dialog. See `guides/pdf-export.md`.

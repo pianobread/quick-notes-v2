@@ -15,11 +15,13 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QTextCharFormat, QTextCursor, QTextImageFormat
+from PySide6.QtCore import QByteArray, QMimeData
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QTextCharFormat, QTextCursor, QTextImageFormat
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu
 
+from ui import image_export, message_box
+from ui.image_export import ExportPicture
 from ui.inline_images import COMPONENT_DEFAULT_MAX_WIDTH, COMPONENT_DEFAULT_SCALE, is_component_name
 
 logger = logging.getLogger(__name__)
@@ -105,6 +107,9 @@ class ChemistryMixin:
         image_action = copy_menu.addAction("Image")
         image_action.setEnabled(self._preview_of(uri) is not None)
         image_action.triggered.connect(lambda _=False, u=uri: self.copy_component_as(u, "image"))
+        save_action = menu.addAction("Save Diagram as...")
+        save_action.setEnabled(self._preview_of(uri) is not None)
+        save_action.triggered.connect(lambda _=False, u=uri: self.save_component_as(u))
 
         fmt = cursor.charFormat().toImageFormat()
         size_now = int(fmt.width()) if fmt.width() > 0 else int(self._image_handler.intrinsicSize(
@@ -162,8 +167,8 @@ class ChemistryMixin:
             return True
         raise ValueError(how)
 
-    def component_png_image(self, uri: str, scale: float = 2.0) -> Optional[QImage]:
-        """The diagram as a picture on white, for programs that cannot show an SVG."""
+    def component_export_picture(self, uri: str) -> Optional[ExportPicture]:
+        """The diagram as an exportable vector picture, at the size it is first shown in the note."""
         svg = self._preview_of(uri)
         if not svg:
             return None
@@ -172,21 +177,22 @@ class ChemistryMixin:
         if not renderer.isValid() or size.isEmpty():
             return None
         shown = min(COMPONENT_DEFAULT_SCALE, COMPONENT_DEFAULT_MAX_WIDTH / size.width())
-        width, height = max(1, round(size.width() * shown * scale)), max(1, round(size.height() * shown * scale))
-        image = QImage(width, height, QImage.Format.Format_ARGB32)
-        image.fill(QColor("white"))
-        painter = QPainter(image)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        renderer.render(painter)
-        painter.end()
-        return image
+        return ExportPicture(svg, size.width() * shown, size.height() * shown)
+
+    def component_png_image(self, uri: str) -> Optional[QImage]:
+        """The diagram as a picture on white, for programs that cannot show an SVG."""
+        picture = self.component_export_picture(uri)
+        return image_export.render_image(picture, QColor("white")) if picture is not None else None
 
     def component_png_bytes(self, uri: str) -> Optional[bytes]:
         """PNG bytes for ``uri``'s picture (used when a selection is copied to other programs)."""
         image = self.component_png_image(uri)
-        if image is None:
-            return None
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(buffer, "PNG")
-        return bytes(buffer.data())
+        return image_export.png_bytes(image) if image is not None else None
+
+    def save_component_as(self, uri: str) -> None:
+        """Ask where, then save the diagram as an SVG or PNG file."""
+        picture = self.component_export_picture(uri)
+        if picture is None:
+            message_box.warning(self, "Quick Notes", "This diagram has no picture yet, so it cannot be saved.")
+            return
+        image_export.save_picture(self, "Save diagram as", "diagram", picture)
