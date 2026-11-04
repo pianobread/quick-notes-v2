@@ -15,6 +15,8 @@ Hard errors (exit status 1):
     boxes that legitimately overflow -- see OVERFLOW_OK -- are warnings)
   * sibling ``row`` items whose source ranges overlap, or whose source order
     contradicts their left-to-right order
+  * a ``macro`` field that is malformed, names a macro that is not at its call
+    range, or whose argument interiors are not inside the call, in order
 Warnings are printed only with --verbose and counted in --summary.
 """
 from __future__ import annotations
@@ -138,6 +140,29 @@ def _check_node(n, path, doc, rep, parent, src_ancestor):
     for g in n.get("glyphs", []):
         if g.get("src") is not None and not _is_range(g["src"], length):
             rep.err(path, f"bad glyph src {g}")
+    mac = n.get("macro")
+    if mac is not None:
+        # outermost node of an expanded macro call
+        if not (isinstance(mac, dict) and isinstance(mac.get("name"), str)
+                and mac["name"].startswith("\\") and _is_range(mac.get("call"), length)
+                and isinstance(mac.get("args"), list)):
+            rep.err(path, f"bad macro {mac}")
+        else:
+            call = mac["call"]
+            if doc["latex"][call[0]:call[0] + len(mac["name"])] != mac["name"]:
+                rep.err(path, f"macro {mac['name']} is not at {call}")
+            prev_end = call[0]
+            for a in mac["args"]:
+                r = a.get("src") if isinstance(a, dict) else None
+                if not _is_range(r, length) or r[0] < prev_end or r[1] >= call[1] + 1:
+                    rep.err(path, f"bad macro argument {a} in call {call}")
+                    break
+                if a.get("delim") not in ("{", "[", "("):
+                    rep.err(path, f"bad macro argument delimiter {a}")
+                    break
+                prev_end = r[1]
+            if src is not None and src != call:
+                rep.err(path, f"macro node src {src} != call {call}")
 
     if src is not None and src_ancestor is not None:
         a = src_ancestor

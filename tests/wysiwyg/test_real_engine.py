@@ -206,3 +206,46 @@ def test_real_matrix_backspace_reaches_every_cell_and_removes_environment(real_p
 def test_real_empty_matrix_cells_all_get_placeholders(real_provider):
     m = EditorModel(real_provider, r"\begin{pmatrix}&\\&\end{pmatrix}")
     assert len(m.placeholders()) == 4
+
+
+# ---- macros that used to give the editor wrong or no source information ----
+
+@pytest.mark.parametrize("latex", [
+    r"\boxed{xy}", r"\boxed{\frac{a}{b}}", r"\ce{H2O}", r"\ce{SO4^2-}", r"\pu{5 kg}",
+    r"\abs{xy}", r"\qty(xy)", r"\qty[x+y]", r"\norm{v}", r"\comm{A}{B}", r"\ev{A}{\psi}",
+    r"\mel{a}{A}{b}", r"\dv{f}{x}", r"\dv[2]{f}{x}", r"\pmqty{a&b\\c&d}",
+    r"\mqty(a&b\\c&d)", r"\ketbra{a}", r"\braket{a}{b}", r"\boxed{\ket{x}}",
+])
+def test_real_macro_structure_is_navigable(real_provider, latex):
+    m = EditorModel(real_provider, latex)
+    assert m.error is None and m.has_layout
+    offsets = [p.offset for p in m.structure.positions]
+    assert 0 in offsets and len(latex) in offsets
+    m = make_model(real_provider, latex, 0)
+    for _ in range(len(latex) * 2 + 4):
+        before = m.caret
+        m.move(1)
+        if m.caret == before:
+            break
+    assert m.caret == len(latex)
+
+
+def test_real_boxed_has_a_body_slot_around_its_argument(real_provider):
+    m = EditorModel(real_provider, r"\boxed{xy}")
+    body = [s for s in m.structure.slots if s.role == "body"]
+    assert [s.content for s in body] == [(7, 9)]
+
+
+def test_real_chemistry_has_caret_stops_between_characters(real_provider):
+    m = EditorModel(real_provider, r"\ce{H2O}")
+    offsets = {p.offset for p in m.structure.positions}
+    assert {4, 5, 6, 7} <= offsets
+
+
+def test_real_physics_delimiters_expose_their_content(real_provider):
+    for latex, inner in ((r"\abs{xy}", (5, 7)), (r"\qty(xy)", (5, 7))):
+        m = EditorModel(real_provider, latex)
+        assert [s.content for s in m.structure.slots if s.role == "inner"] == [inner], latex
+    m = EditorModel(real_provider, r"\dv{f}{x}")
+    roles = {s.role: s.content for s in m.structure.slots}
+    assert roles["numerator"] == (4, 5) and roles["denominator"] == (7, 8)

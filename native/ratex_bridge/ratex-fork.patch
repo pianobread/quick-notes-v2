@@ -1,6 +1,6 @@
 diff -ruN a/ratex-layout/src/engine.rs b/ratex-layout/src/engine.rs
---- a/ratex-layout/src/engine.rs	2026-10-12 02:01:00.638453236 +0300
-+++ b/ratex-layout/src/engine.rs	2026-10-12 02:01:00.656151940 +0300
+--- a/ratex-layout/src/engine.rs	2026-11-04 03:56:43.146663156 +0300
++++ b/ratex-layout/src/engine.rs	2026-11-04 04:02:24.542641070 +0300
 @@ -10,7 +10,8 @@
  
  use crate::hbox::make_hbox;
@@ -801,8 +801,8 @@ diff -ruN a/ratex-layout/src/engine.rs b/ratex-layout/src/engine.rs
  
          let result = layout_op_limits_inner(&base, Some(&script), None, 0.0, 0.0, true, &options);
 diff -ruN a/ratex-layout/src/hbox.rs b/ratex-layout/src/hbox.rs
---- a/ratex-layout/src/hbox.rs	2026-10-12 02:01:00.638731807 +0300
-+++ b/ratex-layout/src/hbox.rs	2026-10-12 02:01:00.657260233 +0300
+--- a/ratex-layout/src/hbox.rs	2026-11-04 03:56:43.147357998 +0300
++++ b/ratex-layout/src/hbox.rs	2026-11-04 04:02:24.542728076 +0300
 @@ -1,4 +1,4 @@
 -use crate::layout_box::{BoxContent, LayoutBox};
 +use crate::layout_box::{BoxContent, BoxMeta, LayoutBox};
@@ -842,8 +842,8 @@ diff -ruN a/ratex-layout/src/hbox.rs b/ratex-layout/src/hbox.rs
          let hbox = make_hbox(vec![a, b]);
          assert!((hbox.width - 1.1).abs() < 1e-10);
 diff -ruN a/ratex-layout/src/layout_box.rs b/ratex-layout/src/layout_box.rs
---- a/ratex-layout/src/layout_box.rs	2026-10-12 02:01:00.638987650 +0300
-+++ b/ratex-layout/src/layout_box.rs	2026-10-12 02:01:00.656767333 +0300
+--- a/ratex-layout/src/layout_box.rs	2026-11-04 03:56:43.147650560 +0300
++++ b/ratex-layout/src/layout_box.rs	2026-11-04 04:02:24.542738776 +0300
 @@ -16,6 +16,36 @@
      pub depth: f64,
      pub content: BoxContent,
@@ -916,7 +916,7 @@ diff -ruN a/ratex-layout/src/layout_box.rs b/ratex-layout/src/layout_box.rs
  
 diff -ruN a/ratex-layout/src/layout_tree.rs b/ratex-layout/src/layout_tree.rs
 --- a/ratex-layout/src/layout_tree.rs	1970-01-01 03:00:00.000000000 +0300
-+++ b/ratex-layout/src/layout_tree.rs	2026-10-12 02:01:00.657815639 +0300
++++ b/ratex-layout/src/layout_tree.rs	2026-11-04 04:02:24.542754176 +0300
 @@ -0,0 +1,232 @@
 +//! Fork addition: a semantic, positioned view of a [`LayoutBox`] tree.
 +//!
@@ -1151,8 +1151,8 @@ diff -ruN a/ratex-layout/src/layout_tree.rs b/ratex-layout/src/layout_tree.rs
 +    Some(node)
 +}
 diff -ruN a/ratex-layout/src/lib.rs b/ratex-layout/src/lib.rs
---- a/ratex-layout/src/lib.rs	2026-10-12 02:01:00.639178465 +0300
-+++ b/ratex-layout/src/lib.rs	2026-10-12 02:01:00.657150519 +0300
+--- a/ratex-layout/src/lib.rs	2026-11-04 03:56:43.147807814 +0300
++++ b/ratex-layout/src/lib.rs	2026-11-04 04:02:24.542767011 +0300
 @@ -2,6 +2,7 @@
  pub mod hbox;
  pub mod katex_svg;
@@ -1168,8 +1168,8 @@ diff -ruN a/ratex-layout/src/lib.rs b/ratex-layout/src/lib.rs
 -pub use to_display::to_display_list;
 +pub use to_display::{to_display_list, to_display_list_with_placements, PlacedDisplayList, Placement};
 diff -ruN a/ratex-layout/src/stacked_delim.rs b/ratex-layout/src/stacked_delim.rs
---- a/ratex-layout/src/stacked_delim.rs	2026-10-12 02:01:00.639356803 +0300
-+++ b/ratex-layout/src/stacked_delim.rs	2026-10-12 02:01:00.656395908 +0300
+--- a/ratex-layout/src/stacked_delim.rs	2026-11-04 03:56:43.147940228 +0300
++++ b/ratex-layout/src/stacked_delim.rs	2026-11-04 04:02:24.542805204 +0300
 @@ -5,7 +5,7 @@
  use ratex_types::path_command::PathCommand;
  
@@ -1212,8 +1212,8 @@ diff -ruN a/ratex-layout/src/stacked_delim.rs b/ratex-layout/src/stacked_delim.r
      Some(axis_center_stacked_vbox(inner, options))
  }
 diff -ruN a/ratex-layout/src/to_display.rs b/ratex-layout/src/to_display.rs
---- a/ratex-layout/src/to_display.rs	2026-10-12 02:01:00.639547769 +0300
-+++ b/ratex-layout/src/to_display.rs	2026-10-12 02:01:00.656992655 +0300
+--- a/ratex-layout/src/to_display.rs	2026-11-04 03:56:43.148177070 +0300
++++ b/ratex-layout/src/to_display.rs	2026-11-04 04:02:24.542822293 +0300
 @@ -17,18 +17,75 @@
  /// - The origin (0, 0) is at the top-left of the bounding box
  /// - The baseline is at y = height
@@ -1368,8 +1368,8 @@ diff -ruN a/ratex-layout/src/to_display.rs b/ratex-layout/src/to_display.rs
          match &lbox.content {
              BoxContent::HBox(children) => {
 diff -ruN a/ratex-layout/src/vbox.rs b/ratex-layout/src/vbox.rs
---- a/ratex-layout/src/vbox.rs	2026-10-12 02:01:00.639653207 +0300
-+++ b/ratex-layout/src/vbox.rs	2026-10-12 02:01:00.656590210 +0300
+--- a/ratex-layout/src/vbox.rs	2026-11-04 03:56:43.148261065 +0300
++++ b/ratex-layout/src/vbox.rs	2026-11-04 04:02:24.542876726 +0300
 @@ -1,4 +1,4 @@
 -use crate::layout_box::{BoxContent, LayoutBox, VBoxChild, VBoxChildKind};
 +use crate::layout_box::{BoxContent, BoxMeta, LayoutBox, VBoxChild, VBoxChildKind};
@@ -1393,9 +1393,9 @@ diff -ruN a/ratex-layout/src/vbox.rs b/ratex-layout/src/vbox.rs
      }
  
 diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
---- a/ratex-parser/src/environments.rs	2026-10-12 02:01:00.629822983 +0300
-+++ b/ratex-parser/src/environments.rs	2026-10-12 02:01:00.644177225 +0300
-@@ -229,9 +229,16 @@
+--- a/ratex-parser/src/environments.rs	2026-11-04 03:56:43.138724415 +0300
++++ b/ratex-parser/src/environments.rs	2026-11-04 04:02:24.542256979 +0300
+@@ -229,9 +229,24 @@
  
      hlines_before_row.push(get_hlines(parser)?);
  
@@ -1404,15 +1404,23 @@ diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
 +    let mut array_end: usize;
      loop {
          let break_token = if config.single_row { "\\end" } else { "\\\\" };
-+        let cell_start = parser.last_end;
++        let cell_start0 = parser.last_end;
          let cell_body = parser.parse_expression(false, Some(break_token))?;
-+        let cell_end = parser.fetch()?.loc.start.max(cell_start);
++        let terminator = parser.fetch()?.loc.start;
++        let mut cell_start = cell_start0;
++        let mut cell_end = terminator.max(cell_start0);
++        // Inside a macro body the delimiters carry the call's range; keep the
++        // cell around what it really contains.
++        if let Some((lo, hi)) = crate::parser::nodes_hull(&cell_body) {
++            cell_start = cell_start0.min(lo);
++            cell_end = terminator.max(hi).max(cell_start);
++        }
 +        array_start.get_or_insert(cell_start);
 +        array_end = cell_end;
          parser.gullet.end_group();
          parser.gullet.begin_group();
  
-@@ -239,15 +246,18 @@
+@@ -239,15 +254,18 @@
              mode: parser.mode,
              body: cell_body,
              semisimple: None,
@@ -1433,7 +1441,7 @@ diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
              };
          }
  
-@@ -404,7 +414,10 @@
+@@ -404,7 +422,10 @@
          tags,
          leqno: config.leqno,
          is_cd: None,
@@ -1445,7 +1453,7 @@ diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
      })
  }
  
-@@ -551,6 +564,7 @@
+@@ -551,6 +572,7 @@
          match delimiters {
              Some((left, right)) => Ok(ParseNode::LeftRight {
                  mode: ctx.mode,
@@ -1453,7 +1461,7 @@ diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
                  body: vec![res],
                  left: left.to_string(),
                  right: right.to_string(),
-@@ -611,12 +625,14 @@
+@@ -611,12 +633,14 @@
              ("\\{", ".")
          };
  
@@ -1469,26 +1477,33 @@ diff -ruN a/ratex-parser/src/environments.rs b/ratex-parser/src/environments.rs
          })
      }
 diff -ruN a/ratex-parser/src/functions/left_right.rs b/ratex-parser/src/functions/left_right.rs
---- a/ratex-parser/src/functions/left_right.rs	2026-10-12 02:01:00.632513841 +0300
-+++ b/ratex-parser/src/functions/left_right.rs	2026-10-12 02:01:00.647246808 +0300
+--- a/ratex-parser/src/functions/left_right.rs	2026-11-04 03:56:43.140729811 +0300
++++ b/ratex-parser/src/functions/left_right.rs	2026-11-04 04:02:24.542008499 +0300
 @@ -58,6 +58,8 @@
  ) -> ParseResult<ParseNode> {
      let delim = get_delim_text(&args[0])?;
  
 +    // Fork addition: remember where the content after `\left<delim>` starts.
-+    let inner_start = ctx.parser.last_end;
++    let mut inner_start = ctx.parser.last_end;
      ctx.parser.leftright_depth += 1;
      let body = ctx.parser.parse_expression(false, None);
      ctx.parser.leftright_depth -= 1;
-@@ -65,6 +67,7 @@
+@@ -65,6 +67,14 @@
  
      // Expect \right, but don't consume it yet
      ctx.parser.expect("\\right", false)?;
-+    let inner_end = ctx.parser.fetch()?.loc.start;
++    let mut inner_end = ctx.parser.fetch()?.loc.start;
++    // Inside a macro body `\\left..\\right` carry the call's range; keep the
++    // inner range around what it really contains.
++    if let Some((lo, hi)) = crate::parser::nodes_hull(&body) {
++        let end0 = inner_end;
++        inner_start = inner_start.min(lo);
++        inner_end = end0.max(hi).max(inner_start);
++    }
      // Parse \right as a function, which returns a leftright-right node
      let right_node = ctx.parser.parse_function(None, None)?;
  
-@@ -81,6 +84,10 @@
+@@ -81,6 +91,10 @@
          left: delim,
          right,
          right_color,
@@ -1500,29 +1515,414 @@ diff -ruN a/ratex-parser/src/functions/left_right.rs b/ratex-parser/src/function
      })
  }
 diff -ruN a/ratex-parser/src/lib.rs b/ratex-parser/src/lib.rs
---- a/ratex-parser/src/lib.rs	2026-10-12 02:01:00.635123752 +0300
-+++ b/ratex-parser/src/lib.rs	2026-10-12 02:01:00.652406135 +0300
-@@ -13,4 +13,4 @@
+--- a/ratex-parser/src/lib.rs	2026-11-04 03:56:43.142795486 +0300
++++ b/ratex-parser/src/lib.rs	2026-11-04 04:02:24.542282990 +0300
+@@ -13,4 +13,5 @@
  
  pub use error::{ParseError, ParseResult};
  pub use parse_node::{Mode, ParseNode};
 -pub use parser::{parse, Parser};
-+pub use parser::{parse, parse_with_offset, Parser};
++pub use macro_expander::MacroCall;
++pub use parser::{parse, parse_with_macro_calls, parse_with_offset, Parser};
+diff -ruN a/ratex-parser/src/macro_expander/physics.rs b/ratex-parser/src/macro_expander/physics.rs
+--- a/ratex-parser/src/macro_expander/physics.rs	1970-01-01 03:00:00.000000000 +0300
++++ b/ratex-parser/src/macro_expander/physics.rs	2026-11-04 04:02:24.542495177 +0300
+@@ -0,0 +1,353 @@
++//! Fork addition: the most used macros of the LaTeX `physics` package
++//! (`\qty`, `\abs`, `\norm`, `\comm`, `\ev`, `\mel`, `\dv`, `\pdv`, `\dd`, `\grad`,
++//! `\mqty` ...), which RaTeX does not define.
++//!
++//! They are ordinary macros: the body is lexed from a template and the user's
++//! arguments are substituted as tokens, so every argument keeps its real source
++//! range and everything else is stamped with the call (see `expand_once`).
++//! A macro never overrides one RaTeX / KaTeX already defines (`\div` stays the
++//! division sign, `\ket` / `\bra` are unchanged); `\braket` is the exception, it
++//! understands both the KaTeX form `\braket{a|b}` and the physics form
++//! `\braket{a}{b}`.
++
++use super::*;
++
++/// Read one mandatory argument (`{...}` or a single token).
++fn mandatory(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let arg = me.consume_arg(None)?;
++    me.note_arg(&arg);
++    Ok(arg.tokens)
++}
++
++/// `[...]` if the next token opens one. The order `n` of `\\dv[n]` is printed
++/// in several places (numerator and denominator), so its tokens are stamped
++/// with the call instead of their own range: the editor then never sees two
++/// boxes claiming the same characters.
++fn optional_bracket(me: &mut MacroExpander) -> ParseResult<Option<Vec<Token>>> {
++    let site = CALL_SITE.with(|c| c.get());
++    me.consume_spaces();
++    if me.future().text != "[" {
++        return Ok(None);
++    }
++    me.pop_token();
++    let arg = me.consume_arg(Some(&["]"]))?;
++    me.note_arg(&arg);
++    let mut tokens = arg.tokens;
++    if let Some((start, end)) = site {
++        for t in tokens.iter_mut() {
++            t.loc = SourceLocation { start, end };
++        }
++    }
++    Ok(Some(tokens))
++}
++
++fn next_is_group(me: &mut MacroExpander) -> bool {
++    me.consume_spaces();
++    me.future().text == "{"
++}
++
++/// The argument of a macro written with its own delimiters, `\qty(...)`:
++/// the opening token is still on the stack.
++fn delimited(me: &mut MacroExpander, close: &str) -> ParseResult<Vec<Token>> {
++    me.pop_token();
++    let arg = me.consume_arg(Some(&[close]))?;
++    me.note_arg(&arg);
++    Ok(arg.tokens)
++}
++
++/// A copy of `tokens` stamped with the call instead of their own range, for the
++/// second place an argument is printed (`\\ev{A}{\\psi}` shows `\\psi` twice): only
++/// one box may claim the argument's characters.
++fn opaque(tokens: &[Token]) -> Vec<Token> {
++    let mut out = tokens.to_vec();
++    if let Some((start, end)) = CALL_SITE.with(|c| c.get()) {
++        for t in out.iter_mut() {
++            t.loc = SourceLocation { start, end };
++        }
++    }
++    out
++}
++
++fn template(me: &MacroExpander, tpl: &str, args: &[Vec<Token>]) -> Vec<Token> {
++    me.substitute_args(lex_string_to_stack_tokens(tpl), args)
++}
++
++/// Is there a `|` outside braces? (`args` are in stack order.)
++fn has_top_level_pipe(tokens: &[Token]) -> bool {
++    let mut depth = 0i32;
++    for t in tokens.iter().rev() {
++        match t.text.as_str() {
++            "{" => depth += 1,
++            "}" => depth -= 1,
++            "|" if depth == 0 => return true,
++            _ => {}
++        }
++    }
++    false
++}
++
++// ── delimiters ──────────────────────────────────────────────────────────
++
++fn qty(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    me.consume_spaces();
++    let (tpl, close) = match me.future().text.as_str() {
++        "(" => (r"\left({#1}\right)", Some(")")),
++        "[" => (r"\left[{#1}\right]", Some("]")),
++        "|" => (r"\left|{#1}\right|", Some("|")),
++        "{" => (r"\left\{{#1}\right\}", None),
++        _ => return Err(ParseError::msg("\\qty needs a delimiter: (..), [..], |..| or {..}")),
++    };
++    let arg = match close {
++        Some(c) => delimited(me, c)?,
++        None => mandatory(me)?,
++    };
++    Ok(template(me, tpl, &[arg]))
++}
++
++// ── bra-ket ─────────────────────────────────────────────────────────────
++
++fn braket(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let a = mandatory(me)?;
++    if next_is_group(me) {
++        let b = mandatory(me)?;
++        return Ok(template(me, r"\left\langle{#1}\middle|{#2}\right\rangle", &[a, b]));
++    }
++    if has_top_level_pipe(&a) {
++        // KaTeX form: \braket{a|b}
++        return Ok(template(me, r"\mathinner{\langle{#1}\rangle}", &[a]));
++    }
++    // physics, one argument: <a|a>
++    let a2 = opaque(&a);
++    Ok(template(me, r"\left\langle{#1}\middle|{#2}\right\rangle", &[a, a2]))
++}
++
++fn ketbra(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let a = mandatory(me)?;
++    let b = if next_is_group(me) { mandatory(me)? } else { opaque(&a) };
++    Ok(template(me, r"\mathinner{|{#1}\rangle\langle{#2}|}", &[a, b]))
++}
++
++fn expval(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    me.consume_spaces();
++    let a = if me.future().text == "(" { delimited(me, ")")? } else { mandatory(me)? };
++    if next_is_group(me) {
++        let psi = mandatory(me)?;
++        let psi2 = opaque(&psi);
++        return Ok(template(
++            me,
++            r"\left\langle{#2}\middle|{#1}\middle|{#3}\right\rangle",
++            &[a, psi, psi2],
++        ));
++    }
++    Ok(template(me, r"\left\langle{#1}\right\rangle", &[a]))
++}
++
++fn mel(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let a = mandatory(me)?;
++    let b = mandatory(me)?;
++    let c = mandatory(me)?;
++    Ok(template(me, r"\left\langle{#1}\middle|{#2}\middle|{#3}\right\rangle", &[a, b, c]))
++}
++
++fn vev(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let a = mandatory(me)?;
++    Ok(template(me, r"\left\langle0\middle|{#1}\middle|0\right\rangle", &[a]))
++}
++
++// ── differentials ───────────────────────────────────────────────────────
++
++/// `\dd x`, `\dd{x}`, `\dd[3]{x}`
++fn dd(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let n = optional_bracket(me)?;
++    let x = if next_is_group(me) { Some(mandatory(me)?) } else { None };
++    Ok(match (n, x) {
++        (Some(n), Some(x)) => template(me, r"\mathrm{d}^{#1}{#2}", &[n, x]),
++        (Some(n), None) => template(me, r"\mathrm{d}^{#1}", &[n]),
++        (None, Some(x)) => template(me, r"\mathrm{d}{#1}", &[x]),
++        (None, None) => template(me, r"\mathrm{d}", &[]),
++    })
++}
++
++/// `\dv{f}{x}`, `\dv[n]{f}{x}`, `\dv{x}`
++fn dv(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let n = optional_bracket(me)?;
++    let a = mandatory(me)?;
++    let b = if next_is_group(me) { Some(mandatory(me)?) } else { None };
++    Ok(match (n, b) {
++        (None, Some(b)) => template(me, r"\frac{\mathrm{d}{#1}}{\mathrm{d}{#2}}", &[a, b]),
++        (Some(n), Some(b)) => template(me, r"\frac{\mathrm{d}^{#1}{#2}}{\mathrm{d}{#3}^{#1}}", &[n, a, b]),
++        (None, None) => template(me, r"\frac{\mathrm{d}}{\mathrm{d}{#1}}", &[a]),
++        (Some(n), None) => template(me, r"\frac{\mathrm{d}^{#1}}{\mathrm{d}{#2}^{#1}}", &[n, a]),
++    })
++}
++
++/// `\pdv{f}{x}`, `\pdv[n]{f}{x}`, `\pdv{f}{x}{y}`, `\pdv{x}`
++fn pdv(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let n = optional_bracket(me)?;
++    let a = mandatory(me)?;
++    let b = if next_is_group(me) { Some(mandatory(me)?) } else { None };
++    let c = if b.is_some() && n.is_none() && next_is_group(me) { Some(mandatory(me)?) } else { None };
++    Ok(match (n, b, c) {
++        (None, Some(b), Some(c)) => template(
++            me,
++            r"\frac{\partial^2 {#1}}{\partial {#2}\partial {#3}}",
++            &[a, b, c],
++        ),
++        (None, Some(b), None) => template(me, r"\frac{\partial {#1}}{\partial {#2}}", &[a, b]),
++        (Some(n), Some(b), _) => {
++            template(me, r"\frac{\partial^{#1} {#2}}{\partial {#3}^{#1}}", &[n, a, b])
++        }
++        (None, None, _) => template(me, r"\frac{\partial}{\partial {#1}}", &[a]),
++        (Some(n), None, _) => template(me, r"\frac{\partial^{#1}}{\partial {#2}^{#1}}", &[n, a]),
++    })
++}
++
++// ── vector calculus ─────────────────────────────────────────────────────
++
++fn nabla_like(me: &mut MacroExpander, head: &str) -> ParseResult<Vec<Token>> {
++    me.consume_spaces();
++    if me.future().text == "(" {
++        let a = delimited(me, ")")?;
++        let tpl = format!(r"{head}\left({{#1}}\right)");
++        return Ok(template(me, &tpl, &[a]));
++    }
++    Ok(template(me, head, &[]))
++}
++
++fn grad(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    nabla_like(me, r"\nabla")
++}
++fn curl(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    nabla_like(me, r"\nabla\times")
++}
++fn divergence(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    nabla_like(me, r"\nabla\cdot")
++}
++fn laplacian(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    nabla_like(me, r"\nabla^2")
++}
++
++// ── matrices ────────────────────────────────────────────────────────────
++
++/// `\mqty(a & b \\ c & d)`: the opening delimiter picks the brackets.
++fn mqty(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    me.consume_spaces();
++    let (env, close) = match me.future().text.as_str() {
++        "(" => ("pmatrix", Some(")")),
++        "[" => ("bmatrix", Some("]")),
++        "|" => ("vmatrix", Some("|")),
++        _ => ("matrix", None),
++    };
++    let arg = match close {
++        Some(c) => delimited(me, c)?,
++        None => mandatory(me)?,
++    };
++    let tpl = format!(r"\begin{{{env}}}#1\end{{{env}}}");
++    Ok(template(me, &tpl, &[arg]))
++}
++
++/// `\imat{n}`: the n x n identity (rows only, use it inside `\mqty`).
++fn imat(me: &mut MacroExpander) -> ParseResult<Vec<Token>> {
++    let arg = mandatory(me)?;
++    let text: String = arg.iter().rev().map(|t| t.text.as_str()).collect();
++    let n: usize = text.trim().parse().map_err(|_| ParseError::msg("\\imat needs a number"))?;
++    if n == 0 || n > 16 {
++        return Err(ParseError::msg("\\imat: size must be 1..16"));
++    }
++    let rows: Vec<String> = (0..n)
++        .map(|r| (0..n).map(|c| if r == c { "1" } else { "0" }).collect::<Vec<_>>().join("&"))
++        .collect();
++    Ok(template(me, &rows.join(r"\\"), &[]))
++}
++
++impl MacroExpander<'_> {
++    /// Register the physics macros that RaTeX does not already define.
++    pub(super) fn load_physics_macros(&mut self) {
++        let text: &[(&str, &str)] = &[
++            // delimiters
++            ("\\abs", r"\left|{#1}\right|"),
++            ("\\norm", r"\left\|{#1}\right\|"),
++            ("\\pqty", r"\left({#1}\right)"),
++            ("\\bqty", r"\left[{#1}\right]"),
++            ("\\Bqty", r"\left\{{#1}\right\}"),
++            ("\\vqty", r"\left|{#1}\right|"),
++            ("\\eval", r"\left.{#1}\right|"),
++            ("\\order", r"\mathcal{O}\left({#1}\right)"),
++            // brackets of two operators
++            ("\\comm", r"\left[{#1},{#2}\right]"),
++            ("\\commutator", r"\left[{#1},{#2}\right]"),
++            ("\\acomm", r"\left\{{#1},{#2}\right\}"),
++            ("\\anticommutator", r"\left\{{#1},{#2}\right\}"),
++            ("\\pb", r"\left\{{#1},{#2}\right\}"),
++            ("\\poissonbracket", r"\left\{{#1},{#2}\right\}"),
++            // vectors
++            ("\\vb", r"\mathbf{#1}"),
++            ("\\va", r"\vec{\mathbf{#1}}"),
++            ("\\vu", r"\hat{\mathbf{#1}}"),
++            ("\\vdot", r"\cdot"),
++            ("\\dotproduct", r"\cdot"),
++            ("\\cross", r"\times"),
++            ("\\cp", r"\times"),
++            ("\\gradient", r"\nabla"),
++            // fixed-delimiter matrices
++            ("\\pmqty", r"\begin{pmatrix}#1\end{pmatrix}"),
++            ("\\bmqty", r"\begin{bmatrix}#1\end{bmatrix}"),
++            ("\\vmqty", r"\begin{vmatrix}#1\end{vmatrix}"),
++            ("\\Bmqty", r"\begin{Bmatrix}#1\end{Bmatrix}"),
++            ("\\Vmqty", r"\begin{Vmatrix}#1\end{Vmatrix}"),
++            ("\\smqty", r"\begin{smallmatrix}#1\end{smallmatrix}"),
++            // operators and words
++            ("\\Tr", r"\operatorname{Tr}"),
++            ("\\tr", r"\operatorname{tr}"),
++            ("\\trace", r"\operatorname{tr}"),
++            ("\\rank", r"\operatorname{rank}"),
++            ("\\erf", r"\operatorname{erf}"),
++            ("\\Res", r"\operatorname{Res}"),
++            ("\\diag", r"\operatorname{diag}"),
++            ("\\hermit", r"^{\dagger}"),
++            ("\\transp", r"^{\mathsf{T}}"),
++            ("\\qq", r"\quad\text{#1}\quad"),
++            ("\\qcc", r"\quad\text{c.c.}\quad"),
++            ("\\qand", r"\quad\text{and}\quad"),
++            ("\\qor", r"\quad\text{or}\quad"),
++            ("\\qif", r"\quad\text{if}\quad"),
++            ("\\qthen", r"\quad\text{then}\quad"),
++            ("\\qelse", r"\quad\text{else}\quad"),
++            ("\\qotherwise", r"\quad\text{otherwise}\quad"),
++            ("\\qfor", r"\quad\text{for}\quad"),
++        ];
++        for &(name, body) in text {
++            if !self.is_defined(name) {
++                self.macros.set(name.to_string(), MacroDefinition::Text(body.to_string()));
++            }
++        }
++        let handlers: &[(&str, FnMacroHandler)] = &[
++            ("\\qty", qty),
++            ("\\ketbra", ketbra),
++            ("\\outerproduct", ketbra),
++            ("\\expval", expval),
++            ("\\ev", expval),
++            ("\\mel", mel),
++            ("\\matrixel", mel),
++            ("\\matrixelement", mel),
++            ("\\vev", vev),
++            ("\\dd", dd),
++            ("\\dv", dv),
++            ("\\pdv", pdv),
++            ("\\grad", grad),
++            ("\\curl", curl),
++            ("\\divergence", divergence),
++            ("\\laplacian", laplacian),
++            ("\\mqty", mqty),
++            ("\\imat", imat),
++            ("\\innerproduct", braket),
++        ];
++        for &(name, h) in handlers {
++            if !self.is_defined(name) {
++                self.macros.set(name.to_string(), MacroDefinition::Function(h));
++            }
++        }
++        // \braket: KaTeX's \braket{a|b} and physics' \braket{a}{b} / \braket{a}.
++        self.macros.set("\\braket".to_string(), MacroDefinition::Function(braket));
++    }
++}
 diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander.rs
---- a/ratex-parser/src/macro_expander.rs	2026-10-12 02:01:00.635217088 +0300
-+++ b/ratex-parser/src/macro_expander.rs	2026-10-12 02:01:00.652516075 +0300
-@@ -62,6 +62,10 @@
+--- a/ratex-parser/src/macro_expander.rs	2026-11-04 03:56:43.142915982 +0300
++++ b/ratex-parser/src/macro_expander.rs	2026-11-04 04:02:24.542295475 +0300
+@@ -8,6 +8,8 @@
+ use crate::parse_node::Mode;
+ use crate::stack_safety::{DepthBudget, MAX_INPUT_DEPTH};
+ 
++mod physics;
++
+ /// Commands that act like macros but aren't defined as a macro, function, or symbol.
+ /// Used in `is_defined`.
+ pub static IMPLICIT_COMMANDS: &[&str] = &["^", "_", "\\limits", "\\nolimits"];
+@@ -62,6 +64,28 @@
      max_expand: usize,
      depth_budget: DepthBudget,
      expand_tokens_depth: usize,
-+    /// Fork addition: largest end offset of any macro argument consumed so
-+    /// far (`consume_arg` strips the argument's braces, so the closing `}`
-+    /// would otherwise never count as "consumed" for source ranges).
++    /// Fork addition: largest end offset of the macro arguments consumed by
++    /// the expansion that is running right now (reset for every call, so an
++    /// outer call's arguments never stretch an inner call's range).
 +    pub consumed_arg_end: usize,
++    /// Fork addition: `consume_arg` strips an argument's braces, so the
++    /// closing `}` would never count as "consumed" for source ranges. Maps
++    /// "end offset of the last token inside a stripped argument" to "end
++    /// offset of its closing brace"; the parser widens `last_end` with it
++    /// when that very token is consumed (and not for any later token).
++    pub arg_closers: std::collections::HashMap<(usize, usize), usize>,
++    /// Fork addition: every macro call expanded so far, in expansion order.
++    pub macro_calls: Vec<MacroCall>,
++}
++
++/// Fork addition: one expanded macro call, in parser byte offsets (relative to
++/// the stripped input, like every `loc`). `end` covers the consumed arguments.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct MacroCall {
++    pub name: String,
++    pub start: usize,
++    pub name_end: usize,
++    pub end: usize,
  }
  
  /// Scoped macro namespace supporting group nesting.
-@@ -124,6 +128,14 @@
+@@ -124,6 +148,14 @@
      }
  }
  
@@ -1537,7 +1937,7 @@ diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander
  /// Tokenize a macro expansion string into stack order (same as [`MacroDefinition::Text`] bodies).
  fn lex_string_to_stack_tokens(text: &str) -> Vec<Token> {
      let mut body_lexer = Lexer::new(text);
-@@ -135,6 +147,11 @@
+@@ -135,6 +167,11 @@
          }
          tokens.push(tok);
      }
@@ -1549,45 +1949,67 @@ diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander
      tokens.reverse();
      tokens
  }
-@@ -245,6 +262,7 @@
+@@ -245,6 +282,9 @@
              max_expand: 1000,
              depth_budget,
              expand_tokens_depth: 0,
 +            consumed_arg_end: 0,
++            arg_closers: std::collections::HashMap::new(),
++            macro_calls: Vec::new(),
          };
          me.load_builtins();
          me
-@@ -1165,7 +1183,18 @@
+@@ -615,6 +655,7 @@
+         }
+ 
+         self.load_function_macros();
++        self.load_physics_macros();
+     }
+ 
+     fn load_function_macros(&mut self) {
+@@ -1165,7 +1206,21 @@
          // Check for function-based macro first — always expandable
          if let Some(MacroDefinition::Function(handler)) = self.macros.get(name).cloned() {
              self.count_expansion(1)?;
 -            let tokens = handler(self)?;
 +            let prev_site = CALL_SITE.with(|c| c.replace(Some((top_token.loc.start, top_token.loc.end))));
++            let prev_args_end = std::mem::replace(&mut self.consumed_arg_end, 0);
 +            let tokens = handler(self);
++            let my_args_end = std::mem::replace(&mut self.consumed_arg_end, prev_args_end);
 +            CALL_SITE.with(|c| c.set(prev_site));
 +            let mut tokens = tokens?;
 +            // Widen the call-site stamp to cover the arguments the handler consumed.
 +            let call = (top_token.loc.start, top_token.loc.end);
-+            let wide_end = self.consumed_arg_end.max(call.1);
++            let wide_end = my_args_end.max(call.1);
 +            for t in tokens.iter_mut() {
 +                if (t.loc.start, t.loc.end) == call {
 +                    t.loc.end = wide_end;
 +                }
 +            }
++            self.record_macro_call(name, &top_token, wide_end);
              self.stack.extend(tokens);
              return Ok(true);
          }
-@@ -1189,8 +1218,25 @@
+@@ -1189,16 +1244,56 @@
              Some(exp) => {
                  self.count_expansion(1)?;
                  let mut tokens = exp.tokens;
 -                if exp.num_args > 0 {
 -                    let args = self.consume_args(exp.num_args)?;
++                let prev_args_end = std::mem::replace(&mut self.consumed_arg_end, 0);
 +                let args = if exp.num_args > 0 {
-+                    Some(self.consume_args(exp.num_args)?)
++                    let r = self.consume_args(exp.num_args);
++                    match r {
++                        Ok(a) => Some(a),
++                        Err(e) => {
++                            self.consumed_arg_end = prev_args_end;
++                            return Err(e);
++                        }
++                    }
 +                } else {
 +                    None
 +                };
++                let my_args_end = std::mem::replace(&mut self.consumed_arg_end, prev_args_end);
 +                // Fork addition: tokens that come from a macro *body* carry
 +                // offsets into the macro definition, not into the user's
 +                // source. Re-stamp them with the call site (name plus the
@@ -1596,7 +2018,7 @@ diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander
 +                // locations.
 +                let call_loc = SourceLocation {
 +                    start: top_token.loc.start,
-+                    end: top_token.loc.end.max(self.consumed_arg_end),
++                    end: top_token.loc.end.max(my_args_end),
 +                };
 +                for t in tokens.iter_mut() {
 +                    t.loc = call_loc.clone();
@@ -1604,20 +2026,61 @@ diff -ruN a/ratex-parser/src/macro_expander.rs b/ratex-parser/src/macro_expander
 +                if let Some(args) = args {
                      tokens = self.substitute_args(tokens, &args);
                  }
++                self.record_macro_call(name, &top_token, call_loc.end);
                  self.stack.extend(tokens);
-@@ -1369,6 +1415,9 @@
+                 Ok(true)
+             }
+         }
+     }
+ 
++    /// Fork addition: remember a macro call (only real name tokens; tokens
++    /// that came out of another macro's body carry the outer call's range).
++    fn record_macro_call(&mut self, name: &str, top: &Token, end: usize) {
++        if top.loc.end > top.loc.start && top.loc.end - top.loc.start == name.len() {
++            self.macro_calls.push(MacroCall {
++                name: name.to_string(),
++                start: top.loc.start,
++                name_end: top.loc.end,
++                end: end.max(top.loc.end),
++            });
++        }
++    }
++
+     fn substitute_args(&self, mut tokens: Vec<Token>, args: &[Vec<Token>]) -> Vec<Token> {
+         let mut i = tokens.len();
+         while i > 0 {
+@@ -1364,11 +1459,28 @@
+         })
+     }
+ 
++    /// Fork addition: remember where a consumed macro argument ended (its
++    /// closing brace / delimiter), for source ranges. Handlers that read
++    /// arguments themselves call this too.
++    fn note_arg(&mut self, arg: &ConsumedArg) {
++        self.consumed_arg_end = self.consumed_arg_end.max(arg.end.loc.end);
++        // Stack order: the argument's last source token is `tokens[0]`.
++        if let Some(last) = arg.tokens.first() {
++            if arg.end.loc.end > last.loc.end {
++                let e = self.arg_closers.entry((last.loc.start, last.loc.end)).or_insert(0);
++                *e = (*e).max(arg.end.loc.end);
++            }
++        }
++    }
++
+     /// Consume N arguments.
+     fn consume_args(&mut self, num_args: usize) -> ParseResult<Vec<Vec<Token>>> {
          let mut args = Vec::with_capacity(num_args);
          for _ in 0..num_args {
              let arg = self.consume_arg(None)?;
 +            // (only macro arguments, not function arguments scanned eagerly by
 +            // `scan_argument`, count towards `consumed_arg_end`)
-+            self.consumed_arg_end = self.consumed_arg_end.max(arg.end.loc.end);
++            self.note_arg(&arg);
              args.push(arg.tokens);
          }
          Ok(args)
 diff -ruN a/ratex-parser/src/parse_node.rs b/ratex-parser/src/parse_node.rs
---- a/ratex-parser/src/parse_node.rs	2026-10-12 02:01:00.636972423 +0300
-+++ b/ratex-parser/src/parse_node.rs	2026-10-12 02:01:00.654913011 +0300
+--- a/ratex-parser/src/parse_node.rs	2026-11-04 03:56:43.144858916 +0300
++++ b/ratex-parser/src/parse_node.rs	2026-11-04 04:02:24.542343195 +0300
 @@ -1,4 +1,4 @@
 -use ratex_lexer::token::SourceLocation;
 +pub use ratex_lexer::token::SourceLocation;
@@ -1785,8 +2248,8 @@ diff -ruN a/ratex-parser/src/parse_node.rs b/ratex-parser/src/parse_node.rs
          match self {
              Self::Atom { mode, .. }
 diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
---- a/ratex-parser/src/parser.rs	2026-10-12 02:01:00.637089616 +0300
-+++ b/ratex-parser/src/parser.rs	2026-10-12 02:01:00.654392504 +0300
+--- a/ratex-parser/src/parser.rs	2026-11-04 03:56:43.145033798 +0300
++++ b/ratex-parser/src/parser.rs	2026-11-04 04:02:24.542440808 +0300
 @@ -30,6 +30,9 @@
      depth_budget: DepthBudget,
      next_token: Option<Token>,
@@ -1805,20 +2268,24 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
          }
      }
  
-@@ -57,6 +61,12 @@
+@@ -57,6 +61,16 @@
  
      /// Discard the current lookahead token.
      pub fn consume(&mut self) {
 +        if let Some(tok) = &self.next_token {
-+            self.last_end = self
-+                .last_end
-+                .max(tok.loc.end)
-+                .max(self.gullet.consumed_arg_end);
++            // Not a running maximum: the tokens a macro body contributes are
++            // stamped with the whole call, and a leading `{` / `|` would
++            // otherwise stretch every node inside the macro's argument up to
++            // the end of the call. Synthetic tokens (offset 0) are ignored.
++            if tok.loc.end > 0 {
++                let closer = self.gullet.arg_closers.get(&(tok.loc.start, tok.loc.end)).copied().unwrap_or(0);
++                self.last_end = tok.loc.end.max(closer);
++            }
 +        }
          self.next_token = None;
      }
  
-@@ -205,53 +215,52 @@
+@@ -205,53 +219,52 @@
              let numer_body: Vec<ParseNode> = body[..idx].to_vec();
              let denom_body: Vec<ParseNode> = body[idx + 1..].to_vec();
  
@@ -1902,7 +2369,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
              Ok(vec![node])
          } else {
              Ok(body)
-@@ -312,6 +321,7 @@
+@@ -312,6 +325,7 @@
          &mut self,
          break_on_token_text: Option<&str>,
      ) -> ParseResult<Option<ParseNode>> {
@@ -1910,7 +2377,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
          let mut base = self.parse_group("atom", break_on_token_text)?;
  
          if let Some(ref b) = base {
-@@ -319,6 +329,10 @@
+@@ -319,6 +333,10 @@
                  return Ok(base);
              }
          }
@@ -1921,7 +2388,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
  
          if self.mode == Mode::Text {
              return Ok(base);
-@@ -369,14 +383,16 @@
+@@ -369,14 +387,16 @@
                  if superscript.is_some() {
                      return Err(ParseError::new("Double superscript", Some(&lex)));
                  }
@@ -1940,7 +2407,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                      primes.push(prime.clone());
                      self.consume();
                  }
-@@ -387,7 +403,10 @@
+@@ -387,7 +407,10 @@
                      mode: self.mode,
                      body: primes,
                      semisimple: None,
@@ -1952,7 +2419,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                  });
              } else if let Some((mapped, is_sub)) = lex
                  .text
-@@ -402,7 +421,8 @@
+@@ -402,7 +425,8 @@
                      return Err(ParseError::new("Double superscript", Some(&lex)));
                  }
                  // Collect consecutive Unicode sup/sub chars of the same kind
@@ -1962,7 +2429,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                  self.consume();
                  loop {
                      let tok = self.fetch()?;
-@@ -413,7 +433,7 @@
+@@ -413,7 +437,7 @@
                          .and_then(crate::unicode_sup_sub::unicode_sub_sup)
                      {
                          Some((m, sub)) if sub == is_sub => {
@@ -1971,7 +2438,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                              self.consume();
                          }
                          _ => break,
-@@ -424,7 +444,10 @@
+@@ -424,7 +448,10 @@
                      mode: Mode::Math,
                      body,
                      semisimple: None,
@@ -1983,19 +2450,30 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                  };
                  if is_sub {
                      subscript = Some(group);
-@@ -442,7 +465,10 @@
+@@ -437,12 +464,21 @@
+         }
+ 
+         if superscript.is_some() || subscript.is_some() {
++            // Children that came out of a macro body carry the call's range;
++            // the node must still cover them.
++            let (mut s, mut e) = (atom_start, self.last_end.max(atom_start));
++            for n in [base.as_ref(), superscript.as_ref(), subscript.as_ref()].into_iter().flatten() {
++                if let Some(l) = n.loc() {
++                    s = s.min(l.start);
++                    e = e.max(l.end);
++                }
++            }
+             Ok(Some(ParseNode::SupSub {
+                 mode: self.mode,
                  base: base.map(Box::new),
                  sup: superscript.map(Box::new),
                  sub: subscript.map(Box::new),
 -                loc: None,
-+                loc: Some(SourceLocation {
-+                    start: atom_start,
-+                    end: self.last_end.max(atom_start),
-+                }),
++                loc: Some(SourceLocation { start: s, end: e }),
              }))
          } else {
              Ok(base)
-@@ -455,7 +481,13 @@
+@@ -455,7 +491,13 @@
          self.consume();
          self.consume_spaces()?;
  
@@ -2009,7 +2487,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
          match group {
              Some(g) if g.type_name() != "internal" => Ok(g),
              Some(_) => {
-@@ -622,14 +654,19 @@
+@@ -622,14 +664,19 @@
  
          let (args, opt_args) = self.parse_arguments(&func, func_data)?;
  
@@ -2032,7 +2510,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
      }
  
      /// Call a function handler.
-@@ -749,8 +786,8 @@
+@@ -749,8 +796,8 @@
                      Some(g) => Ok(Some(ParseNode::Styling {
                          mode: g.mode(),
                          style: crate::parse_node::StyleStr::Text,
@@ -2042,7 +2520,7 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
                      })),
                      None => Ok(None),
                  }
-@@ -1237,7 +1274,8 @@
+@@ -1237,7 +1284,8 @@
      pub fn subparse(&mut self, tokens: Vec<Token>) -> ParseResult<Vec<ParseNode>> {
          let old_token = self.next_token.take();
  
@@ -2052,10 +2530,25 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
          self.gullet.push_tokens(tokens);
          let parse = self.parse_expression(false, None)?;
          self.expect("}", true)?;
-@@ -1371,6 +1409,18 @@
+@@ -1371,6 +1419,46 @@
      Parser::new(strip_outer_math_delimiters(input)).parse()
  }
  
++/// Fork addition: smallest range that covers every located node in `nodes`.
++/// Environments and `\\left..\\right` use it to keep their content range around
++/// their children when the delimiting tokens came out of a macro body (and so
++/// carry the macro call's range instead of the position of the real content).
++pub fn nodes_hull(nodes: &[ParseNode]) -> Option<(usize, usize)> {
++    let mut hull: Option<(usize, usize)> = None;
++    for l in nodes.iter().filter_map(|n| n.loc()) {
++        hull = Some(match hull {
++            Some((s, e)) => (s.min(l.start), e.max(l.end)),
++            None => (l.start, l.end),
++        });
++    }
++    hull
++}
++
 +/// Like [`parse`], but also returns the byte offset of the string that was
 +/// actually parsed inside `input` (leading whitespace and outer `$` / `$$`
 +/// are stripped before parsing). Every `loc` in the returned AST is a byte
@@ -2066,6 +2559,19 @@ diff -ruN a/ratex-parser/src/parser.rs b/ratex-parser/src/parser.rs
 +    let offset = stripped.as_ptr() as usize - input.as_ptr() as usize;
 +    let nodes = Parser::new(stripped).parse()?;
 +    Ok((nodes, offset))
++}
++
++/// Like [`parse_with_offset`], plus every macro call the expander handled
++/// (byte ranges relative to the stripped string). Fork addition.
++pub fn parse_with_macro_calls(
++    input: &str,
++) -> ParseResult<(Vec<ParseNode>, usize, Vec<crate::macro_expander::MacroCall>)> {
++    let stripped = strip_outer_math_delimiters(input);
++    let offset = stripped.as_ptr() as usize - input.as_ptr() as usize;
++    let mut parser = Parser::new(stripped);
++    let nodes = parser.parse()?;
++    let calls = std::mem::take(&mut parser.gullet.macro_calls);
++    Ok((nodes, offset, calls))
 +}
 +
  #[cfg(test)]

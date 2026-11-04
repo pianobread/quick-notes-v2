@@ -1,0 +1,79 @@
+\Bqty{a}
+\Tr A
+\abs{x}
+\acomm{A}{B}
+\boxed{ x^2 + y }
+\boxed{\begin{aligned} a&=b \\ c&=d \end{aligned}}
+\boxed{\boxed{a}+b}
+\boxed{\ce{H2O}}
+\boxed{\frac{a}{b}}
+\boxed{\ket{x}}
+\boxed{\qty(\frac{a}{b})}
+\boxed{x}
+\bqty{a}
+\braket{\psi}
+\braket{a|b}
+\braket{a}{b}
+\bra{\psi}
+\ce{2H2 + O2 -> 2H2O}
+\ce{A ->[\Delta] B}
+\ce{CO2 + H2O (l) -> H2CO3}
+\ce{CuSO4*5H2O}
+\ce{Fe^{3+} + e- <=> Fe^2+}
+\ce{H2O ^ {x}}
+\ce{H2O}
+\ce{H2O} + \pu{5 kg}
+\ce{SO4^2-}
+\ce{Zn^2+ <=>[+ 2OH-][+ 2H+] $\underset{\text{zincate}}{\ce{[Zn(OH)4]^2-}}$}
+\ce{^{14}C}
+\ce{}
+\colorbox{yellow}{x}
+\comm{A}{B}
+\comm{A}{B} = i\hbar
+\curl \vec{B}
+\dd x
+\dd[3]{x}
+\div \vec{v}
+\dv[2]{f}{x}
+\dv{f}{x}
+\dv{x}
+\eval{f(x)}_0^1
+\ev{A}
+\ev{A}{\psi}
+\expval{A}
+\fbox{abc}
+\frac{\ce{H2O}}{2}
+\grad f
+\grad(f)
+\ketbra{a}{b}
+\ket{\psi}
+\ket{\psi} = \alpha\ket{0}
+\mathrm{d}x
+\mel{a}{A}{b}
+\mqty(\imat{3})
+\mqty(a & b \\ c & d)
+\mqty[a & b \\ c & d]
+\mqty{a & b \\ c & d}
+\newcommand{\sq}[1]{#1^2} \sq{x}
+\norm{x}
+\order{x^2}
+\pdv[2]{f}{x}
+\pdv{f}{x}
+\pdv{f}{x}{y}
+\pmqty{a & b \\ c & d}
+\pqty{a}
+\pu{1.2e3 kJ/mol}
+\pu{123 kJ/mol}
+\pu{5 kg}
+\qty(\frac{a}{b})
+\qty(x+y)
+\qty[x+y]
+\qty{x+y}
+\sin x
+\sin^2 x
+\tr A
+\va{v}
+\vb{v}
+\vqty{a}
+\vu{x}
+x = \ce{H2O} + y
