@@ -415,13 +415,13 @@ def test_typst_source_sizes_a_diagram_without_stated_size(env):
 
 # -- the toolbar ----------------------------------------------------------------------------------------
 
-def test_insert_menu_holds_image_and_chemistry_and_nothing_else_is_on_the_bar(env):
+def test_insert_menu_holds_image_chemistry_and_flowchart_and_nothing_else_is_on_the_bar(env):
     from PySide6.QtWidgets import QToolButton
     from ui.editor_toolbar import EditorToolbar
 
     bar = EditorToolbar(env.editor)
     (button,) = [b for b in bar.findChildren(QToolButton) if b.text() == "Insert"]
-    assert [a.text() for a in button.menu().actions()] == ["Image...", "Chemistry diagram"]
+    assert [a.text() for a in button.menu().actions()] == ["Image...", "Chemistry diagram", "Flowchart / mind map"]
     assert not [b for b in bar.findChildren(QToolButton) if b.text() in ("🖼", "⚗")]
 
     asked = []

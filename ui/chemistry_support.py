@@ -1,14 +1,16 @@
-"""Chemistry diagrams in the note editor: insert, edit, copy, resize, delete.
+"""Web-editor components (chemistry diagrams, flowcharts, mind maps) in the note editor: insert, edit,
+copy, resize, delete. The class keeps its original name, ``ChemistryMixin``.
 
 A diagram is an inline image whose ``src`` is ``component://v1/<manifest hash>``; the image
 handler draws its picture (see ``ui/inline_images.py``). This mixin adds what the editor does
 with them. It never opens a window itself: it asks, through the editor's signals
-``chemistry_new_requested`` / ``chemistry_edit_requested``, and the application (see
+``chemistry_new_requested`` / ``diagram_new_requested`` / ``chemistry_edit_requested``, and the application (see
 ``app/chemistry.py``) runs the web editor and calls back :meth:`insert_component` /
 :meth:`replace_component`.
 
 The *provider* given to :meth:`set_component_provider` has two methods, both non blocking:
-``preview_svg(uri) -> bytes | None`` and ``clipboard_text(uri) -> str | None``.
+``preview_svg(uri) -> bytes | None`` and ``clipboard_text(uri) -> str | None``; and optionally
+``text_label(uri) -> str``, the name of the "Copy diagram as" text entry.
 """
 from __future__ import annotations
 
@@ -75,6 +77,9 @@ class ChemistryMixin:
     def new_chemistry(self) -> None:
         self.chemistry_new_requested.emit()
 
+    def new_flowchart(self) -> None:
+        self.diagram_new_requested.emit()
+
     # -- finding -----------------------------------------------------------------------
 
     def _component_cursor_at(self, point) -> Optional[QTextCursor]:
@@ -101,7 +106,7 @@ class ChemistryMixin:
         menu.addAction("Edit Diagram...").triggered.connect(
             lambda _=False, c=QTextCursor(cursor): self.request_chemistry_edit(c))
         copy_menu = menu.addMenu("Copy diagram as")
-        text_action = copy_menu.addAction("Text (SMILES)")
+        text_action = copy_menu.addAction(self._text_label_of(uri))
         text_action.setEnabled(bool(self._clipboard_text_of(uri)))
         text_action.triggered.connect(lambda _=False, u=uri: self.copy_component_as(u, "text"))
         image_action = copy_menu.addAction("Image")
@@ -139,6 +144,15 @@ class ChemistryMixin:
         except Exception:  # noqa: BLE001
             logger.exception("could not get a diagram's picture")
             return None
+
+    def _text_label_of(self, uri: str) -> str:
+        """The menu entry for the component's text; a provider without ``text_label`` gets a plain one."""
+        provider = self._component_provider
+        try:
+            return str(provider.text_label(uri)) if provider is not None and hasattr(provider, "text_label") else "Text"
+        except Exception:  # noqa: BLE001
+            logger.exception("could not get a component's text label")
+            return "Text"
 
     def _clipboard_text_of(self, uri: str) -> Optional[str]:
         provider = self._component_provider

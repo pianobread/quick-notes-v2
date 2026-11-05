@@ -1,9 +1,11 @@
-"""Chemistry diagrams: the application side (see docs/briefs/webhost.md and docs/components/chemistry.md).
+"""Web editor components in a note: the application side (see docs/briefs/webhost.md,
+docs/components/chemistry.md and docs/components/diagram.md).
 
-One object that owns the web host client and connects four things:
+One object serves every kind of web component (chemistry diagrams, flowcharts and mind maps; a new
+kind is one entry in ``KINDS``). It owns the web host client and connects four things:
 
-* the note editor (asks for a new / an existing diagram, shows the picture),
-* the web host (the Ketcher window, and headless renders),
+* the note editor (asks for a new / an existing component, shows the picture),
+* the web host (the editor window, and headless renders),
 * the preview cache (regenerable pictures, storage plan 4.1b),
 * storage (manifests and the native document through ``ComponentService``; drafts).
 
@@ -28,7 +30,7 @@ from storage.components import ComponentService
 from storage.preview_cache import PreviewCache
 from storage.refs import parse_component_uri
 from ui import stay_on_top
-from webhost import EditorResult, HostError, WebHostClient, chemistry, default_command
+from webhost import EditorResult, HostError, WebHostClient, chemistry, default_command, diagram
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +58,35 @@ class _MainThread(QObject):
             logger.exception("chemistry callback failed")
 
 
+@dataclasses.dataclass(frozen=True)
+class ComponentKind:
+    """What differs between kinds of web component. Everything else is shared."""
+
+    component: str            # the page's ``?component=`` and the host's ``open`` / ``render`` name
+    manifest_type: str        # the manifest ``type``
+    title: str                # the editor window's title
+    editor_name: str          # how messages call the editor ("the chemistry editor")
+    text_label: str           # the context menu's "Copy as" text entry ("SMILES")
+    manifest_parts: Callable  # EditorResult -> ComponentService.create_manifest arguments
+
+
+CHEMISTRY = ComponentKind(
+    component=chemistry.COMPONENT, manifest_type=chemistry.MANIFEST_TYPE, title="Chemistry diagram",
+    editor_name="chemistry editor", text_label="Text (SMILES)", manifest_parts=chemistry.manifest_parts,
+)
+DIAGRAM = ComponentKind(
+    component=diagram.COMPONENT, manifest_type=diagram.MANIFEST_TYPE, title="Flowchart / mind map",
+    editor_name="diagram editor", text_label="Text (outline)", manifest_parts=diagram.manifest_parts,
+)
+#: By manifest ``type``. A note holding a type that is not here shows the placeholder and is never touched.
+KINDS: Dict[str, ComponentKind] = {k.manifest_type: k for k in (CHEMISTRY, DIAGRAM)}
+
+
 @dataclasses.dataclass
 class _Info:
     native_hash: str
     text: Dict[str, str]
+    kind: ComponentKind
 
 
 @dataclasses.dataclass
@@ -68,8 +95,9 @@ class _Job:
 
     note_id: int
     generation: int
-    cursor: QTextCursor          # selects the diagram being edited; collapsed for a new one
-    old_uri: Optional[str]       # None for a new diagram
+    kind: ComponentKind
+    cursor: QTextCursor          # selects the component being edited; collapsed for a new one
+    old_uri: Optional[str]       # None for a new component
     slot: str                    # draft slot
     session: object = None
     done: bool = False
@@ -105,7 +133,7 @@ class ChemistryController(QObject):
         self._main = _MainThread(self)
         self._jobs: Dict[str, _Job] = {}
         self._info_cache: Dict[str, Optional[_Info]] = {}
-        self._queue: List[str] = []
+        self._queue: List[tuple] = []     # (native hash, kind)
         self._worker: Optional[threading.Thread] = None
         self._failed: set = set()
         self._busy: set = set()          # queued or being drawn
@@ -115,7 +143,8 @@ class ChemistryController(QObject):
         editor = self._window.editor
         editor.set_component_provider(self)
         editor.chemistry_new_requested.connect(self.new_diagram)
-        editor.chemistry_edit_requested.connect(self.edit_diagram)
+        editor.diagram_new_requested.connect(self.new_flowchart)
+        editor.chemistry_edit_requested.connect(self.edit_diagram)   # any kind: the manifest says which
         QTimer.singleShot(PREVIEW_SWEEP_DELAY_MS, self.sweep_previews)
 
     # -- the provider the editor draws and copies from ----------------------------------------------
@@ -127,12 +156,17 @@ class ChemistryController(QObject):
             return None
         data = self._previews.get(info.native_hash)
         if data is None:
-            self._schedule(info.native_hash)
+            self._schedule(info.native_hash, info.kind)
         return data
 
     def clipboard_text(self, uri: str) -> Optional[str]:
         info = self._info(uri)
         return (info.text.get("text") or None) if info else None
+
+    def text_label(self, uri: str) -> str:
+        """The context menu's name for the component's text ("Text (SMILES)", "Text (outline)")."""
+        info = self._info(uri)
+        return info.kind.text_label if info else "Text"
 
     def _info(self, uri: str) -> Optional[_Info]:
         """What the manifest says, or None for something this build cannot show (unknown type, damaged,
@@ -147,8 +181,9 @@ class ChemistryController(QObject):
         try:
             stored = self._catalog.get_manifest(manifest_hash)
             manifest = stored.manifest if stored is not None and stored.usable else None
-            if manifest is not None and manifest.type == chemistry.MANIFEST_TYPE and "native" in manifest.blobs:
-                info = _Info(manifest.blobs["native"], dict(manifest.text))
+            kind = KINDS.get(manifest.type) if manifest is not None else None
+            if kind is not None and "native" in manifest.blobs:
+                info = _Info(manifest.blobs["native"], dict(manifest.text), kind)
         except Exception:  # noqa: BLE001
             logger.exception("could not read the manifest of %.80s", uri)
             return None  # not cached: the database may recover
@@ -180,7 +215,13 @@ class ChemistryController(QObject):
 
     @Slot()
     def new_diagram(self) -> None:
-        self._open(native=None, cursor=QTextCursor(self._window.editor.textCursor()), old_uri=None)
+        """A new chemistry diagram at the caret (the name predates the second kind)."""
+        self._open(CHEMISTRY, native=None, cursor=QTextCursor(self._window.editor.textCursor()), old_uri=None)
+
+    @Slot()
+    def new_flowchart(self) -> None:
+        """A new flowchart / mind map at the caret."""
+        self._open(DIAGRAM, native=None, cursor=QTextCursor(self._window.editor.textCursor()), old_uri=None)
 
     @Slot(str, object)
     def edit_diagram(self, uri: str, cursor: QTextCursor) -> None:
@@ -201,27 +242,28 @@ class ChemistryController(QObject):
             logger.warning("diagram data unavailable: %s", exc)
             self._show_error("The data of this diagram is missing or damaged, so it cannot be edited.")
             return
-        self._open(native=native, cursor=QTextCursor(cursor), old_uri=uri)
+        self._open(info.kind, native=native, cursor=QTextCursor(cursor), old_uri=uri)
 
     def _current_note_id(self) -> int:
         note = self._notes.current_note
         return note.id if note is not None else 0
 
-    def _open(self, native: Optional[bytes], cursor: QTextCursor, old_uri: Optional[str]) -> None:
+    def _open(self, kind: ComponentKind, native: Optional[bytes], cursor: QTextCursor, old_uri: Optional[str]) -> None:
         if any(not j.loaded and not j.done for j in self._jobs.values()):
             return  # an editor is still starting: a second click must not open a second window
         if not self.available():
             self._show_error(
-                "The chemistry editor is not installed. Build it with build_webhost.ps1 "
+                f"The {kind.editor_name} is not installed. Build it with build_webhost.ps1 "
                 "(it needs the .NET SDK and Node.js)."
             )
             return
         job = _Job(
             note_id=self._current_note_id(),
             generation=self._window.editor.document_generation,
+            kind=kind,
             cursor=cursor,
             old_uri=old_uri,
-            slot="chem:" + uuid.uuid4().hex[:12],
+            slot=f"{kind.component[:4]}:" + uuid.uuid4().hex[:12],
         )
         try:
             hwnd = int(self._window.winId())
@@ -233,9 +275,9 @@ class ChemistryController(QObject):
         self._set_waiting(job, True)
         try:
             job.session = self._get_client().open_editor_async(
-                chemistry.COMPONENT,
+                kind.component,
                 native=native,
-                title="Chemistry diagram",
+                title=kind.title,
                 owner_hwnd=hwnd,
                 topmost=stay_on_top.is_on_top(self._window),
                 on_loaded=lambda j=job: self._on_loaded(j),
@@ -269,11 +311,12 @@ class ChemistryController(QObject):
     def _open_failed(self, job: _Job, exc: HostError) -> None:
         job.done = True
         self._set_waiting(job, False)
-        logger.warning("could not open the chemistry editor: %s (%s)", exc, exc.code)
+        name = job.kind.editor_name
+        logger.warning("could not open the %s: %s (%s)", name, exc, exc.code)
         if exc.code == "webview2_missing":
-            self._show_error("The Microsoft WebView2 Runtime is required for the chemistry editor and is not installed.")
+            self._show_error(f"The Microsoft WebView2 Runtime is required for the {name} and is not installed.")
         else:
-            self._show_error(f"Could not start the chemistry editor.\n\n{exc}")
+            self._show_error(f"Could not start the {name}.\n\n{exc}")
 
     # -- results (main thread) ---------------------------------------------------------------------
 
@@ -290,11 +333,11 @@ class ChemistryController(QObject):
         self._drop_draft(job)
 
     def _on_error(self, job: _Job, message: str, fatal: bool) -> None:
-        logger.warning("chemistry editor: %s%s", message, " (fatal)" if fatal else "")
+        logger.warning("%s: %s%s", job.kind.editor_name, message, " (fatal)" if fatal else "")
         if fatal:
             self._set_waiting(job, False)
         if fatal and not job.done:
-            self._show_error(f"The chemistry editor reported a problem:\n\n{message}")
+            self._show_error(f"The {job.kind.editor_name} reported a problem:\n\n{message}")
 
     def _on_closed(self, job: _Job, reason: str) -> None:
         self._set_waiting(job, False)
@@ -304,13 +347,13 @@ class ChemistryController(QObject):
         if reason == "submitted" and not job.done:
             job.done = True  # the window closed as if saved, but its result never reached us
             self._show_error(
-                "The chemistry editor closed without handing back the diagram. Your work was checkpointed "
+                f"The {job.kind.editor_name} closed without handing back the diagram. Your work was checkpointed "
                 "a moment before and is kept; please try again."
             )
         if reason == "host_died" and not job.done:
             job.done = True
             self._show_error(
-                "The chemistry editor stopped unexpectedly. Your drawing was checkpointed a moment ago "
+                f"The {job.kind.editor_name} stopped unexpectedly. Your drawing was checkpointed a moment ago "
                 "and is kept; it can be recovered after restarting."
             )
 
@@ -326,7 +369,7 @@ class ChemistryController(QObject):
             self._drop_draft(job)                       # nothing was edited: keep the stored version exactly
             return
         try:
-            handle = self._components.create_manifest(**chemistry.manifest_parts(result))
+            handle = self._components.create_manifest(**job.kind.manifest_parts(result))
         except Exception as exc:  # noqa: BLE001 - the draft stays, so the work is not lost
             logger.exception("could not store a diagram")
             self._show_error(f"The diagram could not be saved:\n\n{exc}")
@@ -401,11 +444,11 @@ class ChemistryController(QObject):
 
     # -- pictures that are missing --------------------------------------------------------------------------
 
-    def _schedule(self, native_hash: str) -> None:
+    def _schedule(self, native_hash: str, kind: ComponentKind) -> None:
         if native_hash in self._failed or native_hash in self._busy or not self.available():
             return
         self._busy.add(native_hash)
-        self._queue.append(native_hash)
+        self._queue.append((native_hash, kind))
         self._pump()
 
     def _pump(self) -> None:
@@ -413,19 +456,19 @@ class ChemistryController(QObject):
             return
         if not self._queue:
             return
-        native_hash = self._queue.pop(0)
+        native_hash, kind = self._queue.pop(0)
         client = self._get_client()
         self._worker = threading.Thread(
-            target=self._render_one, args=(client, native_hash), name="chemistry-render", daemon=True
+            target=self._render_one, args=(client, native_hash, kind), name="component-render", daemon=True
         )
         self._worker.start()
 
-    def _render_one(self, client: WebHostClient, native_hash: str) -> None:
+    def _render_one(self, client: WebHostClient, native_hash: str, kind: ComponentKind) -> None:
         """Worker thread: files and the host only, never the database or the editor."""
         ok = False
         try:
             native = self._store.read(native_hash)
-            result = client.render(chemistry.COMPONENT, native)
+            result = client.render(kind.component, native)
             if result.svg:
                 self._previews.put(native_hash, result.editor_version, result.svg.encode("utf-8"))
                 ok = True
@@ -456,7 +499,7 @@ class ChemistryController(QObject):
                 continue
             try:
                 native = self._store.read(info.native_hash)
-                result = self._get_client().render(chemistry.COMPONENT, native, timeout=timeout)
+                result = self._get_client().render(info.kind.component, native, timeout=timeout)
                 self._previews.put(info.native_hash, result.editor_version, result.svg.encode("utf-8"))
             except Exception as exc:  # noqa: BLE001 - export carries on with a placeholder
                 logger.warning("could not draw a diagram for export: %s", exc)

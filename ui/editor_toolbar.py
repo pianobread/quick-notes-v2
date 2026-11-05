@@ -52,6 +52,7 @@ class EditorToolbar(QToolBar):
         self._insert_menu = self._add_insert_menu()
         self.add_insert_entry("Image...", self._prompt_image)
         self.add_insert_entry("Chemistry diagram", self._editor.new_chemistry)
+        self.add_insert_entry("Flowchart / mind map", self._editor.new_flowchart)
 
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
@@ -75,7 +76,7 @@ class EditorToolbar(QToolBar):
         :meth:`add_insert_entry`; the toolbar itself stays the same size."""
         button = QToolButton()
         button.setText("Insert")
-        button.setToolTip("Insert image, chemistry diagram...")
+        button.setToolTip("Insert image, chemistry diagram, flowchart...")
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         button.setProperty("menuButton", True)   # theme.py draws its arrow beside the text, not over it
         menu = QMenu(button)

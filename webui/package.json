@@ -9,6 +9,7 @@
     "test": "node test/adapter.test.mjs"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "events": "3.3.0",
     "ketcher-core": "3.18.0",
     "ketcher-react": "3.18.0",

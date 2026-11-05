@@ -131,7 +131,7 @@ async function start() {
   $('m-discard').addEventListener('click', () => { modal.classList.remove('show'); cancel(); });
   $('m-keep').addEventListener('click', () => { modal.classList.remove('show'); bridge.post({ type: 'close_aborted' }); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !modal.classList.contains('show')) void requestClose();
+    if (e.key === 'Escape' && adapter?.escapeCloses !== false && !modal.classList.contains('show')) void requestClose();
   });
   bridge.onMessage((m) => void onMessage(m));
   bridge.post({ type: 'ready', protocol: PROTOCOL, component, editor_version: adapter.editorVersion });

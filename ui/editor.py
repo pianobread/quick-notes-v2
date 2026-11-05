@@ -47,8 +47,9 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
     equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
     equation_session_changed = Signal(bool)  # an equation became live (True) / the live one was left (False)
     equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
-    chemistry_new_requested = Signal()       # the person asked for a new diagram at the caret
-    chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting the diagram)
+    chemistry_new_requested = Signal()       # the person asked for a new chemistry diagram at the caret
+    diagram_new_requested = Signal()         # ... for a new flowchart / mind map
+    chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting it); every kind of component
 
     # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600

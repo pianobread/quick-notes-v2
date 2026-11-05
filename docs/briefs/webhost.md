@@ -2,7 +2,7 @@
 
 Code: `webhost/` (Python client, no Qt), `native/webhost/` (C#), `webui/` (page + Ketcher), tests `tests/test_webhost.py`, `webui/test/`. Build: `build_webhost.ps1`.
 
-**What it is.** Some editors are web components (the chemistry editor is Ketcher). A small separate process, the *host*, shows them in windows of their own; the main app only talks to it. The main app does not import any web code, and a crashing editor cannot take the notes down.
+**What it is.** Some editors are web components (the chemistry editor is Ketcher, the flowchart / mind map editor is Excalidraw). A small separate process, the *host*, shows them in windows of their own; the main app only talks to it. The main app does not import any web code, and a crashing editor cannot take the notes down.
 
 ```
 QuickNotesApp ──webhost.WebHostClient──(stdin/stdout, JSON lines)──▶ QuickNotes.WebHost.exe (C#, WinForms + WebView2)
@@ -17,9 +17,9 @@ QuickNotesApp ──webhost.WebHostClient──(stdin/stdout, JSON lines)──�
 | C# `WebHost.Core` | the host protocol and the page protocol; sessions | what is inside `native` / `result` (copied through untouched) |
 | C# `WebHost.Windows` | WinForms, WebView2, the virtual host `qn-webui.local` | everything about editors |
 | `webui/src/main.ts` (shell) | the page protocol, Done/Cancel bar, drafts, close prompt | the editor |
-| `webui/src/adapters/chemistry.tsx` | Ketcher | the host |
+| `webui/src/adapters/chemistry.tsx`, `diagram.tsx` | Ketcher, Excalidraw | the host |
 
-Adding a component (mind map, ...): one adapter implementing `ComponentAdapter` (`webui/src/adapter.ts`), registered in `adapters/index.ts`. No C# change; Python gets a small `webhost/<type>.py` like `chemistry.py`.
+Adding a component: one adapter implementing `ComponentAdapter` (`webui/src/adapter.ts`), registered in `adapters/index.ts`; an adapter that needs Escape for itself sets `escapeCloses = false`. No C# change. Python gets a small `webhost/<type>.py` like `chemistry.py` / `diagram.py`, and one `ComponentKind` entry in `app/chemistry.py` (`KINDS`; the controller there serves every kind), plus an insert-menu entry. See `components/diagram.md` for the second component, which did exactly this.
 
 ## Host protocol (app ⇄ host), version 1
 
@@ -69,7 +69,7 @@ session = client.open_editor_async("chemistry", native=blob_or_None, owner_hwnd=
 
 ## Tests and what is verified
 
-* `webui/test/adapter.test.mjs` (11): the real Ketcher bundle in headless Chromium with a stand-in for WebView2's message channel (`npm run build && npm test`).
+* `webui/test/adapter.test.mjs` (11 chemistry + 14 diagram): the real Ketcher and Excalidraw bundles in headless Chromium with a stand-in for WebView2's message channel (`npm run build && npm test`).
 * `tests/test_webhost.py`: the Python client against `tests/fake_webhost.py` and the C# core (via `WebHost.TestHost`, skipped unless built). Mutation-checked in C#: removing "submit closes the window" and "second X forces close" each fail tests.
 * **Not verified: `WebHost.Windows`** (the WinForms/WebView2 glue, about 250 lines). It has only been compiled against hand-written stand-ins for the WinForms and WebView2 types, on Linux. First thing to run on Windows: `python -m webhost.demo --debug`.
 

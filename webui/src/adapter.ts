@@ -31,6 +31,9 @@ export interface NativeExport {
 export interface ComponentAdapter {
   readonly id: string;
   readonly editorVersion: string;
+  /** Does Escape close the window (ask about unsaved changes)? Default yes. An editor that uses
+   * Escape itself (leave a tool, stop typing) sets this to false; Cancel and the X still close. */
+  readonly escapeCloses?: boolean;
   /** Build the editor inside `container`; resolves when it can accept `load`. */
   mount(container: HTMLElement): Promise<void>;
   /** Show this document (null = a blank canvas). Resets the "changed" baseline. */
