@@ -1,7 +1,8 @@
 """Compact formatting toolbar for the note editor."""
 from __future__ import annotations
 
-from PySide6.QtGui import QFont, QTextListFormat
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtGui import QAction, QFont, QTextListFormat
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -22,30 +23,36 @@ class EditorToolbar(QToolBar):
         self._editor = editor
         self.setMovable(False)
         self.setFloatable(False)
+        # Responsive: when the window is narrow the last groups fold into a "More" menu
+        # (see ``_relayout``) instead of every button being squeezed to nothing.
+        self._groups = [[]]            # lists of QActions; a separator starts the next list
+        self._seps = []                # the separator action *before* groups[i+1]
 
         self._icon_buttons = []       # (button, icon name): drawn from resources/icons when present
         self._btn_bold = self._add_action("B", "Bold (Ctrl+B)", editor.toggle_bold, checkable=True, icon="bold")
         self._btn_italic = self._add_action("I", "Italic (Ctrl+I)", editor.toggle_italic, checkable=True, icon="italic")
         self._btn_underline = self._add_action("U", "Underline (Ctrl+U)", editor.toggle_underline, checkable=True, icon="underline")
         self._btn_strike = self._add_action("S", "Strikethrough (Ctrl+Shift+X)", editor.toggle_strikethrough, checkable=True, icon="strike")
-        self.addSeparator()
+        self._new_group()
 
         self._heading_box = QComboBox()
+        self._heading_box.setAccessibleName("Text style")
+        self._heading_box.setFixedWidth(104)
         self._heading_box.addItems(["Normal", "Heading 1", "Heading 2", "Heading 3"])
         self._heading_box.currentIndexChanged.connect(editor.set_heading)
-        self.addWidget(self._heading_box)
-        self.addSeparator()
+        self._track(self._heading_box)
+        self._new_group()
 
         self._btn_bullet = self._add_action("\u2022", "Bulleted list (Ctrl+Shift+L)", editor.toggle_bullet_list, checkable=True, icon="bullet")
         self._btn_numbered = self._add_action("1.", "Numbered list (Ctrl+Shift+O)", editor.toggle_numbered_list, checkable=True, icon="numbered")
         self._btn_checkbox = self._add_action("\u2611", "Checkbox (Ctrl+Shift+C)", editor.insert_checkbox, icon="checkbox")
-        self.addSeparator()
+        self._new_group()
 
         self._btn_code = self._add_action("</>", "Code (Ctrl+` or Ctrl+Shift+M)", editor.toggle_code_format, checkable=True, icon="code")
         self._btn_size_up = self._add_action("A+", "Increase size (Ctrl+=)", lambda: editor.increase_font_size(), icon="size-up")
         self._btn_size_down = self._add_action("A-", "Decrease size (Ctrl+-)", lambda: editor.decrease_font_size(), icon="size-down")
         self._btn_font = self._add_action("Aa", "Cycle font (Ctrl+Shift+F)", editor.cycle_font_family, icon="font")
-        self.addSeparator()
+        self._new_group()
 
         self._add_action("🔗", "Insert link", self._prompt_link, icon="link")
         self._add_equation_button()
@@ -54,9 +61,20 @@ class EditorToolbar(QToolBar):
         self.add_insert_entry("Chemistry diagram", self._editor.new_chemistry)
         self.add_insert_entry("Flowchart / mind map", self._editor.new_flowchart)
 
+        self._build_overflow()
+        self._build_overflow()
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
         self.update_format_states()
+
+    def _track(self, widget) -> QAction:
+        action = self.addWidget(widget)
+        self._groups[-1].append(action)
+        return action
+
+    def _new_group(self) -> None:
+        self._seps.append(self.addSeparator())
+        self._groups.append([])
 
     def _add_action(self, label: str, tooltip: str, callback, checkable: bool = False,
                     icon: str = "") -> QToolButton:
@@ -64,8 +82,9 @@ class EditorToolbar(QToolBar):
         button.setText(label)
         button.setToolTip(tooltip)
         button.setCheckable(checkable)
+        button.setFixedSize(30, 28)
         button.clicked.connect(callback)
-        self.addWidget(button)
+        self._track(button)
         if icon:
             self._icon_buttons.append((button, icon))
         return button
@@ -76,18 +95,106 @@ class EditorToolbar(QToolBar):
         :meth:`add_insert_entry`; the toolbar itself stays the same size."""
         button = QToolButton()
         button.setText("Insert")
+        button.setFixedSize(46, 28)
         button.setToolTip("Insert image, chemistry diagram, flowchart...")
+        button.setAccessibleName("Insert")
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         button.setProperty("menuButton", True)   # theme.py draws its arrow beside the text, not over it
         menu = QMenu(button)
         button.setMenu(menu)
-        self.addWidget(button)
+        self._track(button)
         self._insert_button = button
         self._icon_buttons.append((button, "insert"))
         return menu
 
     def add_insert_entry(self, label: str, callback) -> None:
         self._insert_menu.addAction(label).triggered.connect(lambda _=False: callback())
+
+    # -- responsive layout ---------------------------------------------------------------------
+
+    def _build_overflow(self) -> None:
+        button = QToolButton()
+        button.setText("\u22ef")
+        button.setToolTip("More formatting")
+        button.setAccessibleName("More formatting")
+        button.setFixedSize(38, 28)
+        button.setProperty("menuButton", True)
+        button.setProperty("noArrow", True)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._more_menu = QMenu(button)
+        self._more_menu.aboutToShow.connect(self._fill_more_menu)
+        button.setMenu(self._more_menu)
+        self._more_action = self.addWidget(button)
+        self._more_button = button
+        self._more_action.setVisible(False)
+        self._icon_buttons.append((button, "more"))
+        self._shown: set = set()                       # ids of the actions currently in the row
+
+    def _element_width(self, action: QAction) -> int:
+        """Pixels an item needs in the row (fixed button sizes, plus the layout's spacing)."""
+        widget = self.widgetForAction(action)
+        if widget is None:                                 # a separator
+            return 16
+        capped = widget.maximumWidth() < 1000             # the stylesheet zeroes min-width
+        return (widget.maximumWidth() if capped else widget.sizeHint().width()) + 3
+
+    def _relayout(self) -> None:
+        """Keep every button at its full size; whatever does not fit, from the end of the row,
+        moves into the "More" menu."""
+        sequence: list = []                                # (action, group index), in row order
+        for i, group in enumerate(self._groups):
+            if i:
+                sequence.append((self._seps[i - 1], i))
+            sequence.extend((a, i) for a in group)
+        margins = self.contentsMargins()
+        room = self.width() - margins.left() - margins.right() - 6
+        widths = [self._element_width(a) for a, _g in sequence]
+        cut = len(sequence)
+        if sum(widths) > room:
+            room -= self._more_button.width() + 3
+            used, cut = 0, 0
+            while cut < len(sequence) and used + widths[cut] <= room:
+                used += widths[cut]
+                cut += 1
+            while cut and sequence[cut - 1][0] in self._seps:    # never end the row on a divider
+                cut -= 1
+        self._shown = {id(a) for a, _g in sequence[:cut]}
+        for index, (action, _g) in enumerate(sequence):
+            action.setVisible(index < cut)
+        self._more_action.setVisible(cut < len(sequence))
+
+    def _fill_more_menu(self) -> None:
+        menu = self._more_menu
+        menu.clear()
+        for i, group in enumerate(self._groups):
+            hidden = [a for a in group if id(a) not in self._shown]
+            if not hidden:
+                continue
+            if menu.actions():
+                menu.addSeparator()
+            for action in hidden:
+                widget = self.widgetForAction(action)
+                if isinstance(widget, QComboBox):
+                    sub = menu.addMenu(widget.accessibleName() or "Text style")
+                    for k in range(widget.count()):
+                        sub.addAction(widget.itemText(k)).triggered.connect(
+                            lambda _=False, k=k, w=widget: w.setCurrentIndex(k))
+                elif isinstance(widget, QToolButton) and widget.menu() is not None:
+                    sub = menu.addMenu(widget.accessibleName() or widget.text() or "Insert")
+                    sub.addActions(widget.menu().actions())
+                elif isinstance(widget, QToolButton):
+                    entry = menu.addAction(widget.icon(), widget.accessibleName() or widget.toolTip())
+                    entry.setCheckable(widget.isCheckable())
+                    entry.setChecked(widget.isChecked())
+                    entry.triggered.connect(lambda _=False, b=widget: b.click())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._relayout()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self._relayout)
 
     def apply_icons(self, color: str) -> None:
         """Use the drawn SVG icons (``resources/icons``) tinted with ``color``; a button whose
@@ -97,14 +204,17 @@ class EditorToolbar(QToolBar):
                 icons.retint(button, color)
             else:
                 icons.set_icon(button, name, color)
+        self._relayout()
 
     def _add_equation_button(self) -> QToolButton:
         """One button for the equation editor; Visual / LaTeX is switched inside it."""
         button = QToolButton()
         button.setText("∑")
+        button.setFixedSize(30, 28)
         button.setToolTip("Insert equation (Ctrl+Shift+E)")
+        button.setAccessibleName("Insert equation")
         button.clicked.connect(self._editor.new_equation)
-        self.addWidget(button)
+        self._track(button)
         self._icon_buttons.append((button, "equation"))
         return button
 

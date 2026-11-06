@@ -160,10 +160,15 @@ def derive_palette(
     text: Optional[str] = None,
     *,
     name: str = "",
+    secondary: Optional[str] = None,
 ) -> Dict[str, str]:
     """The complete palette (the keys of ``DEFAULT_PRESETS`` in ``app/settings.py``) for
     ``background``, with ``accent`` and ``text`` used when given (and readable) and
-    generated otherwise."""
+    generated otherwise.
+
+    ``secondary`` is an optional second accent (a harmony partner of the accent, see
+    ``app/scheme.py``). When given, it colours text selection and the "on" state of toggle
+    buttons, and is stored as ``secondary_accent``; the accent keeps buttons, focus and links."""
     bg = parse_color(background)
     h, l, s = _hls(bg)
     dark = is_dark(bg)
@@ -192,7 +197,14 @@ def derive_palette(
         panel = _from_hls(h, l + toward * 0.06, muted)
     border = _from_hls(h, l + toward * 0.13, muted * 0.8)
 
-    return {
+    sec = None
+    if secondary:
+        parsed = parse_color(secondary, default=(-1, -1, -1))
+        if parsed[0] >= 0:
+            sec = ensure_contrast(parsed, bg, ACCENT_CONTRAST)
+    tone = sec if sec is not None else acc            # colour of selection and "on" toggles
+
+    palette = {
         "name": name or "Custom",
         "background_color": to_hex(bg),
         "text_color": to_hex(fg),
@@ -200,10 +212,13 @@ def derive_palette(
         "border_color": to_hex(border),
         "accent_color": to_hex(acc),
         "hover_bg": rgba(fg, 30 if dark else 22),
-        "checked_bg": rgba(acc, 80),
-        "checked_border": to_hex(acc),
-        "selection_bg": rgba(acc, 90),
+        "checked_bg": rgba(tone, 80),
+        "checked_border": to_hex(tone),
+        "selection_bg": rgba(tone, 90),
     }
+    if sec is not None:
+        palette["secondary_accent"] = to_hex(sec)
+    return palette
 
 
 def derived_keys() -> Tuple[str, ...]:

@@ -28,7 +28,7 @@ from PySide6.QtWidgets import QAbstractButton
 logger = logging.getLogger(__name__)
 
 ICON_DIR_ENV = "QUICK_NOTES_ICON_DIR"        # tests / trying a set of icons without copying them
-DEFAULT_SIZE = 16
+DEFAULT_SIZE = 24          # the drawing's own canvas: 1 drawing unit = 1 device pixel at 100 %
 DISABLED_ALPHA = 0.38
 
 _cache: Dict[Tuple, QPixmap] = {}
@@ -61,7 +61,17 @@ def available_icons() -> list:
         return []
 
 
-def _tinted_svg(path: Path, color: str) -> Optional[bytes]:
+def _crisp_stroke(text: str, scale: float) -> str:
+    """Make the drawing's stroke a whole number of device pixels (1.75 units would be soft on
+    most screens). ``scale`` = device pixels per drawing unit."""
+    match = re.search(r'stroke-width="([0-9.]+)"', text)
+    if not match or scale <= 0:
+        return text
+    pixels = max(1, int(round(float(match.group(1)) * scale)))
+    return text[:match.start()] + f'stroke-width="{pixels / scale:.4f}"' + text[match.end():]
+
+
+def _tinted_svg(path: Path, color: str, scale: float = 1.0) -> Optional[bytes]:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -69,6 +79,7 @@ def _tinted_svg(path: Path, color: str) -> Optional[bytes]:
         return None
     c = QColor(color)
     hex_color = c.name() if c.isValid() else "#ffffff"
+    text = _crisp_stroke(text, scale)
     return re.sub(r"currentColor", hex_color, text, flags=re.IGNORECASE).encode("utf-8")
 
 
@@ -94,7 +105,7 @@ def _render(data: bytes, size: int, ratio: float, alpha: float) -> Optional[QPix
     return pixmap
 
 
-def load_icon(name: str, color: str, size: int = DEFAULT_SIZE) -> Optional[QIcon]:
+def load_icon(name: str, color: str, size: int = DEFAULT_SIZE, ratio: Optional[float] = None) -> Optional[QIcon]:
     """The icon tinted with ``color`` (normal and dimmed disabled state), or None if there is
     no such file or it is not a valid SVG."""
     path = icon_path(name)
@@ -104,13 +115,13 @@ def load_icon(name: str, color: str, size: int = DEFAULT_SIZE) -> Optional[QIcon
         stamp = path.stat().st_mtime_ns
     except OSError:
         return None
-    ratio = _device_ratio()
+    ratio = ratio or _device_ratio()
     icon = QIcon()
     for mode, alpha in ((QIcon.Mode.Normal, 1.0), (QIcon.Mode.Disabled, DISABLED_ALPHA)):
         key = (str(path), stamp, QColor(color).name(), size, ratio, alpha)
         pixmap = _cache.get(key)
         if pixmap is None:
-            data = _tinted_svg(path, color)
+            data = _tinted_svg(path, color, size * ratio / 24.0)
             pixmap = _render(data, size, ratio, alpha) if data is not None else None
             if pixmap is None:
                 logger.warning("Icon %s is not a valid SVG; using the text instead", path.name)
@@ -123,7 +134,7 @@ def load_icon(name: str, color: str, size: int = DEFAULT_SIZE) -> Optional[QIcon
 
 
 def set_icon(button: QAbstractButton, name: str, color: str, fallback: Optional[str] = None,
-             size: int = DEFAULT_SIZE) -> bool:
+             size: int = DEFAULT_SIZE, keep_text: bool = False) -> bool:
     """Give ``button`` the icon ``name`` in ``color`` and clear its text. Without the file the
     button shows ``fallback`` (when given) and keeps working. Returns True when an icon is shown.
 
@@ -131,10 +142,14 @@ def set_icon(button: QAbstractButton, name: str, color: str, fallback: Optional[
     button.setProperty("qnIconName", name)
     button.setProperty("qnIconFallback", fallback if fallback is not None else button.text())
     button.setProperty("qnIconPx", size)
+    # keep_text: an icon *beside* the label (the note list's buttons) rather than replacing it.
+    button.setProperty("qnIconKeepText", bool(keep_text))
+    if keep_text and not button.property("qnIconFallback"):
+        button.setProperty("qnIconFallback", button.text())
     return _apply(button, color)
 
 
-def retint(button: QAbstractButton, color: str) -> bool:
+def retint(button: QAbstractButton, color: str, keep_text: bool = False) -> bool:
     """Recolour a button that was given an icon with ``set_icon`` (after a theme change)."""
     if not button.property("qnIconName"):
         return False
@@ -144,12 +159,13 @@ def retint(button: QAbstractButton, color: str) -> bool:
 def _apply(button: QAbstractButton, color: str) -> bool:
     name = str(button.property("qnIconName"))
     size = int(button.property("qnIconPx") or DEFAULT_SIZE)
-    icon = load_icon(name, color, size)
+    icon = load_icon(name, color, size, float(button.devicePixelRatioF()))   # this window's screen
     if icon is None:
         button.setIcon(QIcon())
         button.setText(str(button.property("qnIconFallback") or ""))
         return False
     button.setIcon(icon)
     button.setIconSize(QSize(size, size))
-    button.setText("")
+    if not button.property("qnIconKeepText"):
+        button.setText("")
     return True

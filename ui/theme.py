@@ -13,6 +13,15 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QApplication
 
+from app.palette import contrast as _contrast, parse_color as _parse_color
+
+
+def on_accent_color(theme: Dict[str, str]) -> str:
+    """The text / icon colour that reads best on the theme's accent fill: white or near-black,
+    whichever has the higher WCAG contrast with it."""
+    acc = _parse_color(str(theme.get("accent_color", "#4c9ffe")))
+    return "#ffffff" if _contrast((255, 255, 255), acc) >= _contrast((27, 27, 27), acc) else "#1b1b1b"
+
 # How see-through the controls are in a window that shows its backdrop (Acrylic or a
 # translucent background). 0-255; the control's own colour is the theme's
 # ``secondary_background``. Fields are a little firmer than buttons so typed text stays
@@ -221,7 +230,7 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
     box_bg = with_alpha(sec_bg, 255)
     box_edge = over(sec_bg, with_alpha(fg, 150))
     accent_c = to_qcolor(accent)
-    on_accent = "#ffffff" if accent_c.isValid() and accent_c.lightness() < 150 else "#1b1b1b"
+    on_accent = on_accent_color(theme)
     arrow = over(sec_bg, with_alpha(fg, 215))
 
     def img(kind: str, color: str, on_color: str = "#ffffff") -> str:
@@ -292,9 +301,33 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background-color: {checked_bg};
         }}
         QPushButton:disabled {{
-            opacity: 0.5;
-            color: #888888;
-            border-color: {border};
+            color: {with_alpha(fg, 105)};
+            border-color: {border_dim};
+        }}
+        QPushButton[primary="true"]:disabled {{
+            background-color: {with_alpha(accent, 90)};
+            border-color: {with_alpha(accent, 90)};
+            color: {with_alpha(on_accent, 170)};
+        }}
+        QLabel#titleLabel {{
+            color: {with_alpha(fg, 170)};
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.4px;
+        }}
+        QPushButton[primary="true"] {{
+            background-color: {accent};
+            color: {on_accent};
+            border: 1px solid {accent};
+            font-weight: 600;
+            padding: 4px 14px;
+        }}
+        QPushButton[primary="true"]:hover {{
+            background-color: {over(accent, with_alpha("#ffffff", 40))};
+            border: 1px solid {accent};
+        }}
+        QPushButton[primary="true"]:pressed {{
+            background-color: {over(accent, with_alpha("#000000", 50))};
         }}
         #titleBrowseBtn, #titleSettingsBtn, #titleCloseBtn {{
             color: {fg};
@@ -321,12 +354,16 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
-            padding: 2px 4px;
+            padding: 4px 6px;
             min-height: 0px;
             min-width: 0px;
         }}
         QToolButton[menuButton="true"] {{
-            padding: 2px 18px 2px 6px;
+            padding: 5px 20px 5px 8px;
+        }}
+        QToolButton[noArrow="true"]::menu-indicator {{
+            image: none;
+            width: 0px;
         }}
         QToolButton[menuButton="true"]::menu-indicator {{
             subcontrol-origin: padding;
@@ -337,6 +374,25 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background-color: {hover_bg};
             border: 1px solid transparent;
             border-radius: 6px;
+        }}
+        QToolBar {{
+            spacing: 2px;
+            border: none;
+        }}
+        QToolBar::separator {{
+            width: 1px;
+            background: {divider};
+            margin: 5px 6px;
+        }}
+        QPushButton:focus, QToolButton:focus {{
+            border: 1px solid {accent};
+        }}
+        QListWidget:focus {{
+            border: 1px solid {accent};
+        }}
+        QLabel#emptyHint {{
+            color: {with_alpha(fg, 130)};
+            background: transparent;
         }}
         QToolButton:checked, QPushButton:checked {{
             background-color: {checked_bg};
@@ -446,6 +502,7 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             color: {fg};
         }}
         QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {{
+            placeholder-text-color: {with_alpha(fg, 120)};
             background-color: {field_bg};
             color: {fg};
             border: 1px solid {border};
@@ -501,20 +558,20 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             padding: 2px;
         }}
         QListWidget::item {{
-            border-radius: 4px;
+            border-radius: 6px;
             padding: 4px 6px;
-            margin: 1px 0;
+            margin: 1px 2px;
         }}
         QListWidget::item:selected {{
             background-color: {selection_bg};
             color: {fg};
-            border-radius: 4px;
+            border-radius: 6px;
         }}
         QListWidget::item:hover {{
             background-color: {hover_bg};
         }}
         QSplitter::handle {{
-            background-color: {border};
+            background-color: {border_dim};
         }}
         QCheckBox, QRadioButton {{
             color: {fg};
