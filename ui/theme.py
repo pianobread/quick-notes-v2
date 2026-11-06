@@ -296,6 +296,26 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             color: #888888;
             border-color: {border};
         }}
+        QLabel#titleLabel {{
+            color: {with_alpha(fg, 170)};
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.4px;
+        }}
+        QPushButton[primary="true"] {{
+            background-color: {accent};
+            color: {on_accent};
+            border: 1px solid {accent};
+            font-weight: 600;
+            padding: 4px 14px;
+        }}
+        QPushButton[primary="true"]:hover {{
+            background-color: {over(accent, with_alpha("#ffffff", 40))};
+            border: 1px solid {accent};
+        }}
+        QPushButton[primary="true"]:pressed {{
+            background-color: {over(accent, with_alpha("#000000", 50))};
+        }}
         #titleBrowseBtn, #titleSettingsBtn, #titleCloseBtn {{
             color: {fg};
             background: transparent;
@@ -321,12 +341,12 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
-            padding: 2px 4px;
+            padding: 5px 7px;
             min-height: 0px;
             min-width: 0px;
         }}
         QToolButton[menuButton="true"] {{
-            padding: 2px 18px 2px 6px;
+            padding: 5px 20px 5px 8px;
         }}
         QToolButton[menuButton="true"]::menu-indicator {{
             subcontrol-origin: padding;
@@ -337,6 +357,15 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background-color: {hover_bg};
             border: 1px solid transparent;
             border-radius: 6px;
+        }}
+        QToolBar {{
+            spacing: 2px;
+            border: none;
+        }}
+        QToolBar::separator {{
+            width: 1px;
+            background: {divider};
+            margin: 5px 6px;
         }}
         QToolButton:checked, QPushButton:checked {{
             background-color: {checked_bg};
@@ -501,20 +530,20 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             padding: 2px;
         }}
         QListWidget::item {{
-            border-radius: 4px;
+            border-radius: 6px;
             padding: 4px 6px;
-            margin: 1px 0;
+            margin: 1px 2px;
         }}
         QListWidget::item:selected {{
             background-color: {selection_bg};
             color: {fg};
-            border-radius: 4px;
+            border-radius: 6px;
         }}
         QListWidget::item:hover {{
             background-color: {hover_bg};
         }}
         QSplitter::handle {{
-            background-color: {border};
+            background-color: {border_dim};
         }}
         QCheckBox, QRadioButton {{
             color: {fg};

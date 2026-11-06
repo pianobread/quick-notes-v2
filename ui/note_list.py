@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from datetime import datetime
+
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
+    QStyle,
+    QStyledItemDelegate,
     QHBoxLayout,
     QLineEdit,
     QListWidget,
@@ -19,9 +25,67 @@ from PySide6.QtWidgets import (
 )
 
 from models.note import Note
+from ui import icons
 
 _NOTE_ID_ROLE = 1000
 _MODIFIED_ROLE = 1001
+
+
+def friendly_date(when: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """A short, human date for a note row: ``14:05``, ``Yesterday``, ``Mon``, ``12 Oct``, ``12 Oct 2024``."""
+    if when is None:
+        return ""
+    now = now or datetime.now()
+    days = (now.date() - when.date()).days
+    if days <= 0:
+        return when.strftime("%H:%M")
+    if days == 1:
+        return "Yesterday"
+    if days < 7:
+        return when.strftime("%a")
+    if when.year == now.year:
+        return f"{when.day} {when.strftime('%b')}"
+    return f"{when.day} {when.strftime('%b %Y')}"
+
+
+class _NoteDelegate(QStyledItemDelegate):
+    """Draws a row as a title with the modified date beside it. The row background (hover,
+    selection) still comes from the stylesheet."""
+
+    ROW_HEIGHT = 40
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(option.rect.width(), self.ROW_HEIGHT)
+
+    def paint(self, painter, option, index) -> None:
+        opt = option.__class__(option)
+        self.initStyleOption(opt, index)
+        title = opt.text
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+        color = opt.palette.color(QPalette.ColorRole.Text)
+        muted = QColor(color)
+        muted.setAlphaF(0.55)
+        rect = opt.rect.adjusted(10, 0, -10, 0)
+        date = friendly_date(index.data(_MODIFIED_ROLE))
+
+        painter.save()
+        small = QFont(opt.font)
+        small.setPointSizeF(max(7.0, opt.font.pointSizeF() * 0.85))
+        painter.setFont(small)
+        date_w = painter.fontMetrics().horizontalAdvance(date) + 4 if date else 0
+        painter.setPen(muted)
+        painter.drawText(QRect(rect.right() - date_w, rect.top(), date_w, rect.height()),
+                         int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), date)
+        painter.setFont(opt.font)
+        painter.setPen(color)
+        avail = max(10, rect.width() - date_w - 8)
+        elided = painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, avail)
+        painter.drawText(QRect(rect.left(), rect.top(), avail, rect.height()),
+                         int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elided)
+        painter.restore()
 
 
 class _NoteListWidget(QListWidget):
@@ -64,16 +128,22 @@ class NoteListPanel(QWidget):
         top_row.setSpacing(4)
         self._search_box = QLineEdit()
         self._search_box.setPlaceholderText("Search notes\u2026")
+        self._search_box.setClearButtonEnabled(True)
         self._search_box.textChanged.connect(self.search_changed)
         top_row.addWidget(self._search_box, 1)
 
         new_button = QPushButton("New")
         new_button.setToolTip("Create a new note")
+        new_button.setProperty("primary", True)     # accent-filled by ui/theme.py
+        new_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._icon_buttons = [(new_button, "plus")]
         new_button.clicked.connect(self.new_note_requested)
         top_row.addWidget(new_button)
         layout.addLayout(top_row)
 
         self._list = _NoteListWidget()
+        self._list.setItemDelegate(_NoteDelegate(self._list))
+        self._list.setMouseTracking(True)
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._show_context_menu)
@@ -88,6 +158,7 @@ class NoteListPanel(QWidget):
         self._delete_button.setToolTip("Delete selected note(s)")
         self._delete_button.clicked.connect(self._on_delete_clicked)
         bottom_row.addWidget(self._delete_button)
+        self._icon_buttons.append((self._delete_button, "trash"))
 
         self._export_button = QPushButton("Export")
         self._export_button.setToolTip("Export selected note(s) as JSON or PDF")
@@ -97,13 +168,23 @@ class NoteListPanel(QWidget):
         export_menu.addAction("As separate PDFs\u2026", lambda: self._on_export_pdf_clicked(True))
         self._export_button.setMenu(export_menu)
         bottom_row.addWidget(self._export_button)
+        self._icon_buttons.append((self._export_button, "export"))
 
         self._import_button = QPushButton("Import")
         self._import_button.setToolTip("Import notes from JSON file")
         self._import_button.clicked.connect(self.import_requested)
         bottom_row.addWidget(self._import_button)
+        self._icon_buttons.append((self._import_button, "import"))
 
         layout.addLayout(bottom_row)
+
+    def apply_icons(self, color: str) -> None:
+        """Tint the button icons (text stays beside them) with the theme's text colour."""
+        for button, name in self._icon_buttons:
+            if button.property("qnIconName"):
+                icons.retint(button, color, keep_text=True)
+            else:
+                icons.set_icon(button, name, color, keep_text=True, size=14)
 
     def set_notes(self, notes: List[Note], selected_id: Optional[int] = None) -> None:
         """Replace the list's rows. ``notes`` may be Notes or NoteSummary objects."""
