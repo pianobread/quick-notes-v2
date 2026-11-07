@@ -7,9 +7,8 @@
 # It runs when any of their sources change (and by hand: Actions > Build binaries > Run workflow).
 # On a push it then
 #   * publishes all three as one zip on a rolling release, `prebuilt-<branch>`
-#     (`python dev_tools/fetch_prebuilt.py` downloads it into resources/), and
-#   * commits the rebuilt DLL back to the branch when the Rust sources changed, because the DLL is
-#     the one binary the repo already tracks.
+#     (`python dev_tools/fetch_prebuilt.py` downloads it into resources/).
+# Nothing is committed back: no binary is tracked in git, so the history stays small.
 # Pull requests only build and test; they publish nothing. See docs/guides/build-and-ci.md.
 name: Build binaries
 
@@ -144,25 +143,3 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Prebuilt files ($GITHUB_REF_NAME)" \
             --notes "Built from ${GITHUB_SHA}. Run \`python dev_tools/fetch_prebuilt.py\` to put these into resources/."
-      # The DLL is tracked in git; keep it in step with its sources. Only when the Rust sources
-      # changed in this push, because a Windows rebuild is never byte-identical.
-      - name: Did the Rust sources change?
-        id: rust
-        if: github.event_name == 'push'
-        run: |
-          before="${{ github.event.before }}"
-          if [ "${before//0/}" = "" ] || ! git cat-file -e "$before" 2>/dev/null \
-             || git diff --name-only "$before" "$GITHUB_SHA" -- native/ratex_bridge ':!native/ratex_bridge/README.md' | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Commit the rebuilt DLL
-        if: steps.rust.outputs.changed == 'true'
-        run: |
-          cp stage/native/quick_notes_ratex_bridge.dll resources/native/quick_notes_ratex_bridge.dll
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add resources/native/quick_notes_ratex_bridge.dll
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Rebuild quick_notes_ratex_bridge.dll [skip ci]"
-          git pull --rebase origin "$GITHUB_REF_NAME"
-          git push origin "HEAD:$GITHUB_REF_NAME"

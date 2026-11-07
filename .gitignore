@@ -19,3 +19,11 @@ resources/native/QuickNotes.WebHost.exe
 native/webhost/**/bin/
 native/webhost/**/obj/
 native/webhost/out/
+
+# Compiled binaries are never committed (CI publishes them; dev_tools/fetch_prebuilt.py fetches them)
+resources/native/*.dll
+resources/native/*.exe
+dev_tools/lib/*.so
+*.so
+*.dll
+*.exe
