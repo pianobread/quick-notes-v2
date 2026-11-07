@@ -134,7 +134,7 @@ def load_icon(name: str, color: str, size: int = DEFAULT_SIZE, ratio: Optional[f
 
 
 def set_icon(button: QAbstractButton, name: str, color: str, fallback: Optional[str] = None,
-             size: int = DEFAULT_SIZE, keep_text: bool = False) -> bool:
+             size: int = DEFAULT_SIZE, keep_text: bool = False, gap: int = 0) -> bool:
     """Give ``button`` the icon ``name`` in ``color`` and clear its text. Without the file the
     button shows ``fallback`` (when given) and keeps working. Returns True when an icon is shown.
 
@@ -144,6 +144,8 @@ def set_icon(button: QAbstractButton, name: str, color: str, fallback: Optional[
     button.setProperty("qnIconPx", size)
     # keep_text: an icon *beside* the label (the note list's buttons) rather than replacing it.
     button.setProperty("qnIconKeepText", bool(keep_text))
+    # gap: extra empty pixels after the icon, i.e. the distance between icon and label.
+    button.setProperty("qnIconGap", max(0, int(gap)))
     if keep_text and not button.property("qnIconFallback"):
         button.setProperty("qnIconFallback", button.text())
     return _apply(button, color)
@@ -156,6 +158,23 @@ def retint(button: QAbstractButton, color: str, keep_text: bool = False) -> bool
     return _apply(button, color)
 
 
+def _pad_right(icon: QIcon, size: int, gap: int) -> QIcon:
+    """The same icon on a canvas ``gap`` pixels wider, glyph at the left: a button draws icon
+    and text side by side, so the empty strip becomes the space between them."""
+    padded = QIcon()
+    for mode in (QIcon.Mode.Normal, QIcon.Mode.Disabled):
+        source = icon.pixmap(QSize(size, size), mode)
+        ratio = source.devicePixelRatio() or 1.0
+        canvas = QPixmap(int(round((size + gap) * ratio)), int(round(size * ratio)))
+        canvas.fill(Qt.GlobalColor.transparent)
+        canvas.setDevicePixelRatio(ratio)
+        painter = QPainter(canvas)
+        painter.drawPixmap(0, 0, source)
+        painter.end()
+        padded.addPixmap(canvas, mode)
+    return padded
+
+
 def _apply(button: QAbstractButton, color: str) -> bool:
     name = str(button.property("qnIconName"))
     size = int(button.property("qnIconPx") or DEFAULT_SIZE)
@@ -164,8 +183,11 @@ def _apply(button: QAbstractButton, color: str) -> bool:
         button.setIcon(QIcon())
         button.setText(str(button.property("qnIconFallback") or ""))
         return False
+    gap = int(button.property("qnIconGap") or 0)
+    if gap:
+        icon = _pad_right(icon, size, gap)
     button.setIcon(icon)
-    button.setIconSize(QSize(size, size))
+    button.setIconSize(QSize(size + gap, size))
     if not button.property("qnIconKeepText"):
         button.setText("")
     return True

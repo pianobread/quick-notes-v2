@@ -171,6 +171,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
 
         self.editor = NoteEditor()
         self.editor.content_changed.connect(self._on_editor_changed)
+        self.editor.escape_pressed.connect(self._close_note_list)
         self.editor.equation_prefs_changed.connect(self.equation_prefs_changed)
         # The symbol / tools panel beside the window while an equation is edited in place.
         self._equation_panel = EquationPanelController(self, self.editor)
@@ -248,6 +249,11 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.note_list.setVisible(not self.note_list.isVisible())
         if self.note_list.isVisible():
             self.note_list.focus_search()
+
+    def _close_note_list(self) -> None:
+        """Esc in the editor closes the note list when it is open."""
+        if self.note_list.isVisible():
+            self.note_list.setVisible(False)
 
     def _on_list_leave(self, opened: bool) -> None:
         """Esc / Enter in the note list: back to writing. Esc also closes the list."""

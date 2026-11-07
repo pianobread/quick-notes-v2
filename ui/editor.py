@@ -50,6 +50,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
     equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
     equation_session_changed = Signal(bool)  # an equation became live (True) / the live one was left (False)
     equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
+    escape_pressed = Signal()                # Esc in the editor (the window uses it to close the note list)
     chemistry_new_requested = Signal()       # the person asked for a new chemistry diagram at the caret
     diagram_new_requested = Signal()         # ... for a new flowchart / mind map
     chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting it); every kind of component
@@ -1150,7 +1151,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
 
     def _finish_picture_resize(self) -> None:
         self._resize_drag = None
-        self.viewport().unsetCursor()
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)   # QTextEdit's default; unsetCursor() would drop it to the arrow
         self.viewport().update()
 
     # -- double click to edit equation or resize image ---------------------
@@ -1250,7 +1251,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             if handle is not None:
                 self.viewport().setCursor(self._HANDLE_CURSORS[handle])
             elif event.buttons() == Qt.MouseButton.NoButton:
-                self.viewport().unsetCursor()
+                self.viewport().setCursor(Qt.CursorShape.IBeamCursor)   # QTextEdit's default; unsetCursor() would drop it to the arrow
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
@@ -1294,6 +1295,8 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             return
         modifiers = event.modifiers()
         key = event.key()
+        if key == Qt.Key.Key_Escape and not modifiers:
+            self.escape_pressed.emit()
 
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)

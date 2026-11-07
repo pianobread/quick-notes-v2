@@ -31,15 +31,26 @@ from ui import icons
 _NOTE_ID_ROLE = 1000
 _MODIFIED_ROLE = 1001
 
+# Clock style for the times in the note list: True = 2:05 PM, False = 14:05.
+USE_12_HOUR_CLOCK = True
+
+
+def clock_text(when: datetime) -> str:
+    """The time of day of ``when`` in the style chosen by ``USE_12_HOUR_CLOCK``."""
+    if not USE_12_HOUR_CLOCK:
+        return when.strftime("%H:%M")
+    hour = when.hour % 12 or 12
+    return f"{hour}:{when.minute:02d} {'AM' if when.hour < 12 else 'PM'}"
+
 
 def friendly_date(when: Optional[datetime], now: Optional[datetime] = None) -> str:
-    """A short, human date for a note row: ``14:05``, ``Yesterday``, ``Mon``, ``12 Oct``, ``12 Oct 2024``."""
+    """A short, human date for a note row: ``14:05`` (or ``2:05 PM``), ``Yesterday``, ``Mon``, ``12 Oct``, ``12 Oct 2024``."""
     if when is None:
         return ""
     now = now or datetime.now()
     days = (now.date() - when.date()).days
     if days <= 0:
-        return when.strftime("%H:%M")
+        return clock_text(when)
     if days == 1:
         return "Yesterday"
     if days < 7:
@@ -102,7 +113,7 @@ class _NoteListWidget(QListWidget):
             item = self.itemAt(event.pos())
             modified = item.data(_MODIFIED_ROLE) if item is not None else None
             if modified is not None:
-                QToolTip.showText(event.globalPos(), modified.strftime("%Y-%m-%d %H:%M"), self)
+                QToolTip.showText(event.globalPos(), f"{modified:%Y-%m-%d} {clock_text(modified)}", self)
             else:
                 QToolTip.hideText()
             return True
@@ -110,6 +121,14 @@ class _NoteListWidget(QListWidget):
 
 
 class NoteListPanel(QWidget):
+    # -- button icons (New / Delete / Export / Import) -------------------------------------
+    # Icons are switched off for now. To bring them back set SHOW_BUTTON_ICONS = True (the
+    # files resources/icons/plus.svg, trash.svg, export.svg and import.svg must exist; they
+    # are currently renamed "... (not used).svg").
+    SHOW_BUTTON_ICONS = True
+    BUTTON_ICON_SIZE = 14        # icon width/height in pixels (it was 16)
+    BUTTON_ICON_GAP = 6          # pixels between an icon and its label
+
     note_selected = Signal(int)
     new_note_requested = Signal()
     delete_requested = Signal(list)
@@ -141,7 +160,7 @@ class NoteListPanel(QWidget):
         new_button.setToolTip("Create a new note")
         new_button.setProperty("primary", True)     # accent-filled by ui/theme.py
         new_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._icon_buttons = [(new_button, "plus")]
+        self._icon_buttons = [(new_button, "plus")] if self.SHOW_BUTTON_ICONS else []
         new_button.clicked.connect(self.new_note_requested)
         top_row.addWidget(new_button)
         layout.addLayout(top_row)
@@ -175,7 +194,8 @@ class NoteListPanel(QWidget):
         self._delete_button.setToolTip("Delete selected note(s)")
         self._delete_button.clicked.connect(self._on_delete_clicked)
         bottom_row.addWidget(self._delete_button)
-        self._icon_buttons.append((self._delete_button, "trash"))
+        if self.SHOW_BUTTON_ICONS:
+            self._icon_buttons.append((self._delete_button, "trash"))
 
         self._export_button = QPushButton("Export")
         self._export_button.setToolTip("Export selected note(s) as JSON or PDF")
@@ -185,13 +205,15 @@ class NoteListPanel(QWidget):
         export_menu.addAction("As separate PDFs\u2026", lambda: self._on_export_pdf_clicked(True))
         self._export_button.setMenu(export_menu)
         bottom_row.addWidget(self._export_button)
-        self._icon_buttons.append((self._export_button, "export"))
+        if self.SHOW_BUTTON_ICONS:
+            self._icon_buttons.append((self._export_button, "export"))
 
         self._import_button = QPushButton("Import")
         self._import_button.setToolTip("Import notes from JSON file")
         self._import_button.clicked.connect(self.import_requested)
         bottom_row.addWidget(self._import_button)
-        self._icon_buttons.append((self._import_button, "import"))
+        if self.SHOW_BUTTON_ICONS:
+            self._icon_buttons.append((self._import_button, "import"))
 
         layout.addLayout(bottom_row)
 
@@ -214,7 +236,8 @@ class NoteListPanel(QWidget):
             if button.property("qnIconName"):
                 icons.retint(button, tint)
             else:
-                icons.set_icon(button, name, tint, keep_text=True, size=16)
+                icons.set_icon(button, name, tint, keep_text=True,
+                               size=self.BUTTON_ICON_SIZE, gap=self.BUTTON_ICON_GAP)
 
     def set_notes(self, notes: List[Note], selected_id: Optional[int] = None) -> None:
         """Replace the list's rows. ``notes`` may be Notes or NoteSummary objects."""

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QToolBar,
     QToolButton,
+    QWidget,
 )
 
 from ui import icons, message_box
@@ -32,6 +33,11 @@ class EditorToolbar(QToolBar):
 
         self._icon_color = ""
         self._icon_buttons = []       # (button, icon name): drawn from resources/icons when present
+        # Breathing room before the first button (QToolBar ignores setContentsMargins for its
+        # row, so it is a real item; ``_relayout`` reserves the same amount at the right edge).
+        self._lead = QWidget()
+        self._lead.setFixedSize(self._EDGE_PAD, 24)
+        self._lead_action = self.addWidget(self._lead)
         self._btn_bold = self._add_action("B", "Bold (Ctrl+B)", editor.toggle_bold, checkable=True, icon="bold")
         self._btn_italic = self._add_action("I", "Italic (Ctrl+I)", editor.toggle_italic, checkable=True, icon="italic")
         self._btn_underline = self._add_action("U", "Underline (Ctrl+U)", editor.toggle_underline, checkable=True, icon="underline")
@@ -70,7 +76,6 @@ class EditorToolbar(QToolBar):
         self.add_insert_entry("Chemistry diagram", self._editor.new_chemistry)
         self.add_insert_entry("Flowchart / mind map", self._editor.new_flowchart)
 
-        self._build_overflow()
         self._build_overflow()
         self._editor.cursorPositionChanged.connect(self.update_format_states)
         self._editor.currentCharFormatChanged.connect(lambda _: self.update_format_states())
@@ -216,13 +221,18 @@ class EditorToolbar(QToolBar):
         self._icon_buttons.append((button, "more"))
         self._shown: set = set()                       # ids of the actions currently in the row
 
+    _EDGE_PAD = 10                  # empty space before the first button and after the last
+
     def _element_width(self, action: QAction) -> int:
-        """Pixels an item needs in the row (fixed button sizes, plus the layout's spacing)."""
+        """Pixels an item takes in the row: its real width (a fixed-size button, a divider, or
+        the combo box's size hint) plus the gap the layout puts after it."""
         widget = self.widgetForAction(action)
-        if widget is None:                                 # a separator
-            return 16
-        capped = widget.maximumWidth() < 1000             # the stylesheet zeroes min-width
-        return (widget.maximumWidth() if capped else widget.sizeHint().width()) + 3
+        spacing = max(self.layout().spacing(), 0)
+        if widget is None:
+            return 10 + spacing
+        if widget.maximumWidth() < 1000:                   # fixed size (the stylesheet zeroes min-width)
+            return widget.maximumWidth() + spacing
+        return widget.sizeHint().width() + spacing
 
     def _relayout(self) -> None:
         """Keep every button at its full size; whatever does not fit, from the end of the row,
@@ -232,12 +242,13 @@ class EditorToolbar(QToolBar):
             if i:
                 sequence.append((self._seps[i - 1], i))
             sequence.extend((a, i) for a in group)
-        margins = self.contentsMargins()
-        room = self.width() - margins.left() - margins.right() - 6
+        # QToolBar lays its row out edge to edge (contentsMargins are not applied), so the
+        # padding is the leading spacer plus the same amount kept free on the right.
+        room = self.width() - self._element_width(self._lead_action) - self._EDGE_PAD
         widths = [self._element_width(a) for a, _g in sequence]
         cut = len(sequence)
         if sum(widths) > room:
-            room -= self._more_button.width() + 3
+            room -= self._element_width(self._more_action)
             used, cut = 0, 0
             while cut < len(sequence) and used + widths[cut] <= room:
                 used += widths[cut]
