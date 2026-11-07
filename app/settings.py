@@ -305,6 +305,7 @@ def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, 
             accent=settings.accent_color or palette.get("accent_color"),
             text=settings.text_color or None,
             name=palette.get("name", ""),
+            secondary=palette.get("secondary_accent"),
         )
         return palette
 
@@ -322,9 +323,11 @@ def resolve_theme(settings: Settings, is_dark_system: bool = True) -> Dict[str, 
 
     accent_rgb = ensure_contrast(parse_color(accent), parse_color(palette["background_color"]), ACCENT_CONTRAST)
     palette["accent_color"] = to_hex(accent_rgb)
-    palette["checked_bg"] = _make_rgba(palette["accent_color"], 80)
-    palette["checked_border"] = palette["accent_color"]
-    palette["selection_bg"] = _make_rgba(palette["accent_color"], 90)
+    if not palette.get("secondary_accent"):
+        # (a theme with a secondary accent keeps its selection / toggle colours from it)
+        palette["checked_bg"] = _make_rgba(palette["accent_color"], 80)
+        palette["checked_border"] = palette["accent_color"]
+        palette["selection_bg"] = _make_rgba(palette["accent_color"], 90)
 
     return palette
 

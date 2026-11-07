@@ -17,11 +17,11 @@ import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
     QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QToolButton,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -65,24 +65,69 @@ class _ThemeTile(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setText(caption)
         self.setIconSize(QSize(64, 40))
-        self.setFixedSize(82, 74)
+        self.setFixedSize(94, 74)
         self.setIcon(QIcon(self._paint(palette)))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(caption)
 
     @staticmethod
     def _paint(palette: Dict[str, str]) -> QPixmap:
+        """A tiny note window in the theme's colours: list pane, text lines, accent button and,
+        when the theme has one, the secondary accent as a dot."""
         pm = QPixmap(64, 40)
         pm.fill(QColor(palette.get("background_color", "#1e1e1e")))
         p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(palette.get("text_color", "#f0f0f0")))
-        p.drawRoundedRect(8, 10, 34, 5, 2, 2)
-        p.drawRoundedRect(8, 20, 46, 5, 2, 2)
+        p.fillRect(0, 0, 18, 40, QColor(palette.get("secondary_background", "#2d2d2d")))
+        text = QColor(palette.get("text_color", "#f0f0f0"))
+        p.setBrush(text)
+        for y, w in ((8, 9), (15, 7), (22, 8)):
+            p.drawRoundedRect(4, y, w, 3, 1.5, 1.5)
+        p.drawRoundedRect(24, 8, 28, 5, 2, 2)
+        p.drawRoundedRect(24, 17, 34, 4, 2, 2)
         p.setBrush(QColor(palette.get("accent_color", "#4c9ffe")))
-        p.drawRoundedRect(8, 30, 22, 5, 2, 2)
+        p.drawRoundedRect(24, 28, 22, 7, 3.5, 3.5)
+        second = palette.get("secondary_accent")
+        if second:
+            p.setBrush(QColor(second))
+            p.drawEllipse(50, 28, 7, 7)
+        p.setPen(QColor(palette.get("border_color", "#3e3e3e")))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(0, 0, 63, 39)
         p.end()
         return pm
+
+
+class _NewThemeTile(QToolButton):
+    """The "+" tile at the end of the theme row: opens the theme creator."""
+
+    def __init__(self):
+        super().__init__()
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setText("New")
+        self.setIconSize(QSize(64, 40))
+        self.setFixedSize(94, 74)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Create a theme from a colour: complementary, pastel and more")
+        self.setAccessibleName("Create a new theme")
+        pm = QPixmap(64, 40)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor(138, 138, 138, 210))
+        pen.setStyle(Qt.PenStyle.DashLine)
+        pen.setWidthF(1.4)
+        p.setPen(pen)
+        p.drawRoundedRect(1, 1, 62, 38, 6, 6)
+        pen.setStyle(Qt.PenStyle.SolidLine)
+        pen.setWidthF(2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawLine(32, 12, 32, 28)
+        p.drawLine(24, 20, 40, 20)
+        p.end()
+        self.setIcon(QIcon(pm))
 
 
 class SettingsWindow(ThemedDialog):
@@ -431,9 +476,10 @@ class SettingsWindow(ThemedDialog):
         row = QHBoxLayout()
         row.addWidget(QLabel("Your themes:"))
         self._preset_combo = QComboBox()
-        self._preset_combo.setMinimumWidth(130)
+        self._preset_combo.setMinimumWidth(90)
+        self._preset_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         row.addWidget(self._preset_combo)
-        for caption, slot in (("Add...", self._add_preset), ("Edit...", self._edit_preset),
+        for caption, slot in (("Create...", self._add_preset), ("Edit...", self._edit_preset),
                               ("Delete", self._delete_preset), ("Export...", self._export_preset),
                               ("Import...", self._import_preset)):
             b = QPushButton(caption)
@@ -463,6 +509,9 @@ class SettingsWindow(ThemedDialog):
             tile.clicked.connect(lambda _=False, k=key: self._pick_theme(k))
             self._tile_row.addWidget(tile)
             self._tiles[key] = tile
+        new_tile = _NewThemeTile()
+        new_tile.clicked.connect(self._add_preset)
+        self._tile_row.addWidget(new_tile)
         self._tile_row.addStretch(1)
         self._check_tile(self._current.appearance_mode)
 

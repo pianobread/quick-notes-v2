@@ -8,13 +8,16 @@ import base64
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QPoint, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QPoint, QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QImage,
     QImageReader,
     QKeySequence,
+    QPainter,
+    QPen,
     QPixmap,
     QTextCharFormat,
     QTextCursor,
@@ -47,6 +50,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
     equation_prefs_changed = Signal(dict)   # {favorites|last_mode|palette_open|dialog_size|...: ...}
     equation_session_changed = Signal(bool)  # an equation became live (True) / the live one was left (False)
     equation_dialog_opened = Signal(object)  # the (non-modal) EquationDialog, so a window group can track it
+    escape_pressed = Signal()                # Esc in the editor (the window uses it to close the note list)
     chemistry_new_requested = Signal()       # the person asked for a new chemistry diagram at the caret
     diagram_new_requested = Signal()         # ... for a new flowchart / mind map
     chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting it); every kind of component
@@ -85,6 +89,8 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         self._equation_target: Optional[QTextCursor] = None   # where the dialog inserts
         self._equation_replacing = False
         self.textChanged.connect(self.content_changed)
+        self._resize_drag: Optional[dict] = None   # a picture handle being dragged
+        self.selectionChanged.connect(self.viewport().update)   # handles follow the selection
 
     # -- persistence helpers --------------------------------------------
 
@@ -275,7 +281,33 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         self.mergeCurrentCharFormat(char_fmt)
 
     def set_alignment(self, alignment: Qt.AlignmentFlag) -> None:
-        self.setAlignment(alignment)
+        """Align the selected paragraphs (or the current one): left, centre, right.
+        Pictures and equations on those lines move with the text."""
+        self.setAlignment(alignment | Qt.AlignmentFlag.AlignAbsolute)
+        self.content_changed.emit()
+        self.viewport().update()
+
+    def align_left(self) -> None:
+        self.set_alignment(Qt.AlignmentFlag.AlignLeft)
+
+    def align_center(self) -> None:
+        self.set_alignment(Qt.AlignmentFlag.AlignHCenter)
+
+    def align_right(self) -> None:
+        self.set_alignment(Qt.AlignmentFlag.AlignRight)
+
+    def set_text_color(self, color: Optional[QColor]) -> None:
+        """Colour the selected text (or the word at the caret). ``None`` goes back to the
+        theme's own text colour."""
+        fmt = QTextCharFormat()
+        if color is None or not QColor(color).isValid():
+            # A NoBrush foreground is "no explicit colour": drawn in the palette colour and
+            # left out of the saved HTML.
+            fmt.setForeground(QBrush(Qt.BrushStyle.NoBrush))
+        else:
+            fmt.setForeground(QColor(color))
+        self._merge_char_format(fmt)
+        self.content_changed.emit()
 
     def increase_font_size(self, delta: float = 2.0) -> None:
         self._change_font_size(abs(delta))
@@ -993,6 +1025,135 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         del_action = menu.addAction("Delete Image")
         del_action.triggered.connect(lambda _=False, c=cursor: self._delete_image(c))
 
+    # -- dragging a picture's corner handles to resize it ---------------------------------
+
+    _HANDLE = 9                                   # handle square, logical pixels
+    _HANDLE_CURSORS = {
+        "nw": Qt.CursorShape.SizeFDiagCursor, "se": Qt.CursorShape.SizeFDiagCursor,
+        "ne": Qt.CursorShape.SizeBDiagCursor, "sw": Qt.CursorShape.SizeBDiagCursor,
+    }
+    _MIN_PICTURE_WIDTH = 40
+    _MAX_PICTURE_WIDTH = 2000
+
+    def _selected_picture(self) -> Optional[QTextCursor]:
+        """A cursor selecting the one plain picture that is selected (not an equation or a
+        diagram), or None."""
+        cursor = self.textCursor()
+        if not cursor.hasSelection() or cursor.selectionEnd() - cursor.selectionStart() != 1:
+            return None
+        if self.document().characterAt(cursor.selectionStart()) != self._OBJECT_CHAR:
+            return None
+        fmt = cursor.charFormat()
+        if not fmt.isImageFormat():
+            return None
+        name = fmt.toImageFormat().name()
+        if is_equation_name(name) or is_component_name(name):
+            return None
+        return cursor
+
+    def _picture_rect(self, cursor: QTextCursor) -> Optional[QRectF]:
+        """Where the picture ``cursor`` selects is drawn, in viewport coordinates."""
+        document = self.document()
+        position = cursor.selectionStart()
+        block = document.findBlock(position)
+        layout = block.layout()
+        if layout is None or layout.lineCount() == 0:
+            return None
+        offset = position - block.position()
+        line = layout.lineForTextPosition(offset)
+        if not line.isValid():
+            return None
+        fmt = cursor.charFormat().toImageFormat()
+        size = self._image_handler.intrinsicSize(document, position, fmt)
+        origin = layout.position()
+        x = origin.x() + line.cursorToX(offset)[0]
+        bottom = origin.y() + line.y() + line.ascent()      # inline pictures sit on the baseline
+        rect = QRectF(x, bottom - size.height(), size.width(), size.height())
+        return rect.translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
+
+    def _handle_rects(self, rect: QRectF) -> dict:
+        h = float(self._HANDLE)
+        return {
+            "nw": QRectF(rect.left() - h / 2, rect.top() - h / 2, h, h),
+            "ne": QRectF(rect.right() - h / 2, rect.top() - h / 2, h, h),
+            "sw": QRectF(rect.left() - h / 2, rect.bottom() - h / 2, h, h),
+            "se": QRectF(rect.right() - h / 2, rect.bottom() - h / 2, h, h),
+        }
+
+    def _handle_at(self, point) -> Optional[str]:
+        picture = self._selected_picture()
+        if picture is None:
+            return None
+        rect = self._picture_rect(picture)
+        if rect is None:
+            return None
+        pos = QPointF(point)
+        for name, box in self._handle_rects(rect).items():
+            if box.adjusted(-3, -3, 3, 3).contains(pos):
+                return name
+        return None
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        picture = self._selected_picture()
+        if picture is None:
+            return
+        rect = self._picture_rect(picture)
+        if rect is None:
+            return
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        accent = QColor(self._accent_color)
+        painter.setPen(QPen(accent, 1.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+        painter.setBrush(QColor("#ffffff"))
+        for box in self._handle_rects(rect).values():
+            painter.drawRect(box)
+        painter.end()
+
+    def _begin_picture_resize(self, handle: str, event) -> None:
+        picture = self._selected_picture()
+        rect = self._picture_rect(picture)
+        fmt = picture.charFormat().toImageFormat()
+        self._resize_drag = {
+            "cursor": QTextCursor(picture), "handle": handle, "x": event.position().x(),
+            "width": max(rect.width(), 1.0), "height": max(rect.height(), 1.0), "started": False,
+        }
+
+    def _update_picture_resize(self, event) -> None:
+        drag = self._resize_drag
+        dx = event.position().x() - drag["x"]
+        if drag["handle"] in ("nw", "sw"):
+            dx = -dx                                      # dragging a left handle outwards = wider
+        limit = max(self._MIN_PICTURE_WIDTH, self.viewport().width() - 24)
+        limit = min(self._MAX_PICTURE_WIDTH, max(limit, drag["width"]))
+        width = min(max(drag["width"] + dx, self._MIN_PICTURE_WIDTH), limit)
+        width = round(width)
+        cursor = QTextCursor(drag["cursor"])
+        fmt = cursor.charFormat()
+        if not fmt.isImageFormat():
+            return
+        image_format = fmt.toImageFormat()
+        if round(image_format.width()) == width and drag["started"]:
+            return
+        image_format.setWidth(float(width))
+        image_format.setHeight(width * drag["height"] / drag["width"])
+        # One drag is one undo step: the first change opens it, the rest join it.
+        if drag["started"]:
+            cursor.joinPreviousEditBlock()
+        else:
+            cursor.beginEditBlock()
+            drag["started"] = True
+        cursor.setCharFormat(image_format)
+        cursor.endEditBlock()
+        self.viewport().update()
+
+    def _finish_picture_resize(self) -> None:
+        self._resize_drag = None
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)   # QTextEdit's default; unsetCursor() would drop it to the arrow
+        self.viewport().update()
+
     # -- double click to edit equation or resize image ---------------------
 
     def mouseDoubleClickEvent(self, event) -> None:
@@ -1033,6 +1194,22 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             if hit is not None and self.begin_equation_edit(hit.selectionStart(), point=event.position()):
                 event.accept()
                 return
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self._handle_at(event.position())
+            if handle is not None:
+                self._begin_picture_resize(handle, event)
+                event.accept()
+                return
+            if not event.modifiers() & (Qt.KeyboardModifier.ShiftModifier
+                                        | Qt.KeyboardModifier.ControlModifier):
+                hit = self._object_cursor_at(event.position().toPoint())
+                if hit is not None:
+                    name = hit.charFormat().toImageFormat().name()
+                    if not is_equation_name(name) and not is_component_name(name):
+                        self.setTextCursor(hit)          # select the picture: shows its handles
+                        self.setFocus()
+                        event.accept()
+                        return
         cursor = self.cursorForPosition(event.position().toPoint())
         block_text = cursor.block().text()
         pos_in_block = cursor.positionInBlock()
@@ -1065,10 +1242,23 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         return super().viewportEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._resize_drag is not None:
+            self._update_picture_resize(event)
+            event.accept()
+            return
         if not self._live_mouse_move(event):
+            handle = self._handle_at(event.position())
+            if handle is not None:
+                self.viewport().setCursor(self._HANDLE_CURSORS[handle])
+            elif event.buttons() == Qt.MouseButton.NoButton:
+                self.viewport().setCursor(Qt.CursorShape.IBeamCursor)   # QTextEdit's default; unsetCursor() would drop it to the arrow
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._resize_drag is not None:
+            self._finish_picture_resize()
+            event.accept()
+            return
         if not self._live_mouse_release(event):
             super().mouseReleaseEvent(event)
 
@@ -1105,6 +1295,8 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             return
         modifiers = event.modifiers()
         key = event.key()
+        if key == Qt.Key.Key_Escape and not modifiers:
+            self.escape_pressed.emit()
 
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
@@ -1147,6 +1339,18 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
                 return
             if key == Qt.Key.Key_F and shift:
                 self.cycle_font_family()
+                event.accept()
+                return
+            if key == Qt.Key.Key_E and not shift:
+                self.align_center()
+                event.accept()
+                return
+            if key == Qt.Key.Key_L and not shift:
+                self.align_left()
+                event.accept()
+                return
+            if key == Qt.Key.Key_R and not shift:
+                self.align_right()
                 event.accept()
                 return
             if key == Qt.Key.Key_L and shift:

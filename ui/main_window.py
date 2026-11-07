@@ -41,7 +41,7 @@ class _DragStrip(QWidget):
         super().__init__(main_window)
         self._window = main_window
         self._drag_offset: Optional[QPoint] = None
-        self.setFixedHeight(34)
+        self.setFixedHeight(26)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
 
     def mousePressEvent(self, event) -> None:
@@ -111,8 +111,8 @@ class MainWindow(ThemedWindowMixin, QWidget):
 
         self._drag_strip = _DragStrip(self)
         strip_layout = QHBoxLayout(self._drag_strip)
-        strip_layout.setContentsMargins(14, 0, 8, 0)
-        strip_layout.setSpacing(4)
+        strip_layout.setContentsMargins(10, 0, 5, 0)
+        strip_layout.setSpacing(2)
 
         self._title_label = QLabel("Quick Notes")
         self._title_label.setObjectName("titleLabel")
@@ -122,7 +122,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._browse_button = QPushButton("\u2630")
         self._browse_button.setObjectName("titleBrowseBtn")
         self._browse_button.setToolTip("Browse notes")
-        self._browse_button.setFixedSize(28, 26)
+        self._browse_button.setFixedSize(22, 20)
         self._browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._browse_button.clicked.connect(self._toggle_note_list)
         strip_layout.addWidget(self._browse_button)
@@ -130,7 +130,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._settings_button = QPushButton("\u2699")
         self._settings_button.setObjectName("titleSettingsBtn")
         self._settings_button.setToolTip("Settings")
-        self._settings_button.setFixedSize(28, 26)
+        self._settings_button.setFixedSize(22, 20)
         self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._settings_button.clicked.connect(self.settings_requested)
         strip_layout.addWidget(self._settings_button)
@@ -138,7 +138,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._hide_button = QPushButton("\u2715")
         self._hide_button.setObjectName("titleCloseBtn")
         self._hide_button.setToolTip("Hide (Quick Notes keeps running in the tray)")
-        self._hide_button.setFixedSize(28, 26)
+        self._hide_button.setFixedSize(22, 20)
         self._hide_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hide_button.clicked.connect(self.hide_requested)
         strip_layout.addWidget(self._hide_button)
@@ -160,6 +160,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.note_list.export_pdf_requested.connect(self.export_pdf_requested)
         self.note_list.import_requested.connect(self.import_requested)
         self.note_list.search_changed.connect(self.search_changed)
+        self.note_list.leave_requested.connect(self._on_list_leave)
         self.note_list.setVisible(False)
         self._splitter.addWidget(self.note_list)
 
@@ -170,6 +171,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
 
         self.editor = NoteEditor()
         self.editor.content_changed.connect(self._on_editor_changed)
+        self.editor.escape_pressed.connect(self._close_note_list)
         self.editor.equation_prefs_changed.connect(self.equation_prefs_changed)
         # The symbol / tools panel beside the window while an equation is edited in place.
         self._equation_panel = EquationPanelController(self, self.editor)
@@ -199,6 +201,16 @@ class MainWindow(ThemedWindowMixin, QWidget):
         grip_row.addStretch(1)
         grip_row.addWidget(QSizeGrip(self))
         outer.addLayout(grip_row)
+
+        # Ctrl+N: a new note, while this window has the keyboard (the global shortcut in
+        # Settings works from any program).
+        self._new_note_shortcut = QShortcut(QKeySequence("Ctrl+N"), self)
+        self._new_note_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._new_note_shortcut.activated.connect(self.new_note_requested)
+        # Icon-only buttons need a name for screen readers and a tooltip that says the key.
+        self._browse_button.setToolTip("Browse notes (Ctrl+K to search)")
+        for button in (self._browse_button, self._settings_button, self._hide_button):
+            button.setAccessibleName(button.toolTip().split(" (")[0])
 
         # Ctrl+Shift+P: export the note being edited as a PDF.
         self._export_pdf_shortcut = QShortcut(QKeySequence("Ctrl+Shift+P"), self)
@@ -237,6 +249,17 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.note_list.setVisible(not self.note_list.isVisible())
         if self.note_list.isVisible():
             self.note_list.focus_search()
+
+    def _close_note_list(self) -> None:
+        """Esc in the editor closes the note list when it is open."""
+        if self.note_list.isVisible():
+            self.note_list.setVisible(False)
+
+    def _on_list_leave(self, opened: bool) -> None:
+        """Esc / Enter in the note list: back to writing. Esc also closes the list."""
+        if not opened:
+            self.note_list.setVisible(False)
+        self.editor.setFocus()
 
     def toggle_note_search(self) -> None:
         """The "search notes" shortcut: open the note list with the cursor in its search box
@@ -357,10 +380,11 @@ class MainWindow(ThemedWindowMixin, QWidget):
             if button.property("qnIconName"):
                 icons.retint(button, color)
             else:
-                icons.set_icon(button, name, color)
+                icons.set_icon(button, name, color, size=14)
         note_list = getattr(self, "note_list", None)
         if note_list is not None:
-            note_list.apply_icons(color)
+            from ui.theme import on_accent_color
+            note_list.apply_icons(color, on_accent_color(self.appearance.theme))
         toolbar = getattr(self, "toolbar", None)
         if toolbar is not None:
             toolbar.apply_icons(color)

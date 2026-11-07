@@ -26,6 +26,8 @@ one at a time.
 | `code` | code format |
 | `size-up` `size-down` | text size |
 | `font` | cycle font |
+| `align-left` `align-center` `align-right` | paragraph alignment |
+| `text-color` | text colour menu |
 | `link` | insert link |
 | `insert` | the Insert menu (Image, Chemistry diagram, ...) |
 | `equation` | insert equation |
