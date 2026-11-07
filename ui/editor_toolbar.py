@@ -40,7 +40,7 @@ class EditorToolbar(QToolBar):
 
         self._heading_box = QComboBox()
         self._heading_box.setAccessibleName("Text style")
-        self._heading_box.setFixedWidth(86)
+        #self._heading_box.setFixedWidth(86)
         self._heading_box.setFixedHeight(24)
         self._heading_box.setStyleSheet("QComboBox { padding: 1px 6px; min-height: 0px; }")
         self._heading_box.addItems(["Normal", "Heading 1", "Heading 2", "Heading 3"])
@@ -91,7 +91,7 @@ class EditorToolbar(QToolBar):
         button.setText(label)
         button.setToolTip(tooltip)
         button.setCheckable(checkable)
-        button.setFixedSize(26, 24)
+        button.setFixedSize(24, 24)
         button.clicked.connect(callback)
         self._track(button)
         if icon:
