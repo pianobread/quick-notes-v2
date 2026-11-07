@@ -41,7 +41,7 @@ class _DragStrip(QWidget):
         super().__init__(main_window)
         self._window = main_window
         self._drag_offset: Optional[QPoint] = None
-        self.setFixedHeight(34)
+        self.setFixedHeight(26)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
 
     def mousePressEvent(self, event) -> None:
@@ -111,8 +111,8 @@ class MainWindow(ThemedWindowMixin, QWidget):
 
         self._drag_strip = _DragStrip(self)
         strip_layout = QHBoxLayout(self._drag_strip)
-        strip_layout.setContentsMargins(14, 0, 8, 0)
-        strip_layout.setSpacing(4)
+        strip_layout.setContentsMargins(10, 0, 5, 0)
+        strip_layout.setSpacing(2)
 
         self._title_label = QLabel("Quick Notes")
         self._title_label.setObjectName("titleLabel")
@@ -122,7 +122,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._browse_button = QPushButton("\u2630")
         self._browse_button.setObjectName("titleBrowseBtn")
         self._browse_button.setToolTip("Browse notes")
-        self._browse_button.setFixedSize(28, 26)
+        self._browse_button.setFixedSize(22, 20)
         self._browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._browse_button.clicked.connect(self._toggle_note_list)
         strip_layout.addWidget(self._browse_button)
@@ -130,7 +130,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._settings_button = QPushButton("\u2699")
         self._settings_button.setObjectName("titleSettingsBtn")
         self._settings_button.setToolTip("Settings")
-        self._settings_button.setFixedSize(28, 26)
+        self._settings_button.setFixedSize(22, 20)
         self._settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._settings_button.clicked.connect(self.settings_requested)
         strip_layout.addWidget(self._settings_button)
@@ -138,7 +138,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._hide_button = QPushButton("\u2715")
         self._hide_button.setObjectName("titleCloseBtn")
         self._hide_button.setToolTip("Hide (Quick Notes keeps running in the tray)")
-        self._hide_button.setFixedSize(28, 26)
+        self._hide_button.setFixedSize(22, 20)
         self._hide_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hide_button.clicked.connect(self.hide_requested)
         strip_layout.addWidget(self._hide_button)
@@ -374,7 +374,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
             if button.property("qnIconName"):
                 icons.retint(button, color)
             else:
-                icons.set_icon(button, name, color)
+                icons.set_icon(button, name, color, size=14)
         note_list = getattr(self, "note_list", None)
         if note_list is not None:
             from ui.theme import on_accent_color

@@ -311,9 +311,9 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
         }}
         QLabel#titleLabel {{
             color: {with_alpha(fg, 170)};
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 600;
-            letter-spacing: 0.4px;
+            letter-spacing: 0.3px;
         }}
         QPushButton[primary="true"] {{
             background-color: {accent};
@@ -354,12 +354,12 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             background: transparent;
             border: 1px solid transparent;
             border-radius: 6px;
-            padding: 4px 6px;
+            padding: 2px 4px;
             min-height: 0px;
             min-width: 0px;
         }}
         QToolButton[menuButton="true"] {{
-            padding: 5px 20px 5px 8px;
+            padding: 2px 14px 2px 4px;
         }}
         QToolButton[noArrow="true"]::menu-indicator {{
             image: none;
@@ -368,7 +368,7 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
         QToolButton[menuButton="true"]::menu-indicator {{
             subcontrol-origin: padding;
             subcontrol-position: center right;
-            right: 5px;
+            right: 3px;
         }}
         QToolBar QPushButton:hover, QToolBar QToolButton:hover, QToolButton:hover {{
             background-color: {hover_bg};
@@ -376,13 +376,13 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
             border-radius: 6px;
         }}
         QToolBar {{
-            spacing: 2px;
+            spacing: 1px;
             border: none;
         }}
         QToolBar::separator {{
             width: 1px;
             background: {divider};
-            margin: 5px 6px;
+            margin: 4px 4px;
         }}
         QPushButton:focus, QToolButton:focus {{
             border: 1px solid {accent};

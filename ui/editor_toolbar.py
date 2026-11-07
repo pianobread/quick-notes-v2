@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QTimer
-from PySide6.QtGui import QAction, QFont, QTextListFormat
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPixmap, QTextListFormat
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
     QFileDialog,
     QInputDialog,
@@ -28,6 +30,7 @@ class EditorToolbar(QToolBar):
         self._groups = [[]]            # lists of QActions; a separator starts the next list
         self._seps = []                # the separator action *before* groups[i+1]
 
+        self._icon_color = ""
         self._icon_buttons = []       # (button, icon name): drawn from resources/icons when present
         self._btn_bold = self._add_action("B", "Bold (Ctrl+B)", editor.toggle_bold, checkable=True, icon="bold")
         self._btn_italic = self._add_action("I", "Italic (Ctrl+I)", editor.toggle_italic, checkable=True, icon="italic")
@@ -37,7 +40,9 @@ class EditorToolbar(QToolBar):
 
         self._heading_box = QComboBox()
         self._heading_box.setAccessibleName("Text style")
-        self._heading_box.setFixedWidth(104)
+        self._heading_box.setFixedWidth(86)
+        self._heading_box.setFixedHeight(24)
+        self._heading_box.setStyleSheet("QComboBox { padding: 1px 6px; min-height: 0px; }")
         self._heading_box.addItems(["Normal", "Heading 1", "Heading 2", "Heading 3"])
         self._heading_box.currentIndexChanged.connect(editor.set_heading)
         self._track(self._heading_box)
@@ -52,6 +57,10 @@ class EditorToolbar(QToolBar):
         self._btn_size_up = self._add_action("A+", "Increase size (Ctrl+=)", lambda: editor.increase_font_size(), icon="size-up")
         self._btn_size_down = self._add_action("A-", "Decrease size (Ctrl+-)", lambda: editor.decrease_font_size(), icon="size-down")
         self._btn_font = self._add_action("Aa", "Cycle font (Ctrl+Shift+F)", editor.cycle_font_family, icon="font")
+        self._new_group()
+
+        self._btn_align = self._add_action("\u2261", "Alignment: left", self._cycle_alignment, icon="align-left")
+        self._add_color_menu()
         self._new_group()
 
         self._add_action("🔗", "Insert link", self._prompt_link, icon="link")
@@ -82,7 +91,7 @@ class EditorToolbar(QToolBar):
         button.setText(label)
         button.setToolTip(tooltip)
         button.setCheckable(checkable)
-        button.setFixedSize(30, 28)
+        button.setFixedSize(26, 24)
         button.clicked.connect(callback)
         self._track(button)
         if icon:
@@ -95,7 +104,7 @@ class EditorToolbar(QToolBar):
         :meth:`add_insert_entry`; the toolbar itself stays the same size."""
         button = QToolButton()
         button.setText("Insert")
-        button.setFixedSize(46, 28)
+        button.setFixedSize(34, 24)
         button.setToolTip("Insert image, chemistry diagram, flowchart...")
         button.setAccessibleName("Insert")
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -107,6 +116,83 @@ class EditorToolbar(QToolBar):
         self._icon_buttons.append((button, "insert"))
         return menu
 
+    _COLORS = (
+        ("Red", "#e5484d"), ("Orange", "#f76b15"), ("Yellow", "#e2b714"), ("Green", "#30a46c"),
+        ("Blue", "#3e8ef7"), ("Purple", "#8e4ec6"), ("Pink", "#e93d82"), ("Gray", "#8b8d98"),
+    )
+
+    @staticmethod
+    def _swatch(color: str) -> QIcon:
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        from PySide6.QtGui import QPainter
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor(color))
+        painter.setPen(QColor(128, 128, 128))
+        painter.drawEllipse(1, 1, 13, 13)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _add_color_menu(self) -> QMenu:
+        """Text colour: a few readable presets, the theme's own colour, and a free choice."""
+        button = QToolButton()
+        button.setText("A")
+        button.setFixedSize(34, 24)
+        button.setToolTip("Text color")
+        button.setAccessibleName("Text color")
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        button.setProperty("menuButton", True)
+        button.setProperty("noArrow", True)
+        button.setFixedSize(26, 24)
+        menu = QMenu(button)
+        for name, value in self._COLORS:
+            action = menu.addAction(self._swatch(value), name)
+            action.triggered.connect(lambda _=False, v=value: self._editor.set_text_color(QColor(v)))
+        menu.addSeparator()
+        menu.addAction("Custom...").triggered.connect(self._prompt_color)
+        menu.addAction("Default color").triggered.connect(lambda _=False: self._editor.set_text_color(None))
+        button.setMenu(menu)
+        self._track(button)
+        self._icon_buttons.append((button, "text-color"))
+        return menu
+
+    _ALIGN_STATES = (
+        ("left", "align-left", Qt.AlignmentFlag.AlignLeft),
+        ("center", "align-center", Qt.AlignmentFlag.AlignHCenter),
+        ("right", "align-right", Qt.AlignmentFlag.AlignRight),
+    )
+
+    def _alignment_index(self, alignment) -> int:
+        horizontal = alignment & Qt.AlignmentFlag.AlignHorizontal_Mask
+        if horizontal & Qt.AlignmentFlag.AlignHCenter:
+            return 1
+        if horizontal & Qt.AlignmentFlag.AlignRight:
+            return 2
+        return 0
+
+    def _show_alignment(self, alignment) -> None:
+        """One button, three states: its icon and tooltip show the current alignment."""
+        name, icon, _flag = self._ALIGN_STATES[self._alignment_index(alignment)]
+        self._btn_align.setToolTip(f"Alignment: {name} (click to change; Ctrl+L / E / R)")
+        self._btn_align.setProperty("qnIconName", icon)
+        self._icon_buttons = [(b, icon if b is self._btn_align else n) for b, n in self._icon_buttons]
+        if self._icon_color:
+            icons.set_icon(self._btn_align, icon, self._icon_color, size=16)
+
+    def _cycle_alignment(self) -> None:
+        current = self._alignment_index(self._editor.textCursor().blockFormat().alignment())
+        _name, _icon, flag = self._ALIGN_STATES[(current + 1) % 3]
+        self._editor.set_alignment(flag)
+        self.update_format_states()
+
+    def _prompt_color(self) -> None:
+        current = self._editor.textCursor().charFormat().foreground().color()
+        color = QColorDialog.getColor(current if current.isValid() else QColor("#ffffff"),
+                                      self, "Text color")
+        if color.isValid():
+            self._editor.set_text_color(color)
+
     def add_insert_entry(self, label: str, callback) -> None:
         self._insert_menu.addAction(label).triggered.connect(lambda _=False: callback())
 
@@ -117,7 +203,7 @@ class EditorToolbar(QToolBar):
         button.setText("\u22ef")
         button.setToolTip("More formatting")
         button.setAccessibleName("More formatting")
-        button.setFixedSize(38, 28)
+        button.setFixedSize(30, 24)
         button.setProperty("menuButton", True)
         button.setProperty("noArrow", True)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -199,18 +285,19 @@ class EditorToolbar(QToolBar):
     def apply_icons(self, color: str) -> None:
         """Use the drawn SVG icons (``resources/icons``) tinted with ``color``; a button whose
         file does not exist keeps its text."""
+        self._icon_color = color
         for button, name in self._icon_buttons:
             if button.property("qnIconName"):
                 icons.retint(button, color)
             else:
-                icons.set_icon(button, name, color)
+                icons.set_icon(button, name, color, size=16)
         self._relayout()
 
     def _add_equation_button(self) -> QToolButton:
         """One button for the equation editor; Visual / LaTeX is switched inside it."""
         button = QToolButton()
         button.setText("∑")
-        button.setFixedSize(30, 28)
+        button.setFixedSize(26, 24)
         button.setToolTip("Insert equation (Ctrl+Shift+E)")
         button.setAccessibleName("Insert equation")
         button.clicked.connect(self._editor.new_equation)
@@ -250,6 +337,8 @@ class EditorToolbar(QToolBar):
             is_numbered = (style == QTextListFormat.Style.ListDecimal)
         self._btn_bullet.setChecked(is_bullet)
         self._btn_numbered.setChecked(is_numbered)
+
+        self._show_alignment(cursor.blockFormat().alignment())
 
         size = char_fmt.fontPointSize()
         if size == 20:
