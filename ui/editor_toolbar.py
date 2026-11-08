@@ -71,9 +71,9 @@ class EditorToolbar(QToolBar):
 
         self._add_action("🔗", "Insert link", self._prompt_link, icon="link")
         self._add_equation_button()
-        self._add_table_button()
         self._insert_menu = self._add_insert_menu()
         self.add_insert_entry("Image...", self._prompt_image)
+        self._add_table_entry()
         self.add_insert_entry("Chemistry diagram", self._editor.new_chemistry)
         self.add_insert_entry("Flowchart / mind map", self._editor.new_flowchart)
 
@@ -111,7 +111,7 @@ class EditorToolbar(QToolBar):
         button = QToolButton()
         button.setText("Insert")
         button.setFixedSize(34, 24)
-        button.setToolTip("Insert image, chemistry diagram, flowchart...")
+        button.setToolTip("Insert image, table, chemistry diagram, flowchart...")
         button.setAccessibleName("Insert")
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         button.setProperty("menuButton", True)   # theme.py draws its arrow beside the text, not over it
@@ -303,6 +303,9 @@ class EditorToolbar(QToolBar):
                 icons.retint(button, color)
             else:
                 icons.set_icon(button, name, color, size=16)
+        table_icon = icons.load_icon("table", color, 16)
+        if table_icon is not None:
+            self._table_menu.menuAction().setIcon(table_icon)
         self._relayout()
 
     def _add_equation_button(self) -> QToolButton:
@@ -317,34 +320,20 @@ class EditorToolbar(QToolBar):
         self._icon_buttons.append((button, "equation"))
         return button
 
-    def _add_table_button(self) -> QToolButton:
-        """One button with every table command (insert, rows, columns, widths, delete); the ones
-        that need a table are greyed out while the caret is not in one."""
-        button = QToolButton()
-        button.setText("\u25a6")
-        button.setFixedSize(26, 24)
-        button.setToolTip("Table (Ctrl+Shift+T)")
-        button.setAccessibleName("Table")
-        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        button.setProperty("menuButton", True)
-        button.setProperty("noArrow", True)
-        self._table_menu = QMenu(button)
+    def _add_table_entry(self) -> None:
+        """The Insert menu's "Table" entry: a sub-menu with every table command (insert, rows,
+        columns, widths, delete); the ones that need a table are greyed out while the caret is
+        not in one."""
+        self._table_menu = QMenu("Table", self._insert_menu)
         self._table_menu.aboutToShow.connect(self._refresh_table_menu)
-        button.setMenu(self._table_menu)
-        self._table_in = None
+        self._insert_menu.addMenu(self._table_menu)
         self._refresh_table_menu()
-        self._track(button)
-        self._icon_buttons.append((button, "table"))
-        return button
 
     def _refresh_table_menu(self) -> None:
         self._table_menu.clear()
         self._editor.fill_table_menu(self._table_menu)
-        self._table_in = self._editor.current_table() is not None
 
     def update_format_states(self) -> None:
-        if (self._editor.current_table() is not None) != self._table_in:
-            self._refresh_table_menu()          # the commands that need a table switch on / off
         cursor = self._editor.textCursor()
         char_fmt = cursor.charFormat()
 

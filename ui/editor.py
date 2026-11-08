@@ -85,6 +85,7 @@ class NoteEditor(TableMixin, ChemistryMixin, EquationClipboardMixin, LiveEquatio
         self._image_handler.activeRepaint.connect(self._repaint_document_rect)
         self._init_live_equation()
         self._accent_color = "#4c9ffe"
+        self._table_line_color = "#808080"
         self._equation_prefs: dict = {}
         self._equation_dialog: Optional[EquationDialog] = None
         self._equation_target: Optional[QTextCursor] = None   # where the dialog inserts
@@ -152,6 +153,8 @@ class NoteEditor(TableMixin, ChemistryMixin, EquationClipboardMixin, LiveEquatio
         self.setHtml(html)
         self._normalize_equation_formats()
         self._refresh_link_colors()
+        self._restyle_tables()
+        self.document().clearUndoRedoStacks()
         self.blockSignals(was_blocked)
         self.moveCursor(QTextCursor.MoveOperation.End)
 

@@ -529,17 +529,43 @@ def test_the_fill_menu_greys_out_table_commands_outside_a_table(editor):
     assert by_label["Row below"].isEnabled()
 
 
-def test_toolbar_has_a_table_button_whose_commands_follow_the_caret(editor):
+def test_the_insert_menu_has_a_table_entry_whose_commands_follow_the_caret(editor):
+    from PySide6.QtWidgets import QToolButton
     from ui.editor_toolbar import EditorToolbar
     toolbar = EditorToolbar(editor)
+    (insert,) = [b for b in toolbar.findChildren(QToolButton) if b.text() == "Insert"]
+    assert [a.text() for a in insert.menu().actions()][:2] == ["Image...", "Table"]
+    assert not [b for b in toolbar.findChildren(QToolButton) if b.accessibleName() == "Table"]   # not a bar button
     labels = lambda: {a.text().split("\t")[0]: a for a in toolbar._table_menu.actions() if a.text()}   # noqa: E731
     editor.setPlainText("x")
-    toolbar.update_format_states()
-    assert not labels()["Row below"].isEnabled()
+    toolbar._table_menu.aboutToShow.emit()
+    assert labels()["Insert table..."].isEnabled() and not labels()["Row below"].isEnabled()
     editor.insert_table(2, 2)
-    toolbar.update_format_states()
+    toolbar._table_menu.aboutToShow.emit()
     assert labels()["Row below"].isEnabled()
-    assert [a.text() for a in toolbar._insert_menu.actions()][:1] == ["Image..."]   # the Insert menu is unchanged
+    toolbar.apply_icons("#ffffff")
+    assert not toolbar._table_menu.menuAction().icon().isNull()
+
+
+def test_the_table_icon_is_a_grid_in_a_frame():
+    from ui import icons
+    assert icons.has_icon("table")
+    image = icons.load_icon("table", "#000000", 24).pixmap(24, 24).toImage()
+    assert image.pixelColor(6, 10).alpha() > 0 and image.pixelColor(9, 15).alpha() > 0   # a rule and a column line
+    assert image.pixelColor(12, 12).alpha() == 0                                       # an empty cell
+
+
+def test_table_lines_use_the_themed_colour_and_follow_a_theme_change(editor):
+    table = editor.insert_table(2, 2)
+    editor.set_table_line_color("#c0c0c0")
+    assert table.format().borderBrush().color().name() == "#c0c0c0"
+    other = editor.insert_table(1, 1)
+    assert other.format().borderBrush().color().name() == "#c0c0c0"      # new tables start with it
+    html = editor.to_html()
+    editor.set_table_line_color("#303030")
+    editor.set_html(html)                                                  # an old note under a new theme
+    assert all(t.format().borderBrush().color().name() == "#303030" for t in tables(editor))
+    assert not editor.document().isUndoAvailable()
 
 
 def test_ctrl_shift_t_asks_for_a_size_and_inserts(editor, monkeypatch):

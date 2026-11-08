@@ -25,7 +25,7 @@ import logging
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QTextCursor, QTextLength, QTextTable, QTextTableFormat
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QTextCursor, QTextLength, QTextTable, QTextTableFormat
 from PySide6.QtWidgets import QMenu
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ class TableMixin:
     """Mixed into ``NoteEditor``."""
 
     _table_drag: Optional[dict] = None
+    _table_line_color = "#808080"
     #: size the "Insert table" window starts with (it remembers the last choice)
     _last_table_size: Tuple[int, int] = (DEFAULT_ROWS, DEFAULT_COLUMNS)
 
@@ -84,6 +85,29 @@ class TableMixin:
             return None
         return table, cell.row(), cell.rowSpan(), cell.column(), cell.columnSpan()
 
+    # -- line colour ----------------------------------------------------------------------
+
+    def set_table_line_color(self, color: str) -> None:
+        """The colour of table lines (the theme's text colour, softened); every table follows."""
+        if not QColor(color).isValid() or color == self._table_line_color:
+            return
+        self._table_line_color = color
+        self._restyle_tables()
+
+    def _restyle_tables(self) -> None:
+        """Give every table in the note the current line colour (it is not part of the note: a
+        note opened under another theme gets that theme's colour)."""
+        brush = QBrush(QColor(self._table_line_color))
+        was_blocked = self.blockSignals(True)
+        try:
+            for frame in self.document().rootFrame().childFrames():
+                if isinstance(frame, QTextTable) and frame.format().borderBrush() != brush:
+                    fmt = frame.format()
+                    fmt.setBorderBrush(brush)
+                    frame.setFormat(fmt)
+        finally:
+            self.blockSignals(was_blocked)
+
     # -- insert --------------------------------------------------------------------------
 
     def insert_table(self, rows: int = DEFAULT_ROWS, columns: int = DEFAULT_COLUMNS) -> Optional[QTextTable]:
@@ -105,6 +129,7 @@ class TableMixin:
             fmt.setBorder(1)
             fmt.setBorderCollapse(True)
             fmt.setBorderStyle(QTextTableFormat.BorderStyle.BorderStyle_Solid)
+            fmt.setBorderBrush(QColor(self._table_line_color))
             fmt.setCellPadding(6)
             fmt.setCellSpacing(0)
             fmt.setWidth(_percent(100))

@@ -421,12 +421,12 @@ def test_insert_menu_holds_image_chemistry_and_flowchart_and_nothing_else_is_on_
 
     bar = EditorToolbar(env.editor)
     (button,) = [b for b in bar.findChildren(QToolButton) if b.text() == "Insert"]
-    assert [a.text() for a in button.menu().actions()] == ["Image...", "Chemistry diagram", "Flowchart / mind map"]
+    assert [a.text() for a in button.menu().actions()] == ["Image...", "Table", "Chemistry diagram", "Flowchart / mind map"]
     assert not [b for b in bar.findChildren(QToolButton) if b.text() in ("🖼", "⚗")]
 
     asked = []
     env.editor.chemistry_new_requested.connect(lambda: asked.append(1))
-    button.menu().actions()[1].trigger()
+    button.menu().actions()[2].trigger()
     assert asked == [1]
 
     called = []
