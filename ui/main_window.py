@@ -7,7 +7,7 @@ import logging
 from typing import List, Optional
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -31,6 +31,14 @@ from ui.theme import detect_dark_system
 from ui.themed_window import ThemedWindowMixin
 
 logger = logging.getLogger(__name__)
+
+
+
+def _blend(front: str, back: str, share: float) -> str:
+    """``front`` at ``share`` over ``back`` as a #rrggbb colour (soft lines that read on any theme)."""
+    a, b = QColor(front), QColor(back)
+    mix = lambda x, y: round(x * share + y * (1 - share))  # noqa: E731
+    return QColor(mix(a.red(), b.red()), mix(a.green(), b.green()), mix(a.blue(), b.blue())).name()
 
 
 class _DragStrip(QWidget):
@@ -354,6 +362,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         )
         self.editor.set_inline_equation_editing(settings.equation_inline_editing)
         self.editor.set_accent_color(accent)
+        self.editor.set_table_line_color(_blend(fg, bg, 0.5))
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
 
         # Publish the look. Every themed window (this one, Settings, the equation editor,

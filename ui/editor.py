@@ -36,6 +36,7 @@ from ui.equation_session import LiveEquationMixin
 from storage.asset_inline import inline_asset_uris, inline_component_uris, sniff_image_mime
 from storage.picture_migration import PictureMigration, decode_data_uri
 from ui.inline_images import InlineImageHandler, is_component_name, is_equation_name
+from ui.table_support import TableMixin
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
-class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit):
+class NoteEditor(TableMixin, ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
@@ -84,6 +85,7 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         self._image_handler.activeRepaint.connect(self._repaint_document_rect)
         self._init_live_equation()
         self._accent_color = "#4c9ffe"
+        self._table_line_color = "#808080"
         self._equation_prefs: dict = {}
         self._equation_dialog: Optional[EquationDialog] = None
         self._equation_target: Optional[QTextCursor] = None   # where the dialog inserts
@@ -151,6 +153,8 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         self.setHtml(html)
         self._normalize_equation_formats()
         self._refresh_link_colors()
+        self._restyle_tables()
+        self.document().clearUndoRedoStacks()
         self.blockSignals(was_blocked)
         self.moveCursor(QTextCursor.MoveOperation.End)
 
@@ -941,9 +945,20 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             else:
                 self._build_picture_menu(menu, cursor, image_format)
             return menu
-        if text_cursor.hasSelection():
+        hit = self.cursorForPosition(point)
+        in_table = hit.currentTable() is not None
+        if in_table and not (text_cursor.hasSelection() and text_cursor.selectionStart() <= hit.position()
+                             <= text_cursor.selectionEnd()):
+            self.setTextCursor(hit)             # the clicked cell is what the table commands act on
+            text_cursor = self.textCursor()
+        if text_cursor.hasSelection() or in_table:
             menu = self.createStandardContextMenu(global_point)
             menu.addSeparator()
+            if in_table:
+                self.add_table_menu(menu)
+                menu.addSeparator()
+            if not text_cursor.hasSelection():
+                return menu
             if self._selection_equations(text_cursor):
                 menu.addAction("Copy as Markdown ($...$)").triggered.connect(
                     lambda _=False, c=QTextCursor(text_cursor): self.copy_equation_as(c, "markdown"))
@@ -1096,6 +1111,7 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
+        self._paint_table_guide()
         picture = self._selected_picture()
         if picture is None:
             return
@@ -1196,6 +1212,9 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
                 event.accept()
                 return
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._begin_table_drag(event.position()):
+                event.accept()
+                return
             handle = self._handle_at(event.position())
             if handle is not None:
                 self._begin_picture_resize(handle, event)
@@ -1243,6 +1262,10 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         return super().viewportEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._table_drag is not None:
+            self._update_table_drag(event.position())
+            event.accept()
+            return
         if self._resize_drag is not None:
             self._update_picture_resize(event)
             event.accept()
@@ -1251,11 +1274,17 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
             handle = self._handle_at(event.position())
             if handle is not None:
                 self.viewport().setCursor(self._HANDLE_CURSORS[handle])
+            elif event.buttons() == Qt.MouseButton.NoButton and self._table_hover(event.position()):
+                pass                      # over a column line: the resize cursor is set
             elif event.buttons() == Qt.MouseButton.NoButton:
                 self.viewport().setCursor(Qt.CursorShape.IBeamCursor)   # QTextEdit's default; unsetCursor() would drop it to the arrow
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._table_drag is not None:
+            self._finish_table_drag()
+            event.accept()
+            return
         if self._resize_drag is not None:
             self._finish_picture_resize()
             event.accept()
@@ -1298,6 +1327,8 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         key = event.key()
         if key == Qt.Key.Key_Escape and not modifiers:
             self.escape_pressed.emit()
+        if self._table_key_press(event):    # Tab / Shift+Tab / Ctrl+Enter inside a table
+            return
 
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
@@ -1364,6 +1395,10 @@ class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTex
                 return
             if key == Qt.Key.Key_C and shift:
                 self.insert_checkbox()
+                event.accept()
+                return
+            if key == Qt.Key.Key_T and shift:
+                self.prompt_new_table()
                 event.accept()
                 return
             if key == Qt.Key.Key_E and shift:
