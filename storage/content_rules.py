@@ -8,7 +8,9 @@ the SQL clean-up, the note manager and the legacy importer all use it.
 Qt's HTML round-trip keeps only ``<img src alt title width height>`` and
 links (the storage plan, section 3.2), so today every embedded object
 (pictures, equations, and the planned ``component://`` and ``asset://``
-placeholders) is an ``<img>``. The other markers are belt and braces: when
+placeholders) is an ``<img>``. A table is the other kind: it has no text of
+its own when its cells are empty, but it is something the user made, so
+``<table`` counts too. The remaining markers are belt and braces: when
 unsure, a note counts as *not* blank, which fails in the safe direction.
 """
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Optional
 
 #: Lower-case substrings that mean "this HTML embeds an object". To teach the
 #: app about a new kind of embedded object, add its marker here and nowhere else.
-EMBEDDED_OBJECT_MARKERS = ("<img", "<object", "<embed", "<svg")
+EMBEDDED_OBJECT_MARKERS = ("<img", "<object", "<embed", "<svg", "<table")
 
 
 def has_embedded_object(content_html: Optional[str]) -> bool:

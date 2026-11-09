@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QTextDocument,
     QTextFrame,
     QTextImageFormat,
+    QTextLength,
     QTextListFormat,
     QTextTable,
 )
@@ -304,11 +305,31 @@ class NoteConverter:
         if not cells:
             return ""
         columns = max(1, table.columns())
-        return (
-            f"#table(columns: (1fr,) * {columns}, stroke: {stroke}, inset: 5pt,\n"
+        body = (
+            f"#table(columns: {self._table_columns(table, columns)}, stroke: {stroke}, inset: 5pt,\n"
             + ",\n".join(cells)
-            + ")\n\n"
+            + ")"
         )
+        share = self._table_width_percent(table)
+        if share < 99.9:                       # a table narrower than the text, as in the note
+            return f"#block(width: {share:.2f}%)[{body}]\n\n"
+        return body + "\n\n"
+
+    @staticmethod
+    def _table_columns(table: QTextTable, columns: int) -> str:
+        """The columns' shares as Typst ``fr`` units: the percentages recorded in the note, else equal."""
+        constraints = table.format().columnWidthConstraints()
+        if (len(constraints) == columns
+                and all(c.type() == QTextLength.Type.PercentageLength and c.rawValue() > 0 for c in constraints)):
+            return "(" + ", ".join(f"{c.rawValue():.3f}fr" for c in constraints) + ",)"
+        return f"(1fr,) * {columns}"
+
+    @staticmethod
+    def _table_width_percent(table: QTextTable) -> float:
+        width = table.format().width()
+        if width.type() == QTextLength.Type.PercentageLength and 0 < width.rawValue() < 100:
+            return float(width.rawValue())
+        return 100.0
 
     # -- one paragraph / list item / heading -----------------------------------------
 

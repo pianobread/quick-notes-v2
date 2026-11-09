@@ -31,6 +31,7 @@ one at a time.
 | `link` | insert link |
 | `insert` | the Insert menu (Image, Chemistry diagram, ...) |
 | `equation` | insert equation |
+| `table` | the Table entry of the Insert menu |
 | `help` | equation editor: shortcut list |
 | `matrix` | equation editor: insert matrix |
 | `row-add` `row-remove` `col-add` `col-remove` | equation editor: matrix row / column tools |
