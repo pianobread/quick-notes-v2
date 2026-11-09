@@ -2,7 +2,7 @@
 docs/components/chemistry.md and docs/components/diagram.md).
 
 One object serves every kind of web component (chemistry diagrams, flowcharts and mind maps; a new
-kind is one entry in ``KINDS``). It owns the web host client and connects four things:
+kind is one entry in ``app/component_kinds.py``). It owns the web host client and connects four things:
 
 * the note editor (asks for a new / an existing component, shows the picture),
 * the web host (the editor window, and headless renders),
@@ -25,12 +25,14 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 
+from app.component_kinds import CHEMISTRY, DIAGRAM, KINDS, ComponentKind
 from storage.asset_store import AssetError, hash_bytes
+from storage.component_transfer import export_components, import_components
 from storage.components import ComponentService
 from storage.preview_cache import PreviewCache
 from storage.refs import parse_component_uri
 from ui import stay_on_top
-from webhost import EditorResult, HostError, WebHostClient, chemistry, default_command, diagram
+from webhost import EditorResult, HostError, WebHostClient, default_command
 
 logger = logging.getLogger(__name__)
 
@@ -55,31 +57,7 @@ class _MainThread(QObject):
         try:
             fn()
         except Exception:  # noqa: BLE001 - never let a callback take the event loop down
-            logger.exception("chemistry callback failed")
-
-
-@dataclasses.dataclass(frozen=True)
-class ComponentKind:
-    """What differs between kinds of web component. Everything else is shared."""
-
-    component: str            # the page's ``?component=`` and the host's ``open`` / ``render`` name
-    manifest_type: str        # the manifest ``type``
-    title: str                # the editor window's title
-    editor_name: str          # how messages call the editor ("the chemistry editor")
-    text_label: str           # the context menu's "Copy as" text entry ("SMILES")
-    manifest_parts: Callable  # EditorResult -> ComponentService.create_manifest arguments
-
-
-CHEMISTRY = ComponentKind(
-    component=chemistry.COMPONENT, manifest_type=chemistry.MANIFEST_TYPE, title="Chemistry diagram",
-    editor_name="chemistry editor", text_label="Text (SMILES)", manifest_parts=chemistry.manifest_parts,
-)
-DIAGRAM = ComponentKind(
-    component=diagram.COMPONENT, manifest_type=diagram.MANIFEST_TYPE, title="Flowchart / mind map",
-    editor_name="diagram editor", text_label="Text (outline)", manifest_parts=diagram.manifest_parts,
-)
-#: By manifest ``type``. A note holding a type that is not here shows the placeholder and is never touched.
-KINDS: Dict[str, ComponentKind] = {k.manifest_type: k for k in (CHEMISTRY, DIAGRAM)}
+            logger.exception("web component callback failed")
 
 
 @dataclasses.dataclass
@@ -105,7 +83,7 @@ class _Job:
     waiting: bool = False        # the busy cursor is on for this job
 
 
-class ChemistryController(QObject):
+class WebComponentController(QObject):
     #: A picture was written to the cache: diagrams in the editor should be measured and drawn again.
     previews_changed = Signal()
 
@@ -142,9 +120,9 @@ class ChemistryController(QObject):
 
         editor = self._window.editor
         editor.set_component_provider(self)
-        editor.chemistry_new_requested.connect(self.new_diagram)
+        editor.chemistry_new_requested.connect(self.new_chemistry)
         editor.diagram_new_requested.connect(self.new_flowchart)
-        editor.chemistry_edit_requested.connect(self.edit_diagram)   # any kind: the manifest says which
+        editor.component_edit_requested.connect(self.edit_component)
         QTimer.singleShot(PREVIEW_SWEEP_DELAY_MS, self.sweep_previews)
 
     # -- the provider the editor draws and copies from ----------------------------------------------
@@ -162,6 +140,32 @@ class ChemistryController(QObject):
     def clipboard_text(self, uri: str) -> Optional[str]:
         info = self._info(uri)
         return (info.text.get("text") or None) if info else None
+
+    def clipboard_payload(self, uris) -> Optional[bytes]:
+        """What copying these diagrams must carry so another profile can paste them: each manifest and its
+        data (and its picture). None if there is nothing to carry. Never raises."""
+        hashes = [parsed[1] for parsed in map(parse_component_uri, uris) if parsed is not None]
+        try:
+            return export_components(self._catalog, self._store, hashes, previews=self._previews)
+        except Exception:  # noqa: BLE001 - a copy must never fail because of the extras
+            logger.exception("could not collect diagrams for the clipboard")
+            return None
+
+    def accept_clipboard_payload(self, payload: bytes) -> None:
+        """A paste carried diagrams: store them (file first, database second) before the note refers to
+        them. Anything that cannot be stored is logged; the paste itself still goes ahead and shows the
+        placeholder for it."""
+        try:
+            report = import_components(self._components, payload, previews=self._previews)
+        except Exception:  # noqa: BLE001
+            logger.exception("could not take over pasted diagrams")
+            return
+        for manifest_hash in report.available:
+            self._info_cache.pop(manifest_hash, None)   # an earlier "unknown" answer is no longer true
+        if report.skipped:
+            logger.warning("pasted diagrams not stored: %s", report.skipped)
+        if report.available:
+            self.previews_changed.emit()
 
     def text_label(self, uri: str) -> str:
         """The context menu's name for the component's text ("Text (SMILES)", "Text (outline)")."""
@@ -214,8 +218,8 @@ class ChemistryController(QObject):
         return self._client
 
     @Slot()
-    def new_diagram(self) -> None:
-        """A new chemistry diagram at the caret (the name predates the second kind)."""
+    def new_chemistry(self) -> None:
+        """A new chemistry diagram at the caret."""
         self._open(CHEMISTRY, native=None, cursor=QTextCursor(self._window.editor.textCursor()), old_uri=None)
 
     @Slot()
@@ -224,7 +228,8 @@ class ChemistryController(QObject):
         self._open(DIAGRAM, native=None, cursor=QTextCursor(self._window.editor.textCursor()), old_uri=None)
 
     @Slot(str, object)
-    def edit_diagram(self, uri: str, cursor: QTextCursor) -> None:
+    def edit_component(self, uri: str, cursor: QTextCursor) -> None:
+        """Open the component ``uri`` (any kind: its manifest says which editor) for editing."""
         for job in self._jobs.values():
             if job.old_uri == uri and not job.done and job.note_id == self._current_note_id():
                 try:

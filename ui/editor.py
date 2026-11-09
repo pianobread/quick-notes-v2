@@ -29,7 +29,7 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTextEdit
 
 from equations import model as equation_model
 from equations.model import EquationResource
-from ui.chemistry_support import ChemistryMixin
+from ui.component_support import ComponentMixin
 from ui.equation_clipboard import QUICK_MIME, EquationClipboardMixin
 from ui.equation_dialog import EquationDialog
 from ui.equation_session import LiveEquationMixin
@@ -43,7 +43,7 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2611"  # ☑
 
 
-class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit):
+class NoteEditor(ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit):
     """Rich-text editor for a single note."""
 
     content_changed = Signal()
@@ -53,7 +53,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
     escape_pressed = Signal()                # Esc in the editor (the window uses it to close the note list)
     chemistry_new_requested = Signal()       # the person asked for a new chemistry diagram at the caret
     diagram_new_requested = Signal()         # ... for a new flowchart / mind map
-    chemistry_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting it); every kind of component
+    component_edit_requested = Signal(str, object)  # (component uri, QTextCursor selecting it); every kind of component
 
     # Pictures are shown at most this wide (logical pixels)...
     _MAX_IMAGE_WIDTH = 600
@@ -115,7 +115,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         self._image_handler.set_asset_reader(reader)
 
     def createMimeDataFromSelection(self):  # noqa: N802
-        mime = super().createMimeDataFromSelection()
+        mime = self._add_component_formats(super().createMimeDataFromSelection())
         reader = getattr(self, "_asset_reader", None)
         try:
             if mime.hasHtml() and "component://" in mime.html():
@@ -482,6 +482,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         return super().canInsertFromMimeData(source)
 
     def insertFromMimeData(self, source: QMimeData) -> None:
+        self.import_clipboard_components(source)      # diagrams first, so the pasted note can show them
         if source.hasFormat(QUICK_MIME) and self._insert_latex_paste(source):
             return       # copied from a note: lossless
         if source.hasImage():
@@ -1166,7 +1167,7 @@ class NoteEditor(ChemistryMixin, EquationClipboardMixin, LiveEquationMixin, QTex
         if cursor is not None:
             image_format = cursor.charFormat().toImageFormat()
             if is_component_name(image_format.name()):
-                self.request_chemistry_edit(cursor)
+                self.request_component_edit(cursor)
                 return
             resource = equation_model.decode_equation_uri(image_format.name())
             if resource is not None:

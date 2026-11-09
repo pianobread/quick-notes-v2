@@ -11,7 +11,7 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QColor, QTextCursor
 from PySide6.QtWidgets import QApplication
 
-from app.chemistry import ChemistryController
+from app.web_components import WebComponentController
 from app.note_manager import NoteManager
 from storage.asset_inline import inline_component_uris
 from storage.asset_store import AssetStore, hash_bytes
@@ -166,9 +166,9 @@ def env(tmp_path, monkeypatch):
     e.window = FakeWindow(e.editor)
     e.errors = []
     e.client = FakeClient(["host"])
-    monkeypatch.setattr(ChemistryController, "available", lambda self: True)
-    monkeypatch.setattr(ChemistryController, "_command", lambda self: ["host"])
-    e.ctl = ChemistryController(
+    monkeypatch.setattr(WebComponentController, "available", lambda self: True)
+    monkeypatch.setattr(WebComponentController, "_command", lambda self: ["host"])
+    e.ctl = WebComponentController(
         components=e.components, previews=PreviewCache(e.store.cache_dir), note_manager=e.notes,
         window=e.window, show_error=e.errors.append, client_factory=lambda cmd, **kw: e.client,
     )
@@ -194,8 +194,8 @@ def uris_in(editor):
     return re.findall(r"component://v1/[0-9a-f]{64}", editor.to_html())
 
 
-def test_new_diagram_is_stored_inserted_and_previewed(env):
-    env.ctl.new_diagram()
+def test_new_chemistry_is_stored_inserted_and_previewed(env):
+    env.ctl.new_chemistry()
     assert len(env.client.opened) == 1
     submit(env, result())
     (uri,) = uris_in(env.editor)
@@ -206,16 +206,16 @@ def test_new_diagram_is_stored_inserted_and_previewed(env):
 
 
 def test_cancel_and_empty_new_add_nothing(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     env.client.opened[0]["on_cancelled"]()
     env.client.opened[0]["on_closed"]("cancelled")
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     submit(env, result(native=b"", svg="", text="", empty=True))
     assert uris_in(env.editor) == []
 
 
 def make_diagram(env, native=b"KET1"):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     submit(env, result(native=native))
     return uris_in(env.editor)[0]
 
@@ -236,27 +236,27 @@ def select_diagram(env):
 
 def test_edit_replaces_in_place_and_unchanged_keeps_the_stored_one(env):
     old = make_diagram(env)
-    env.ctl.edit_diagram(old, select_diagram(env))
+    env.ctl.edit_component(old, select_diagram(env))
     submit(env, result(native=b"KET2", text="CCN"))
     (new,) = uris_in(env.editor)
     assert new != old and env.ctl.clipboard_text(new) == "CCN"
 
-    env.ctl.edit_diagram(new, select_diagram(env))
+    env.ctl.edit_component(new, select_diagram(env))
     submit(env, result(native=b"KET2-reexported", changed=False))
     assert uris_in(env.editor) == [new]
 
 
 def test_editing_the_same_diagram_twice_focuses_the_open_window(env):
     uri = make_diagram(env)
-    env.ctl.edit_diagram(uri, select_diagram(env))
-    env.ctl.edit_diagram(uri, select_diagram(env))
+    env.ctl.edit_component(uri, select_diagram(env))
+    env.ctl.edit_component(uri, select_diagram(env))
     assert env.client.sessions[-1].focused == 1
     assert len(env.client.opened) == 2                      # the new one, then one edit window (not three)
 
 
 def test_emptying_an_existing_diagram_removes_it(env):
     uri = make_diagram(env)
-    env.ctl.edit_diagram(uri, select_diagram(env))
+    env.ctl.edit_component(uri, select_diagram(env))
     submit(env, result(native=b"", svg="", text="", empty=True))
     assert uris_in(env.editor) == []
 
@@ -266,7 +266,7 @@ def test_result_after_switching_notes_edits_the_stored_note(env):
     env.notes.update_current_note = None
     first = env.notes.current_note
     env.notes._repository.update(first.id, content_html=env.editor.to_html(), plain_text="")
-    env.ctl.edit_diagram(uri, select_diagram(env))
+    env.ctl.edit_component(uri, select_diagram(env))
     other = env.notes.create_note()                         # the person moves on
     env.notes.open_note(other.id)
     env.window.loaded.clear()
@@ -279,29 +279,29 @@ def test_result_after_switching_notes_edits_the_stored_note(env):
 
 
 def test_unknown_or_damaged_diagram_is_not_opened(env):
-    env.ctl.edit_diagram("component://v1/" + "0" * 64, QTextCursor(env.editor.document()))
+    env.ctl.edit_component("component://v1/" + "0" * 64, QTextCursor(env.editor.document()))
     assert env.client.opened == [] and env.errors
 
 
 def test_open_failures_are_reported(env):
     env.client.fail_open = HostError("webview2_missing", "no runtime")
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert env.errors and "WebView2" in env.errors[-1]
 
 
 def test_a_second_click_while_the_editor_starts_opens_nothing_more(env):
-    env.ctl.new_diagram()
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
+    env.ctl.new_chemistry()
     assert len(env.client.opened) == 1
     env.client.opened[0]["on_loaded"]()
-    env.ctl.new_diagram()                                   # once it is up, the next one is allowed
+    env.ctl.new_chemistry()                                   # once it is up, the next one is allowed
     assert len(env.client.opened) == 2
 
 
 def test_busy_cursor_is_on_only_while_the_editor_starts(env):
     app = QApplication.instance()
     assert app.overrideCursor() is None
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert app.overrideCursor() is not None
     env.client.opened[0]["on_loaded"]()
     assert app.overrideCursor() is None
@@ -311,30 +311,30 @@ def test_busy_cursor_is_on_only_while_the_editor_starts(env):
 
 def test_busy_cursor_is_released_when_opening_fails(env):
     env.client.fail_open = HostError("startup_timeout", "slow")
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert QApplication.instance().overrideCursor() is None
     assert env.errors
     env.client.fail_open = None
-    env.ctl.new_diagram()                                   # a failed start does not block the next try
+    env.ctl.new_chemistry()                                   # a failed start does not block the next try
     assert len(env.client.opened) == 2
     env.client.opened[1]["on_closed"]("user_closed")
 
 
 def test_a_window_closed_as_saved_without_a_result_is_reported(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     env.client.opened[0]["on_closed"]("submitted")
     assert len(env.errors) == 1 and "without handing back" in env.errors[0]
 
 
 def test_host_dying_is_reported_once(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     env.client.opened[0]["on_closed"]("host_died")
     pump()
     assert len(env.errors) == 1
 
 
 def test_drafts_are_saved_and_dropped(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     h = env.client.opened[0]
     h["on_draft"](b"DRAFT", False)
     h["on_draft"](b"", True)
@@ -436,9 +436,9 @@ def test_insert_menu_holds_image_chemistry_and_flowchart_and_nothing_else_is_on_
 
 
 def test_the_editor_window_is_asked_to_stay_on_top_when_the_note_window_is(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert env.client.opened[0]["topmost"] is False
     env.client.opened[0]["on_closed"]("user_closed")
     env.window.on_top = True
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert env.client.opened[1]["topmost"] is True

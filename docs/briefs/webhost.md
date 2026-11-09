@@ -19,7 +19,7 @@ QuickNotesApp ──webhost.WebHostClient──(stdin/stdout, JSON lines)──�
 | `webui/src/main.ts` (shell) | the page protocol, Done/Cancel bar, drafts, close prompt | the editor |
 | `webui/src/adapters/chemistry.tsx`, `diagram.tsx` | Ketcher, Excalidraw | the host |
 
-Adding a component: one adapter implementing `ComponentAdapter` (`webui/src/adapter.ts`), registered in `adapters/index.ts`; an adapter that needs Escape for itself sets `escapeCloses = false`. No C# change. Python gets a small `webhost/<type>.py` like `chemistry.py` / `diagram.py`, and one `ComponentKind` entry in `app/chemistry.py` (`KINDS`; the controller there serves every kind), plus an insert-menu entry. See `components/diagram.md` for the second component, which did exactly this.
+Adding a component: one adapter implementing `ComponentAdapter` (`webui/src/adapter.ts`), registered in `adapters/index.ts`; an adapter that needs Escape for itself sets `escapeCloses = false`. No C# change. Python gets a small `webhost/<type>.py` like `chemistry.py` / `diagram.py`, and one `ComponentKind` entry in `app/component_kinds.py` (`KINDS`; `app/web_components.py::WebComponentController` serves every kind), plus an insert-menu entry. See `components/diagram.md` for the second component, which did exactly this.
 
 ## Host protocol (app ⇄ host), version 1
 

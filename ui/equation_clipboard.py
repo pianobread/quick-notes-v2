@@ -166,11 +166,18 @@ class EquationClipboardMixin:
         out = [parts[0]]
         for i, part in enumerate(parts[1:]):
             if i < len(found):
-                latex, alone, _pos = found[i]
+                latex, alone, pos = found[i]
                 if latex is not None:
                     out.append(latex_detect.wrap_latex(latex, alone, style))
+                else:
+                    out.append(self._object_plain_text(pos))
             out.append(part)
         return "".join(out)
+
+    def _object_plain_text(self, position: int) -> str:
+        """The plain text for a picture-like object that is not an equation (a diagram says its SMILES
+        or outline; ``ComponentMixin`` overrides this). A plain picture has none."""
+        return ""
 
     def createMimeDataFromSelection(self) -> QMimeData:  # noqa: N802
         base = super().createMimeDataFromSelection()          # type: ignore[misc]

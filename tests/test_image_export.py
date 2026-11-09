@@ -192,7 +192,7 @@ def test_a_diagram_menu_offers_save_and_saves_the_stored_svg(editor, monkeypatch
 def test_a_diagram_without_a_picture_cannot_be_saved(editor, monkeypatch):
     editor.set_component_provider(None)
     shown = []
-    monkeypatch.setattr("ui.chemistry_support.message_box.warning", lambda *a: shown.append(a[2]))
+    monkeypatch.setattr("ui.component_support.message_box.warning", lambda *a: shown.append(a[2]))
     editor.save_component_as("component://v1/" + "b" * 64)
     assert shown
 

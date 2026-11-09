@@ -203,12 +203,12 @@ class QuickNotesApp:
         if PICTURES_IN_STORE and self.asset_store is not None and self.asset_catalog is not None:
             self._components = ComponentService(self.asset_store, self.asset_catalog)
             self.window.editor.set_picture_sink(self._store_picture)
-        self.chemistry = None
+        self.web_components = None
         if self.asset_store is not None and self.asset_catalog is not None:
-            from app.chemistry import ChemistryController
+            from app.web_components import WebComponentController
             from storage.preview_cache import PreviewCache
 
-            self.chemistry = ChemistryController(
+            self.web_components = WebComponentController(
                 components=ComponentService(self.asset_store, self.asset_catalog),
                 previews=PreviewCache(self.asset_store.cache_dir),
                 note_manager=self.note_manager,
@@ -676,8 +676,8 @@ class QuickNotesApp:
         try:
             for payload, path in targets:
                 batch = payload if isinstance(payload, list) else [payload]
-                if self.chemistry is not None:
-                    batch = self.chemistry.notes_for_export(batch)
+                if self.web_components is not None:
+                    batch = self.web_components.notes_for_export(batch)
                 result = pdfexport.export_notes_to_pdf(batch, path, options, asset_reader=self.read_asset)
                 written.append(path)
                 warnings.extend(w for w in result.warnings if w not in warnings)
@@ -911,8 +911,8 @@ class QuickNotesApp:
         if self._shortcut_manager is not None:
             self._shortcut_manager.unregister_all()
         self._snapshot_timer.stop()
-        if getattr(self, "chemistry", None) is not None:
-            self.chemistry.shutdown()
+        if getattr(self, "web_components", None) is not None:
+            self.web_components.shutdown()
         self.stop_picture_migration()
         self._take_snapshot("shutdown")
         self.offsite.sync_blocking(20.0)  # bounded wait; failures are only recorded

@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu
 
-from app.chemistry import CHEMISTRY, DIAGRAM, KINDS
+from app.component_kinds import CHEMISTRY, DIAGRAM, KINDS
 from storage.manifest import MAX_TEXT_FIELD_BYTES
 from tests.test_chemistry_app import (  # noqa: F401  (fixtures and helpers shared with the chemistry tests)
     SVG, env, pump, qt_app, result, select_diagram, submit, uris_in,
@@ -113,7 +113,7 @@ def make_flowchart(env, res=None):
 
 
 def make_molecule(env):
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     submit(env, result())
     return uris_in(env.editor)[-1]
 
@@ -139,7 +139,7 @@ def test_editing_opens_the_editor_that_made_the_component_with_its_own_document(
     opened, _ = record(env)
     for uri in (chart, mol):
         cursor = [c for c in _cursors(env) if env.editor.component_uri_of(c) == uri][0]
-        env.ctl.edit_diagram(uri, cursor)
+        env.ctl.edit_component(uri, cursor)
         env.client.opened[-1]["on_cancelled"]()
         env.client.opened[-1]["on_closed"]("cancelled")
     assert [(o[0], o[2]) for o in opened] == [("diagram", flow().native), ("chemistry", b"KET1")]
@@ -160,11 +160,11 @@ def _cursors(env):
 
 def test_editing_a_flowchart_replaces_it_in_place_and_unchanged_keeps_the_stored_one(env):
     old = make_flowchart(env)
-    env.ctl.edit_diagram(old, select_diagram(env))
+    env.ctl.edit_component(old, select_diagram(env))
     submit(env, flow(native=flow().native + b" ", text="Start\nDone?\nShip it\nMore"))
     (new,) = uris_in(env.editor)
     assert new != old and env.ctl.clipboard_text(new).endswith("More")
-    env.ctl.edit_diagram(new, select_diagram(env))
+    env.ctl.edit_component(new, select_diagram(env))
     submit(env, flow(native=b"re-exported", changed=False))
     assert uris_in(env.editor) == [new]
 
@@ -210,7 +210,7 @@ def test_export_renders_each_kind_with_its_own_editor(env):
 def test_messages_name_the_right_editor(env):
     env.client.fail_open = HostError("host_missing", "gone")
     env.ctl.new_flowchart()
-    env.ctl.new_diagram()
+    env.ctl.new_chemistry()
     assert "diagram editor" in env.errors[0] and "chemistry editor" in env.errors[1]
     env.errors.clear()
     env.client.fail_open = HostError("webview2_missing", "no runtime")

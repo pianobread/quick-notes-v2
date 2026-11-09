@@ -1,21 +1,33 @@
 """Web-editor components (chemistry diagrams, flowcharts, mind maps) in the note editor: insert, edit,
-copy, resize, delete. The class keeps its original name, ``ChemistryMixin``.
+copy, resize, delete. (Every kind of component; the class used to be called ``ChemistryMixin``.)
 
 A diagram is an inline image whose ``src`` is ``component://v1/<manifest hash>``; the image
 handler draws its picture (see ``ui/inline_images.py``). This mixin adds what the editor does
 with them. It never opens a window itself: it asks, through the editor's signals
-``chemistry_new_requested`` / ``diagram_new_requested`` / ``chemistry_edit_requested``, and the application (see
-``app/chemistry.py``) runs the web editor and calls back :meth:`insert_component` /
+``chemistry_new_requested`` / ``diagram_new_requested`` / ``component_edit_requested``, and the application (see
+``app/web_components.py``) runs the web editor and calls back :meth:`insert_component` /
 :meth:`replace_component`.
 
 The *provider* given to :meth:`set_component_provider` has two methods, both non blocking:
 ``preview_svg(uri) -> bytes | None`` and ``clipboard_text(uri) -> str | None``; and optionally
-``text_label(uri) -> str``, the name of the "Copy diagram as" text entry.
+``text_label(uri) -> str``, the name of the "Copy diagram as" text entry, and the pair
+``clipboard_payload(uris) -> bytes | None`` / ``accept_clipboard_payload(bytes)`` that let a copy carry
+the diagrams themselves (see below).
+
+Copy and paste work like equations (``ui/equation_clipboard.py``). A copy that contains diagrams writes
+several formats, so each program takes the one it understands:
+
+* ``text/plain``: each diagram as its text (SMILES, outline); other objects leave no trace.
+* ``text/html``: each diagram as a picture (the note's own format keeps ``component://``).
+* ``QUICK_MIME``: the note's own HTML, lossless, so pasting into a note brings back *diagrams*, not pictures.
+* ``COMPONENTS_MIME``: the diagrams' manifests, data and pictures (``storage/component_transfer.py``), so the
+  paste also works in another profile, after a restore, or in a second copy of the app.
+* an image, when exactly one diagram alone is selected (chat apps).
 """
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import List, Optional
 
 from PySide6.QtCore import QByteArray, QMimeData
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QTextCharFormat, QTextCursor, QTextImageFormat
@@ -23,13 +35,18 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu
 
 from ui import image_export, message_box
+from ui.equation_clipboard import QUICK_MIME
 from ui.image_export import ExportPicture
 from ui.inline_images import COMPONENT_DEFAULT_MAX_WIDTH, COMPONENT_DEFAULT_SCALE, is_component_name
 
 logger = logging.getLogger(__name__)
 
+#: The diagrams of a copy: manifests, their data and pictures, for pasting into another profile.
+COMPONENTS_MIME = "application/x-quicknotes-components"
+_OBJECT = "\ufffc"
 
-class ChemistryMixin:
+
+class ComponentMixin:
     """Mixed into ``NoteEditor`` (which declares the two signals)."""
 
     _component_provider = None
@@ -95,16 +112,18 @@ class ChemistryMixin:
             return fmt.toImageFormat().name()
         return None
 
-    def request_chemistry_edit(self, cursor: QTextCursor) -> None:
+    def request_component_edit(self, cursor: QTextCursor) -> None:
         uri = self.component_uri_of(cursor)
         if uri:
-            self.chemistry_edit_requested.emit(uri, QTextCursor(cursor))
+            self.component_edit_requested.emit(uri, QTextCursor(cursor))
 
     # -- the menu --------------------------------------------------------------------------
 
     def _build_component_menu(self, menu: QMenu, cursor: QTextCursor, uri: str) -> None:
         menu.addAction("Edit Diagram...").triggered.connect(
-            lambda _=False, c=QTextCursor(cursor): self.request_chemistry_edit(c))
+            lambda _=False, c=QTextCursor(cursor): self.request_component_edit(c))
+        menu.addAction("Copy Diagram").triggered.connect(
+            lambda _=False, c=QTextCursor(cursor): self.copy_component(c))
         copy_menu = menu.addMenu("Copy diagram as")
         text_action = copy_menu.addAction(self._text_label_of(uri))
         text_action.setEnabled(bool(self._clipboard_text_of(uri)))
@@ -161,6 +180,110 @@ class ChemistryMixin:
         except Exception:  # noqa: BLE001
             logger.exception("could not get a diagram's text")
             return None
+
+    # -- copy and paste of the diagrams themselves -----------------------------------------------
+
+    def _component_uris_in(self, start: int, end: int) -> List[str]:
+        """The diagrams between two document positions, in order (one entry per occurrence). Read from the
+        text fragments, so it never asks a one-character cursor for a format (see ``equations`` brief)."""
+        document = self.document()
+        found: List[str] = []
+        block = document.findBlock(start)
+        while block.isValid() and block.position() < end:
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                fmt = fragment.charFormat()
+                if fmt.isImageFormat() and is_component_name(fmt.toImageFormat().name()):
+                    first = fragment.position()
+                    # an object is one character; a fragment may hold several in a row
+                    for at in range(first, first + fragment.length()):
+                        if start <= at < end:
+                            found.append(fmt.toImageFormat().name())
+                it += 1
+            block = block.next()
+        return found
+
+    def _component_uri_at(self, position: int) -> Optional[str]:
+        found = self._component_uris_in(position, position + 1)
+        return found[0] if found else None
+
+    def _object_plain_text(self, position: int) -> str:
+        """Plain text of the diagram at ``position`` (the equation mixin asks for every non-equation object)."""
+        uri = self._component_uri_at(position)
+        return (self._clipboard_text_of(uri) or "") if uri else ""
+
+    def _plain_text_of_selection(self, start: int, plain: str) -> str:
+        """``plain`` (the selection's text, one character per document position) with every diagram
+        replaced by its text and every other object dropped."""
+        out = []
+        for offset, ch in enumerate(plain):
+            out.append(self._object_plain_text(start + offset) if ch == _OBJECT else ch)
+        return "".join(out)
+
+    @staticmethod
+    def _plain_copy_of(source: QMimeData) -> QMimeData:
+        """The same formats in an ordinary QMimeData, whose entries stay what we set them to."""
+        mime = QMimeData()
+        for fmt in source.formats():
+            if fmt not in ("text/plain", "text/html") and not fmt.startswith("application/x-qt-image"):
+                mime.setData(fmt, source.data(fmt))
+        if source.hasHtml():
+            mime.setHtml(source.html())
+        if source.hasText():
+            mime.setText(source.text())
+        return mime
+
+    def _add_component_formats(self, mime: QMimeData) -> QMimeData:
+        """``mime`` (what Qt or the equation mixin made of the selection) plus what a diagram needs: see the
+        module docstring. A selection without a diagram is returned as it is."""
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            return mime
+        try:
+            uris = self._component_uris_in(cursor.selectionStart(), cursor.selectionEnd())
+            if not uris:
+                return mime
+            from_equations = mime.hasFormat(QUICK_MIME)       # the equation mixin already wrote the note format
+            if not from_equations:
+                mime = self._plain_copy_of(mime)              # Qt's own object recomputes text/html on every read
+            fragment = cursor.selection()
+            if not from_equations:
+                mime.setData(QUICK_MIME, QByteArray(fragment.toHtml().encode("utf-8")))
+                text = self._plain_text_of_selection(cursor.selectionStart(), fragment.toPlainText())
+                if text.strip():
+                    mime.setText(text)
+                else:
+                    mime.removeFormat("text/plain")           # not a row of object-replacement characters
+            provider = self._component_provider
+            if provider is not None and hasattr(provider, "clipboard_payload"):
+                payload = provider.clipboard_payload(list(dict.fromkeys(uris)))
+                if payload:
+                    mime.setData(COMPONENTS_MIME, QByteArray(payload))
+            if not from_equations and fragment.toPlainText() == _OBJECT:       # one diagram and nothing else
+                image = self.component_png_image(uris[0])
+                if image is not None:
+                    mime.setImageData(image)
+        except Exception:  # noqa: BLE001 - a copy must never fail because of the extras
+            logger.exception("could not add the diagram clipboard formats")
+        return mime
+
+    def import_clipboard_components(self, source: QMimeData) -> None:
+        """Before a paste: store the diagrams the clipboard carries, so the note can show them."""
+        if not source.hasFormat(COMPONENTS_MIME):
+            return
+        provider = self._component_provider
+        if provider is None or not hasattr(provider, "accept_clipboard_payload"):
+            return
+        try:
+            provider.accept_clipboard_payload(bytes(source.data(COMPONENTS_MIME)))
+        except Exception:  # noqa: BLE001 - the paste still goes ahead, with a placeholder
+            logger.exception("could not take over the pasted diagrams")
+
+    def copy_component(self, cursor: QTextCursor) -> None:
+        """Copy the diagram selected by ``cursor`` the way Ctrl+C would (every format)."""
+        self.setTextCursor(QTextCursor(cursor))
+        self.copy()
 
     def copy_component_as(self, uri: str, how: str) -> bool:
         """Put a diagram on the clipboard as ``text`` (SMILES) or ``image``. False if there is nothing to copy."""
