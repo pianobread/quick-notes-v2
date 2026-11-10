@@ -344,7 +344,10 @@ class NoteConverter:
         inline = self._inline(block, info)
 
         sets: List[str] = []
-        args: List[str] = []
+        # A block with no width shrinks to its text, so ``set align`` (centre,
+        # right) and justification would have nothing to act within. Full width
+        # makes the paragraph fill the text column, as it does in the editor.
+        args: List[str] = ["width: 100%"]
         if rtl:
             sets.append("set text(dir: rtl)")
 

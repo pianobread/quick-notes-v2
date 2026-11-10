@@ -218,6 +218,95 @@ def test_exports_a_real_pdf_with_text_and_bookmarks():
     assert [o.title for o in reader.outline] == ["Title here"]
 
 
+def _text_positions(pdf_bytes: bytes):
+    """``{text: (x, font size)}`` for each text run on page 1, read back from the PDF itself."""
+    pypdf = pytest.importorskip("pypdf")
+    import io
+
+    found = {}
+
+    def visit(text, cm, tm, font_dict, font_size):
+        if text.strip():
+            x = tm[4] * cm[0] + cm[4]
+            size = font_size * abs(tm[3] * cm[3])
+            found.setdefault(text.strip(), (x, size))
+
+    pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages[0].extract_text(visitor_text=visit)
+    return found
+
+
+@needs_typst
+def test_alignment_really_moves_text_in_the_pdf():
+    """A paragraph is as wide as the text column, so centre / right / justify have room to act.
+    (Checking the markup alone missed this: a width-less block shrinks to its text.)"""
+    options = PdfExportOptions(paper="A4", margin_mm=20)
+    html = (
+        "<p>leftpara</p>"
+        '<p align="center">centerpara</p>'
+        '<p align="right">rightpara</p>'
+        '<ul><li style="text-align:center;">centeritem</li></ul>'
+        '<table border="1"><tr><td align="right">cellright</td><td>cellleft</td></tr></table>'
+    )
+    pdf = export_notes_to_pdf_bytes([note(html)], options).pdf_bytes
+    pos = _text_positions(pdf)
+    page_w = 595.28
+    left_edge = 20 / 25.4 * 72
+    right_edge = page_w - left_edge
+    x = {k: v[0] for k, v in pos.items()}
+    assert abs(x["leftpara"] - left_edge) < 2
+    assert x["centerpara"] > left_edge + 100                      # moved off the left edge
+    assert abs((x["centerpara"] + 30) - page_w / 2) < 40          # roughly centred
+    assert x["rightpara"] > page_w / 2 + 100                      # pushed right
+    assert x["rightpara"] < right_edge
+    assert x["centeritem"] > left_edge + 100
+    assert x["cellright"] > x["cellleft"] - 400 and x["cellright"] > left_edge + 20
+
+
+@needs_typst
+def test_justified_paragraph_reaches_both_margins():
+    options = PdfExportOptions(paper="A4", margin_mm=20)
+    words = " ".join(["justify"] * 60)
+    pdf = export_notes_to_pdf_bytes([note(f'<p align="justify">{words}</p>')], options).pdf_bytes
+    pypdf = pytest.importorskip("pypdf")
+    import io
+
+    ends = []
+
+    def visit(text, cm, tm, font_dict, font_size):
+        if text.strip():
+            ends.append(round(tm[4] * cm[0] + cm[4]))
+
+    pypdf.PdfReader(io.BytesIO(pdf)).pages[0].extract_text(visitor_text=visit)
+    # Justified lines start at the margin on every line (the last line is allowed to be short).
+    assert ends and min(ends) == ends[0]
+    assert "justify" in "".join(pypdf.PdfReader(io.BytesIO(pdf)).pages[0].extract_text())
+
+
+@needs_typst
+def test_bold_and_sizes_survive_into_the_pdf():
+    pypdf = pytest.importorskip("pypdf")
+    import io
+
+    html = (
+        "<p>body</p>"
+        '<p><span style=" font-size:9pt;">tiny</span></p>'
+        '<p><span style=" font-size:18pt;">large</span></p>'
+        '<p><b>boldrun</b> plainrun</p>'
+    )
+    options = PdfExportOptions(font_size=13)  # same as the note's body size, so the scale is 1
+    pdf = export_notes_to_pdf_bytes([note(html)], options).pdf_bytes
+    pos = _text_positions(pdf)
+    assert abs(pos["tiny"][1] - 9) < 0.5 and abs(pos["large"][1] - 18) < 0.5 and abs(pos["body"][1] - 13) < 0.5
+    fonts = {}
+
+    def visit(text, cm, tm, font_dict, font_size):
+        if text.strip() and font_dict:
+            fonts[text.strip()] = str(font_dict.get("/BaseFont", ""))
+
+    pypdf.PdfReader(io.BytesIO(pdf)).pages[0].extract_text(visitor_text=visit)
+    assert "Bold" in fonts["boldrun"] and "Bold" not in fonts["plainrun"]
+
+
 @needs_typst
 def test_combined_export_starts_each_note_on_a_new_page_with_bookmarks():
     pypdf = pytest.importorskip("pypdf")
