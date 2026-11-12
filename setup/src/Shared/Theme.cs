@@ -25,8 +25,8 @@ public static class Theme
         Set("PanelBrush", light ? "#FFFFFFFF" : "#FF2B2B2B");
         Set("BorderBrush", light ? "#FFCFCFCF" : "#FF4A4A4A");
         Set("TextBrush", light ? "#FF1B1B1B" : "#FFF0F0F0");
-        Set("MutedBrush", light ? "#FF5F5F5F" : "#FFA8A8A8");
-        Set("AccentBrush", light ? "#FF2563EB" : "#FF3B82F6");
-        Set("ErrorBrush", light ? "#FFB91C1C" : "#FFF87171");
+        Set("MutedBrush", light ? "#FF4B4B4B" : "#FFB4B4B4");
+        Set("AccentBrush", "#FF2563EB");
+        Set("ErrorBrush", light ? "#FFB91C1C" : "#FFFF8A8A");
     }
 }

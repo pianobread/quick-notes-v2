@@ -1,7 +1,8 @@
 <Window x:Class="QuickNotes.Setup.Updater.UninstallWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Uninstall Quick Notes" Width="520" Height="360" ResizeMode="NoResize"
+        Style="{StaticResource AppWindow}"
+        Title="Uninstall Quick Notes" Width="540" Height="420" ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen">
   <Grid Margin="32,28,32,24">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
