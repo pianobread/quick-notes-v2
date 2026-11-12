@@ -16,3 +16,6 @@ native/ratex_bridge/Cargo.toml text eol=crlf
 *.yaml text eol=crlf
 *.yml text eol=crlf
 *.toml text eol=crlf
+# Signature fixtures are checked byte for byte; Windows autocrlf must not touch them.
+setup/tests/Setup.Tests/Fixtures/signed.bin* -text
+setup/tests/Setup.Tests/Fixtures/signing.pub.pem -text

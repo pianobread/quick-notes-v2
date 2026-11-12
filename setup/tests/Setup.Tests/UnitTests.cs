@@ -373,7 +373,8 @@ public sealed class SigningAndProcessTests
         v.Warning += warned.Add;
         v.Verify(new byte[] { 1 }, null, "t");
         Check.True(!v.Enforced && warned.Count == 1);
-        Check.True(!ManifestVerifier.FromEmbeddedKey().Enforced, "the repository ships without a key until the owner adds one");
+        // The key compiled into the build (release-signing.pub.pem) must at least load: enforced with a key, silent without one.
+        _ = ManifestVerifier.FromEmbeddedKey();
     }
 
     [Test]
