@@ -50,7 +50,10 @@ public partial class MainWindow : Window
             ShowError(e, canRetry: false);
             return;
         }
-        if (!string.IsNullOrWhiteSpace(TokenBox.Password)) _gh.Token = TokenBox.Password.Trim();
+        // A typed token wins, then the environment (read by GitHubClient), then the one remembered in Credential Manager.
+        var typed = TokenBox.Password.Trim();
+        if (typed.Length > 0) _gh.Token = typed;
+        else _gh.Token ??= _platform.LoadToken();
         FolderBox.Text = _platform.DefaultInstallDir;
         SubtitleText.Text = _cfg.Repo.FullName;
         RepoText.Text = "Repository: " + _cfg.Repo.WebUrl;
@@ -68,6 +71,7 @@ public partial class MainWindow : Window
             ShowError(e, canRetry: true);
             return;
         }
+        if (typed.Length > 0 && RememberBox.IsChecked == true) _platform.SaveToken(typed);   // only once GitHub accepted it
         var pick = VersionCatalog.Pick(_choices, null, _cfg.DefaultBranch);
         BranchBox.ItemsSource = _choices;
         AdvancedExpander.IsEnabled = _choices.Count > 0;

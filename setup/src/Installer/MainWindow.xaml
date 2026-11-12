@@ -23,6 +23,7 @@
         <StackPanel x:Name="TokenPanel" Visibility="Collapsed" Margin="0,0,0,12">
           <TextBlock Style="{StaticResource Muted}" Text="A GitHub access token can fix this (kept in memory only, never saved):"/>
           <PasswordBox x:Name="TokenBox" Margin="0,6,0,0" Padding="6,5"/>
+          <CheckBox x:Name="RememberBox" Content="Remember it on this computer (Windows Credential Manager)" IsChecked="True" Margin="0,8,0,0"/>
         </StackPanel>
         <TextBlock x:Name="SummaryText" Margin="0,0,0,14"/>
         <Expander x:Name="AdvancedExpander" Header="Advanced: choose another branch or version" IsEnabled="False">

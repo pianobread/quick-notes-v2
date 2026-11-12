@@ -38,10 +38,15 @@ Release assets include `installer.config.json` for that reason.
 
 ## Private repositories
 
-Anonymous downloads only work for a **public** repository. For a private one, set `QUICKNOTES_GITHUB_TOKEN`
-(or `GITHUB_TOKEN`) before running, or paste a token when the program offers it. The token is held in
-memory, never saved, and is only sent to the API host. Shipping a token inside the exe is not safe; make the
-repo (or a separate public releases repo, via `repository`) public instead.
+Anonymous downloads only work for a **public** repository. For a private one each person needs their own
+**read-only** token (a fine-grained personal access token with *Contents: Read* on this repository). Set
+`QUICKNOTES_GITHUB_TOKEN` (or `GITHUB_TOKEN`) before running, or paste it when the program asks. The paste
+box has *Remember it on this computer*, ticked by default: the token is then kept in the Windows Credential
+Manager (Windows Credentials > `QuickNotes/GitHub`), encrypted by Windows for that user only, and the installer
+and the updater both use it, so it is typed once. It is saved only after GitHub accepts it, is only ever sent to
+the API host, and is deleted on uninstall. Order of precedence: typed, environment variable, remembered.
+Shipping a token inside the exe is not safe (anyone can extract it); make the repo (or a separate public
+releases repo, via `repository`) public instead if you want a download link that works for everyone.
 
 ## Signing (do this before the first release)
 

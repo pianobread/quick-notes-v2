@@ -57,7 +57,10 @@ public partial class MainWindow : Window
             ShowError(e, canRetry: false);
             return;
         }
-        if (!string.IsNullOrWhiteSpace(TokenBox.Password)) _gh.Token = TokenBox.Password.Trim();
+        // A typed token wins, then the environment (read by GitHubClient), then the one remembered in Credential Manager.
+        var typed = TokenBox.Password.Trim();
+        if (typed.Length > 0) _gh.Token = typed;
+        else _gh.Token ??= _platform.LoadToken();
         try { new InstallEngine(_gh, _installDir).CleanLeftovers(); } catch (IOException) { }
 
         InstalledText.Text = $"Installed: {_state.Label} (branch {_state.Branch}, build {_state.Build}) in {_installDir}";
@@ -71,6 +74,7 @@ public partial class MainWindow : Window
             ShowError(e, canRetry: true);
             return;
         }
+        if (typed.Length > 0 && RememberBox.IsChecked == true) _platform.SaveToken(typed);   // only once GitHub accepted it
         StatusText.Text = "";
         PickerPanel.IsEnabled = true;
         BranchBox.ItemsSource = _choices;

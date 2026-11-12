@@ -200,8 +200,27 @@ public sealed class WindowsPlatform : IPlatform
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
     }
 
+    public string? LoadToken()
+    {
+        try { return CredentialStore.Read(CredentialStore.GitHubTarget); }
+        catch (Exception e) when (e is Win32Exception or DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+
+    public void SaveToken(string token)
+    {
+        try { CredentialStore.Write(CredentialStore.GitHubTarget, token); }
+        catch (Exception e) when (e is Win32Exception or DllNotFoundException or EntryPointNotFoundException) { }
+    }
+
+    public void ClearToken()
+    {
+        try { CredentialStore.Delete(CredentialStore.GitHubTarget); }
+        catch (Exception e) when (e is Win32Exception or DllNotFoundException or EntryPointNotFoundException) { }
+    }
+
     public void Unregister(string installDir)
     {
+        ClearToken();   // the token is ours: do not leave it behind
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         try { if (Directory.Exists(StartMenuDir)) Directory.Delete(StartMenuDir, true); } catch (IOException) { }
         try { if (File.Exists(DesktopLink)) File.Delete(DesktopLink); } catch (IOException) { }
