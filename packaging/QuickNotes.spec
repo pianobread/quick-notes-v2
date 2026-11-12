@@ -23,6 +23,14 @@ icons = os.path.join(ROOT, 'resources', 'icons')
 if os.path.isdir(icons):
     datas.append((icons, os.path.join('resources', 'icons')))
 
+# The application icon (window, tray, taskbar) is bundled for the same reason: small, belongs to the app.
+# The .ico is also embedded in QuickNotes.exe itself (EXE(icon=...) below) for Explorer and shortcuts.
+app_icon_dir = os.path.join(ROOT, 'resources', 'app-icon')
+if os.path.isdir(app_icon_dir):
+    datas.append((app_icon_dir, os.path.join('resources', 'app-icon')))
+app_icon_ico = os.path.join(app_icon_dir, 'quick-notes.ico')
+exe_icon = app_icon_ico if os.path.isfile(app_icon_ico) else None
+
 # Written by CI (dev_tools/make_release.py stamp); absent in a plain checkout.
 stamp = os.path.join(ROOT, 'build_info.json')
 if os.path.isfile(stamp):
@@ -59,6 +67,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=exe_icon,
 )
 coll = COLLECT(
     exe,

@@ -12,6 +12,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../../resources/app-icon/quick-notes.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <!-- The WPF SDK drops these from the implicit usings; the code relies on them. -->

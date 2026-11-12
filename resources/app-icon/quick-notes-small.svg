@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Quick Notes app icon, small version (used at 16 to 32 px: tray, title bar, taskbar).
+       Same idea as quick-notes.svg with fewer, heavier parts so it survives being drawn in a few
+       pixels: tile fills the canvas, two thick lines, a big cursor, bolder square root and ring.
+       Qt-safe: only shapes, linear gradients and opacity. -->
+  <defs>
+    <linearGradient id="tile" x1="0.1" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#6c97ec"/>
+      <stop offset="1" stop-color="#2c4196"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#tile)"/>
+
+  <rect x="50" y="54" width="148" height="148" rx="34" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.65" stroke-width="6"/>
+
+  <rect x="80" y="98" width="88" height="22" rx="11" fill="#ffffff"/>
+  <rect x="80" y="134" width="52" height="22" rx="11" fill="#ffffff" opacity="0.85"/>
+  <rect x="144" y="126" width="16" height="40" rx="8" fill="#ffd166"/>
+
+  <path d="M22 56L31 50L45 80L65 28H96" fill="none" stroke="#5a85dc" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M22 56L31 50L45 80L65 28H96" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <polygon points="226,203 197,220 168,203 168,169 197,152 226,169" fill="none" stroke="#2f56ad" stroke-width="28" stroke-linejoin="round"/>
+  <polygon points="226,203 197,220 168,203 168,169 197,152 226,169" fill="none" stroke="#ffffff" stroke-width="13" stroke-linejoin="round"/>
+</svg>

@@ -36,6 +36,7 @@ from storage.gc import GcOptions, GcRefused, erase_notes_now, mark_in_use, run_g
 from storage.picture_migration import MigrationAborted, PictureMigration, snapshot_hook
 from storage.refs import asset_uri
 from storage.notes_repository import NotesRepository
+from ui.app_icon import load_app_icon
 from ui.main_window import MainWindow
 from ui.settings_window import SettingsWindow
 from ui.tray import TrayIcon
@@ -167,7 +168,9 @@ class QuickNotesApp:
         self._run_offsite_asset_cleanup()
         self._recover_missing_assets()
 
-        icon = self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
+        # The real icon from resources/app-icon; the Qt stock icon only if those files are missing.
+        icon = load_app_icon() or self.qt_app.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
+        self.qt_app.setWindowIcon(icon)   # every window without its own icon (Settings, dialogs) gets it too
         self.window = MainWindow(self.settings)
         self.window.setWindowIcon(icon)
         self.tray = TrayIcon(icon)

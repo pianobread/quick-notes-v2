@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Quick Notes app icon, full version (used at 48 px and larger).
+       Qt-safe on purpose: only shapes, linear gradients and opacity (no filters, masks or clip paths),
+       so QtSvg, Typst and browsers all draw it the same. Edit this file, then run
+       `python dev_tools/make_app_icon.py` to rebuild the PNGs and the .ico. -->
+  <defs>
+    <linearGradient id="tile" x1="0.1" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#6c97ec"/>
+      <stop offset="1" stop-color="#2c4196"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.40"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#tile)"/>
+
+  <!-- the note: a faint tilted sheet behind a frosted pane -->
+  <g transform="rotate(-9 128 128)">
+    <rect x="70" y="68" width="120" height="124" rx="26" fill="#ffffff" opacity="0.15"/>
+  </g>
+  <rect x="62" y="62" width="128" height="132" rx="28" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.5"/>
+
+  <!-- text lines (they stay inside the note) and the typing cursor -->
+  <rect x="86" y="94" width="80" height="10" rx="5" fill="#ffffff"/>
+  <rect x="86" y="116" width="62" height="10" rx="5" fill="#ffffff" opacity="0.8"/>
+  <rect x="86" y="138" width="72" height="10" rx="5" fill="#ffffff" opacity="0.8"/>
+  <rect x="86" y="160" width="44" height="10" rx="5" fill="#ffffff" opacity="0.8"/>
+  <rect x="138" y="152" width="8" height="26" rx="4" fill="#ffd166"/>
+
+  <!-- equation (square root): breaks out of the top-left corner; the wider blue stroke is a halo
+       in the tile colour that cuts it cleanly out of the pane -->
+  <path d="M40 57.1L45.7 53.3L54.2 70.4L66.6 40H87.5" fill="none" stroke="#5e88dd" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M40 57.1L45.7 53.3L54.2 70.4L66.6 40H87.5" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- chemistry (benzene ring): breaks out of the bottom-right corner -->
+  <polygon points="208.2,197.5 190,208 171.8,197.5 171.8,176.5 190,166 208.2,176.5" fill="none" stroke="#2f56ad" stroke-width="16" stroke-linejoin="round"/>
+  <polygon points="208.2,197.5 190,208 171.8,197.5 171.8,176.5 190,166 208.2,176.5" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
+</svg>
