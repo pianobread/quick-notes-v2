@@ -40,6 +40,10 @@ def install_exception_hook() -> None:
 
 
 def main() -> int:
+    if "--diagnose" in sys.argv:
+        from utils.diagnose import run_cli
+
+        return run_cli(sys.argv)
     configure_logging()
     install_exception_hook()
     # Record exactly which files this process will use, before touching them.
@@ -89,7 +93,7 @@ def main() -> int:
             return 0  # the user chose to quit at a recovery prompt; nothing was changed
         except StorageError:
             return 1  # already explained to the user and logged
-        activation = ActivationServer(profile, quick_notes.show_window)
+        activation = ActivationServer(profile, quick_notes.show_window, on_quit=quick_notes.quit)
         activation.start()
         quick_notes.start()
         return app.exec()

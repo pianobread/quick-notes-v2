@@ -12,7 +12,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from utils import build_info
@@ -32,10 +32,18 @@ def activation_name(profile: str) -> str:
 class ActivationServer(QObject):
     """Listens for "show" requests from later launches."""
 
-    def __init__(self, profile: str, on_show: Callable[[], None], parent: Optional[QObject] = None):
+    def __init__(
+        self,
+        profile: str,
+        on_show: Callable[[], None],
+        parent: Optional[QObject] = None,
+        *,
+        on_quit: Optional[Callable[[], None]] = None,
+    ):
         super().__init__(parent)
         self._name = activation_name(profile)
         self._on_show = on_show
+        self._on_quit = on_quit
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._handle_connection)
 
@@ -55,6 +63,13 @@ class ActivationServer(QObject):
     def stop(self) -> None:
         self._server.close()
 
+    def _run_quit(self) -> None:
+        try:
+            if self._on_quit is not None:
+                self._on_quit()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not quit on request")
+
     def _handle_connection(self) -> None:
         sock = self._server.nextPendingConnection()
         if sock is None:
@@ -71,19 +86,22 @@ class ActivationServer(QObject):
             sock.write(b"ok " + json.dumps(build_info.current()).encode("utf-8"))
             sock.flush()
             sock.disconnectFromServer()
+            if data == b"quit" and self._on_quit is not None:
+                # After the reply, and never inside the socket handler: quitting tears the
+                # server down. The updater sends this to close a running copy cleanly (the
+                # normal quit path takes the shutdown snapshot) before replacing its files.
+                QTimer.singleShot(0, self._run_quit)
 
         sock.readyRead.connect(on_ready)
         sock.disconnected.connect(sock.deleteLater)
 
 
-def ask_running_instance(profile: str, timeout_ms: int = 3000) -> Tuple[bool, Optional[Dict[str, Any]]]:
-    """Ask the running instance to show itself. Returns ``(answered, build_info)``;
-    ``build_info`` is None when it answered without saying which build it is (an older build)."""
+def _ask(profile: str, command: bytes, timeout_ms: int) -> Tuple[bool, Optional[Dict[str, Any]]]:
     sock = QLocalSocket()
     sock.connectToServer(activation_name(profile))
     if not sock.waitForConnected(timeout_ms):
         return False, None
-    sock.write(b"show\n")
+    sock.write(command + b"\n")
     sock.flush()
     # waitForBytesWritten() returns False when flush() already sent
     # everything, so it is not a failure signal; the reply is.
@@ -103,6 +121,18 @@ def ask_running_instance(profile: str, timeout_ms: int = 3000) -> Tuple[bool, Op
         except (ValueError, UnicodeDecodeError):
             info = None
     return True, info
+
+
+def ask_running_instance(profile: str, timeout_ms: int = 3000) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Ask the running instance to show itself. Returns ``(answered, build_info)``;
+    ``build_info`` is None when it answered without saying which build it is (an older build)."""
+    return _ask(profile, b"show", timeout_ms)
+
+
+def request_quit(profile: str, timeout_ms: int = 3000) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Ask the running instance to quit the normal way. Same reply as ``ask_running_instance``;
+    ``answered`` only means it heard the request (a build without ``on_quit`` ignores it)."""
+    return _ask(profile, b"quit", timeout_ms)
 
 
 def notify_running_instance(profile: str, timeout_ms: int = 3000) -> bool:

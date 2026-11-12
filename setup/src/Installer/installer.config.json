@@ -1,0 +1,6 @@
+{
+  // The GitHub repository this installer installs from. Edit to use a fork.
+  "repository": "https://github.com/pianobread/quick-notes-v2",
+  // Selected automatically; the Advanced section of the installer can pick another branch.
+  "defaultBranch": "main"
+}

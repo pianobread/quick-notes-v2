@@ -103,3 +103,94 @@ def test_mismatch_message():
     assert "older build" in build_info.mismatch_message(None, ours)          # no version reported at all
     assert "NEWER" in build_info.mismatch_message({"number": 7, "path": "x"}, ours)
     assert "different copy" in build_info.mismatch_message({"number": 6, "path": "D:/other"}, ours)
+
+
+def _run_loop(qapp, ms=500):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _request_in_child(command, name):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    project = str(Path(__file__).resolve().parent.parent)
+    code = (
+        "import sys; sys.path.insert(0, %r);"
+        "from PySide6.QtCore import QCoreApplication;"
+        "from utils.activation import %s;"
+        "app = QCoreApplication([]);"
+        "ok, info = %s(%r, 5000);"
+        "sys.exit(0 if ok and isinstance(info, dict) else 3)"
+    ) % (project, command, command, name)
+    return subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+
+
+def _wait_child(child, qapp):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setInterval(20)
+    timer.timeout.connect(lambda: loop.quit() if child.poll() is not None else None)
+    timer.start()
+    QTimer.singleShot(15000, loop.quit)
+    loop.exec()
+    timer.stop()
+    if child.poll() is None:
+        child.kill()
+    return child.returncode
+
+
+def test_quit_request_runs_on_quit_once_after_the_reply(qapp):
+    shown, quits = [], []
+    server = ActivationServer("pytest-quit", lambda: shown.append(True), on_quit=lambda: quits.append(True))
+    assert server.start()
+    child = _request_in_child("request_quit", "pytest-quit")
+    code = _wait_child(child, qapp)
+    _run_loop(qapp)
+    server.stop()
+    assert code == 0  # the client got "ok <json>" back
+    assert quits == [True]
+    assert shown == []
+
+
+def test_quit_request_is_ignored_without_on_quit(qapp):
+    shown = []
+    server = ActivationServer("pytest-quit-ignored", lambda: shown.append(True))
+    assert server.start()
+    child = _request_in_child("request_quit", "pytest-quit-ignored")
+    code = _wait_child(child, qapp)
+    _run_loop(qapp)
+    server.stop()
+    assert code == 0
+    assert shown == []
+
+
+def test_show_does_not_quit(qapp):
+    shown, quits = [], []
+    server = ActivationServer("pytest-show-noquit", lambda: shown.append(True), on_quit=lambda: quits.append(True))
+    assert server.start()
+    child = _request_in_child("ask_running_instance", "pytest-show-noquit")
+    assert _wait_child(child, qapp) == 0
+    _run_loop(qapp)
+    server.stop()
+    assert shown == [True] and quits == []
+
+
+def test_a_failing_on_quit_does_not_break_the_server(qapp):
+    def boom():
+        raise RuntimeError("nope")
+
+    server = ActivationServer("pytest-quit-boom", lambda: None, on_quit=boom)
+    assert server.start()
+    child = _request_in_child("request_quit", "pytest-quit-boom")
+    assert _wait_child(child, qapp) == 0
+    _run_loop(qapp)
+    child2 = _request_in_child("ask_running_instance", "pytest-quit-boom")
+    assert _wait_child(child2, qapp) == 0
+    server.stop()

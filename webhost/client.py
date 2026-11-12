@@ -20,13 +20,13 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
+from utils import resources
 from webhost.session import EditorResult, EditorSession, Handler
 
 logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = 1
 ENV_COMMAND = "QUICK_NOTES_WEBHOST"
-_REPO = Path(__file__).resolve().parent.parent
 
 
 class HostError(RuntimeError):
@@ -50,8 +50,8 @@ def default_command(
     override = os.environ.get(ENV_COMMAND)
     if override:
         return shlex.split(override, posix=(os.name != "nt"))
-    exe = _REPO / "resources" / "native" / "QuickNotes.WebHost.exe"
-    root = Path(web_root) if web_root else _REPO / "resources" / "web"
+    exe = resources.find("native", "QuickNotes.WebHost.exe")
+    root = Path(web_root) if web_root else resources.find("web")
     cmd = [str(exe), "--web-root", str(root)]
     if user_data:
         cmd += ["--user-data", str(user_data)]

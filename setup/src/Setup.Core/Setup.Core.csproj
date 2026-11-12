@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything the installer and the updater share, with no UI: config, GitHub access, manifest,
+       planning, the transactional install engine. Plain net8.0 so it builds and tests on any OS;
+       the few Windows-only pieces (registry, shortcuts) live in Windows/ and are marked as such. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>QuickNotes.Setup</RootNamespace>
+    <AssemblyName>QuickNotes.Setup.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="release-signing.pub.pem" LogicalName="release-signing.pub.pem" />
+    <InternalsVisibleTo Include="Setup.Tests" />
+  </ItemGroup>
+</Project>
