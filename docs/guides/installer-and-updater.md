@@ -1,0 +1,58 @@
+# Installer and updater
+
+`QuickNotesSetup.exe` installs Quick Notes and downloads everything it needs from this repository's GitHub
+releases. `QuickNotesUpdater.exe` (installed beside the app) updates it, lets you pick any branch and any
+published build of it, and uninstalls. Source: `setup/` (see `setup/README.md` for building, config and signing).
+
+## What a user sees
+
+**Install.** Run `QuickNotesSetup.exe` (stable link:
+`https://github.com/<owner>/<repo>/releases/latest/download/QuickNotesSetup.exe`, which only works for a
+public repo). It selects the default branch and its newest build; *Advanced* lets you pick another branch or
+an older build. The next page chooses the folder (default `%LOCALAPPDATA%\Programs\QuickNotes`), optional
+features (the editors) and shortcuts, and shows the download and disk size. It then downloads, verifies,
+installs, and offers to start the app. No administrator rights are needed (Visual C++ runtime and WebView2 are
+installed through their own installers if missing, and those may ask).
+
+**Update.** Start menu > *Quick Notes Updater*. The branch defaults to the installed one (or the configured
+default if that has no builds); the newest build is preselected. The plan lists exactly which packs will be
+downloaded. Quick Notes is closed politely (never killed) only after everything is downloaded and checked,
+so it is closed for seconds. Switching branch or going back to an older build is the same action.
+
+**Uninstall.** Apps & features runs `QuickNotesUpdater.exe --uninstall`. Notes in `%USERPROFILE%\QuickNotes`
+are kept unless you tick the box.
+
+## Release structure
+
+Every push to any branch builds and publishes an immutable release `build-<branch-slug>-<N>` (N = workflow
+run number):
+
+| Asset | |
+|---|---|
+| `<pack>-<N>.zip` | one per pack: `core` (the app), `equations`, `host`, `web`, `updater` |
+| `manifest.json` (+ `.sig`) | sizes, SHA-256, install folders, requirements; per-pack `inputsHash` so the updater skips unchanged packs |
+| `QuickNotesSetup.exe`, `installer.config.json` | the installer |
+| `release-notes.md` body | first line is a machine marker (`<!-- quicknotes-release: {...} -->`); only releases with it are managed |
+
+Default-branch builds are normal "latest" releases; other branches are pre-releases. The newest 5 builds per
+branch are kept, builds of deleted branches are removed. The older rolling `prebuilt-<branch>` release still
+exists for `dev_tools/fetch_prebuilt.py` and is never pruned.
+
+Install layout: `<install>\app\` (core), `resources\native\`, `resources\web\`, `updater\`, `install-state.json`.
+
+## What changed in the app and the build
+
+* `utils/resources.py`: finds `resources/` (env `QUICKNOTES_RESOURCES_DIR`, then `<install>\resources`, ...).
+* `utils/build_info.py`: build number comes from CI (`build_info.json`), not a hand-edited constant.
+* `utils/activation.py` + `main.py`: a `quit` command so the updater can close the app without killing it.
+* `utils/diagnose.py`: `QuickNotes.exe --diagnose out.json`, used by CI to smoke-test the frozen exe.
+* `packaging/QuickNotes.spec`: portable one-folder PyInstaller build (no `resources/native` or `resources/web`).
+* `dev_tools/make_release.py`: turns CI artifacts into the release (`stamp`, `assemble`, `prune`, `slug`).
+* `.github/workflows/build.yml`: triggers on all branches; adds the python-tests, core, setup and release jobs.
+
+## Status of the design in `docs/plans/build-packs-and-updates.md`
+
+Question 1 (how the app is distributed) is answered: an installer plus per-build releases. Phase 3 (a build
+that ships only core and the base packs) and the helper-swap option B of phase 4 (section 8.6) are implemented
+here, with a C# updater. Phases 0-2 (in-app pack manager and catalog) are not, but the install layout is the
+plan's baseline `resources\` layout so they compose.

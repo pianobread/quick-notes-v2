@@ -1,0 +1,19 @@
+<Window x:Class="QuickNotes.Setup.Updater.UninstallWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Uninstall Quick Notes" Width="520" Height="360" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen">
+  <Grid Margin="32,28,32,24">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <StackPanel>
+      <TextBlock Style="{StaticResource Title}" Text="Uninstall Quick Notes"/>
+      <TextBlock x:Name="InfoText" Margin="0,12,0,16"/>
+      <CheckBox x:Name="DeleteNotesBox" Content="Also delete my notes and settings (cannot be undone)"/>
+      <TextBlock x:Name="ResultText" Margin="0,16,0,0"/>
+    </StackPanel>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="UninstallButton" Content="Uninstall" Style="{StaticResource Primary}" Click="Uninstall_Click"/>
+      <Button x:Name="CloseButton" Content="Cancel" Click="Close_Click"/>
+    </StackPanel>
+  </Grid>
+</Window>

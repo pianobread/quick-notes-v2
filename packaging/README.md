@@ -5,7 +5,7 @@
     pip install -r requirements.txt pyinstaller
     pyinstaller packaging/QuickNotes.spec --noconfirm
 
-The result is `dist/QuickNotes/QuickNotes.exe` plus `_internal/`. CI (`.github/workflows/release.yml`) does
+The result is `dist/QuickNotes/QuickNotes.exe` plus `_internal/`. CI (`.github/workflows/build.yml`) does
 exactly this, after writing `build_info.json` (see `dev_tools/make_release.py stamp`), and ships the folder as the
 `app` component.
 

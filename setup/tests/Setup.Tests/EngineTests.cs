@@ -342,3 +342,37 @@ public sealed class EngineTests
         finally { try { Directory.Delete(data, true); } catch (IOException) { } }
     }
 }
+
+public sealed class CatalogLoaderTests
+{
+    [Test]
+    public async Task Loads_branches_with_the_default_first_and_newest_build_first()
+    {
+        var gh = new FakeGitHub();
+        gh.Publish("main", 1, FakeGitHub.StandardPacks().Take(1));
+        gh.Publish("main", 3, FakeGitHub.StandardPacks().Take(1));
+        gh.Publish("ui", 2, FakeGitHub.StandardPacks().Take(1));
+        var c = await CatalogLoader.LoadAsync(gh.Client(), gh.Config, null);
+        Check.Sequence(new[] { "main", "ui" }, c.Select(b => b.Name));
+        Check.Equal(3, c[0].Newest!.Build);
+    }
+
+    [Test]
+    public async Task Still_works_when_the_branch_list_cannot_be_read()
+    {
+        var gh = new FakeGitHub();
+        gh.Publish("gone", 1, FakeGitHub.StandardPacks().Take(1));
+        gh.Override = r => r.RequestUri!.AbsolutePath.EndsWith("/branches")
+            ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError) : null;
+        var c = await CatalogLoader.LoadAsync(gh.Client(), gh.Config, null);
+        Check.True(c.Any(b => b.Name == "gone"), "builds are kept when branches are unknown");
+    }
+
+    [Test]
+    public async Task A_failure_to_list_releases_is_reported()
+    {
+        var gh = new FakeGitHub();
+        gh.Override = _ => new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+        await Check.ThrowsAsync(ErrorKind.NotFound, () => CatalogLoader.LoadAsync(gh.Client(), gh.Config, null));
+    }
+}

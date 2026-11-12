@@ -33,3 +33,7 @@ build_info.json
 /dist/
 /build/
 *.spec.bak
+
+# C# build output
+setup/**/bin/
+setup/**/obj/
