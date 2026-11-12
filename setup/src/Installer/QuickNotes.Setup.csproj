@@ -14,6 +14,14 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The WPF SDK drops these from the implicit usings; the code relies on them. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Setup.Core/Setup.Core.csproj" />
     <EmbeddedResource Include="installer.config.json" LogicalName="installer.config.json" />
     <Page Include="../Shared/Theme.xaml" Link="Theme.xaml" />
