@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
+from utils import resources
+
 logger = logging.getLogger(__name__)
 
 _CLI_ENV_OVERRIDE = "QUICK_NOTES_TYPST"
@@ -56,7 +58,7 @@ def is_available() -> bool:
 def bundled_font_dirs() -> list[str]:
     """Extra font folders shipped with the app (``resources/fonts``), if any,
     so exported PDFs can look the same on machines without those fonts."""
-    root = Path(__file__).resolve().parent.parent / "resources" / "fonts"
+    root = resources.find("fonts")
     return [str(root)] if root.is_dir() else []
 
 

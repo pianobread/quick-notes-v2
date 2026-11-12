@@ -1,0 +1,79 @@
+<Window x:Class="QuickNotes.Setup.Installer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindow}"
+        Title="Quick Notes Setup" Width="640" Height="620" MinWidth="580" MinHeight="580"
+        WindowStartupLocation="CenterScreen">
+  <Grid Margin="32,28,32,24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" Margin="0,0,0,18">
+      <TextBlock x:Name="TitleText" Style="{StaticResource Title}" Text="Install Quick Notes"/>
+      <TextBlock x:Name="SubtitleText" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+    </StackPanel>
+
+    <Grid Grid.Row="1">
+      <!-- Page 1: choose version -->
+      <StackPanel x:Name="WelcomePage">
+        <TextBlock x:Name="StatusText" Margin="0,0,0,10"/>
+        <TextBlock x:Name="ErrorBlock" Style="{StaticResource Error}" Visibility="Collapsed" Margin="0,0,0,10"/>
+        <StackPanel x:Name="TokenPanel" Visibility="Collapsed" Margin="0,0,0,12">
+          <TextBlock Style="{StaticResource Muted}" Text="A GitHub access token can fix this (kept in memory only, never saved):"/>
+          <PasswordBox x:Name="TokenBox" Margin="0,6,0,0" Padding="6,5"/>
+          <CheckBox x:Name="RememberBox" Content="Remember it on this computer (Windows Credential Manager)" IsChecked="True" Margin="0,8,0,0"/>
+        </StackPanel>
+        <TextBlock x:Name="SummaryText" Margin="0,0,0,14"/>
+        <Expander x:Name="AdvancedExpander" Header="Advanced: choose another branch or version" IsEnabled="False">
+          <StackPanel Margin="0,10,0,0">
+            <TextBlock Text="Branch" Style="{StaticResource Muted}"/>
+            <ComboBox x:Name="BranchBox" SelectionChanged="BranchBox_SelectionChanged"/>
+            <TextBlock Text="Version" Style="{StaticResource Muted}"/>
+            <ComboBox x:Name="VersionBox" SelectionChanged="VersionBox_SelectionChanged"/>
+            <TextBlock x:Name="RepoText" Style="{StaticResource Muted}"/>
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+
+      <!-- Page 2: options -->
+      <StackPanel x:Name="OptionsPage" Visibility="Collapsed">
+        <TextBlock Text="Install folder" Style="{StaticResource Muted}"/>
+        <Grid Margin="0,2,0,14">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBox x:Name="FolderBox" TextChanged="FolderBox_TextChanged"/>
+          <Button Grid.Column="1" Content="Browse…" Click="Browse_Click"/>
+        </Grid>
+        <TextBlock Text="Optional features" Style="{StaticResource Muted}"/>
+        <StackPanel x:Name="PackList" Margin="0,4,0,12"/>
+        <CheckBox x:Name="StartMenuBox" Content="Start menu shortcut" IsChecked="True"/>
+        <CheckBox x:Name="DesktopBox" Content="Desktop shortcut"/>
+        <TextBlock x:Name="SizeText" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
+        <TextBlock x:Name="OptionsError" Style="{StaticResource Error}" Margin="0,8,0,0"/>
+        <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"
+                   Text="Your notes are stored separately (in your user folder) and are never touched by installing or updating."/>
+      </StackPanel>
+
+      <!-- Page 3: progress -->
+      <StackPanel x:Name="ProgressPage" Visibility="Collapsed" VerticalAlignment="Center">
+        <TextBlock x:Name="ProgressText" Margin="0,0,0,10"/>
+        <ProgressBar x:Name="Bar" Minimum="0" Maximum="1"/>
+      </StackPanel>
+
+      <!-- Page 4: done -->
+      <StackPanel x:Name="DonePage" Visibility="Collapsed">
+        <TextBlock x:Name="DoneText" Margin="0,0,0,14"/>
+        <TextBlock x:Name="DoneError" Style="{StaticResource Error}" Margin="0,0,0,14"/>
+        <CheckBox x:Name="LaunchBox" Content="Start Quick Notes now" IsChecked="True"/>
+      </StackPanel>
+    </Grid>
+
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button x:Name="BackButton" Content="Back" Click="Back_Click" Visibility="Collapsed"/>
+      <Button x:Name="NextButton" Content="Next" Style="{StaticResource Primary}" Click="Next_Click" IsEnabled="False"/>
+      <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"/>
+    </StackPanel>
+  </Grid>
+</Window>

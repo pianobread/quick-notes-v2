@@ -27,3 +27,13 @@ dev_tools/lib/*.so
 *.so
 *.dll
 *.exe
+
+# installer / updater / release packaging
+build_info.json
+/dist/
+/build/
+*.spec.bak
+
+# C# build output
+setup/**/bin/
+setup/**/obj/

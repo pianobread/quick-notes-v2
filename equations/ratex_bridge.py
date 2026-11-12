@@ -30,6 +30,8 @@ from ctypes import POINTER, c_char_p, c_double, c_int, c_size_t, c_ubyte
 from pathlib import Path
 from typing import Optional
 
+from utils import resources
+
 _DLL_NAME = "quick_notes_ratex_bridge.dll"
 _DLL_ENV_OVERRIDE = "QUICK_NOTES_RATEX_DLL"
 
@@ -44,13 +46,11 @@ class RaTeXUnavailableError(RaTeXError):
     parse -- see `renderer.EquationRenderError` for that."""
 
 
-def _project_root() -> Path:
-    # equations/ratex_bridge.py -> project root is one level up.
-    return Path(__file__).resolve().parent.parent
-
-
 def default_dll_path() -> Path:
     """Where the bundled RaTeX bridge DLL is expected to live.
+
+    Looked up via utils.resources (source tree, or the installed resources folder next
+    to the frozen app folder).
 
     Can be overridden with the QUICK_NOTES_RATEX_DLL environment variable,
     which is mainly useful for development/testing against a freshly built
@@ -59,7 +59,7 @@ def default_dll_path() -> Path:
     override = os.environ.get(_DLL_ENV_OVERRIDE)
     if override:
         return Path(override)
-    return _project_root() / "resources" / "native" / _DLL_NAME
+    return resources.find("native", _DLL_NAME)
 
 
 class RaTeXBridge:

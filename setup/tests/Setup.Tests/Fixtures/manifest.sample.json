@@ -1,0 +1,93 @@
+{
+  "format": 1,
+  "repository": "o/r",
+  "branch": "main",
+  "build": 42,
+  "commit": "cccccccccccccccccccccccccccccccccccccccc",
+  "builtAt": "2026-11-10T19:00:00Z",
+  "label": "main build 42",
+  "groups": {
+    "editors": {
+      "title": "Chemistry and diagram editors",
+      "default": true
+    }
+  },
+  "packs": [
+    {
+      "id": "core",
+      "title": "Quick Notes",
+      "file": "core-42.zip",
+      "size": 246,
+      "sha256": "e088a06f3dd3d6658684434b5e49383905542d71cb60a0dc05258c953ead9070",
+      "installedSize": 6,
+      "inputsHash": "dcaee9deca0f32ca90897675a61ad595da508d7cc0bddc258647808312bd8564",
+      "installTo": "app",
+      "mode": "folder",
+      "required": true
+    },
+    {
+      "id": "equations",
+      "title": "Equation engine",
+      "file": "equations-42.zip",
+      "size": 159,
+      "sha256": "0a43a489452b150dd936f31e6ce9292714ec4fce8b1a0e0a18e28b5dfbf1ca12",
+      "installedSize": 3,
+      "inputsHash": "2b3f976429e52a66faa9d997d7a68598a3c24281bdc357593202a17873c816f8",
+      "installTo": "resources/native",
+      "mode": "files",
+      "required": true
+    },
+    {
+      "id": "host",
+      "title": "Web editor host",
+      "file": "host-42.zip",
+      "size": 148,
+      "sha256": "8a9bcda0273b95d2874760fc893426347a0117a5f3fc84962b2d62478c237c31",
+      "installedSize": 4,
+      "inputsHash": "0ab2fff8d2e74bf64898aa1bf14af4dd9e1ecda422e25cdcf065de036a1452bd",
+      "installTo": "resources/native",
+      "mode": "files",
+      "required": false,
+      "group": "editors"
+    },
+    {
+      "id": "web",
+      "title": "Chemistry and diagram editors",
+      "file": "web-42.zip",
+      "size": 228,
+      "sha256": "18eea5b9411c4e555cf45539a39d0ffb1d99c2f9b684da5874d9a0d1fa90e37a",
+      "installedSize": 8,
+      "inputsHash": "08aedf691333d09823756fd9b546ceed3840ae01d5840a45fe3b65cfbfe818e5",
+      "installTo": "resources/web",
+      "mode": "folder",
+      "required": false,
+      "group": "editors"
+    },
+    {
+      "id": "updater",
+      "title": "Quick Notes updater",
+      "file": "updater-42.zip",
+      "size": 145,
+      "sha256": "3efdcfe75cf8afd52e1434a1c1b2606f77a323477b95132f8acdd1e10d936c71",
+      "installedSize": 3,
+      "inputsHash": "09a4a63d998f1a58d4a931239a966dc1254b83a5535e83bdc0fd247061f49c21",
+      "installTo": "updater",
+      "mode": "files",
+      "required": true
+    }
+  ],
+  "requirements": [
+    {
+      "id": "vcredist",
+      "needs": [
+        "core"
+      ]
+    },
+    {
+      "id": "webview2",
+      "needs": [
+        "host"
+      ]
+    }
+  ]
+}

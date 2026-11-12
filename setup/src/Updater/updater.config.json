@@ -1,0 +1,7 @@
+{
+  // The GitHub repository this updater reads versions from. Edit to use a fork.
+  // Kept when the updater itself is updated.
+  "repository": "https://github.com/pianobread/quick-notes-v2",
+  // Selected automatically when the installed branch is not available.
+  "defaultBranch": "main"
+}
