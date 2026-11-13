@@ -217,6 +217,108 @@ public sealed class EngineTests
         Check.True(File.Exists(t.Combine("resources", "native", "QuickNotes.WebHost.exe")), "another pack's file in the same folder is left alone");
     }
 
+    /// <summary>What a build that splits the old "core" looks like: the exe apart from the libraries it rarely changes.</summary>
+    private static List<FakePack> SplitPacks(string exe = "exe", string runtimeHash = "rt1", string host = "host", string hostRuntimeHash = "hrt1")
+    {
+        var packs = FakeGitHub.StandardPacks();
+        packs.RemoveAt(0);   // the monolithic core
+        packs.Insert(0, new FakePack { Id = "app", Title = "Quick Notes", InstallTo = "app", Mode = "files", InputsHash = "app-" + exe,
+            Files = { ["QuickNotes.exe"] = exe, ["_internal/build_info.json"] = "stamp-" + exe } });
+        packs.Insert(1, new FakePack { Id = "runtime", Title = "Libraries", InstallTo = "app", Mode = "files", InputsHash = runtimeHash,
+            Files = { ["_internal/lib.bin"] = "lib", ["_internal/Qt/q.dll"] = "qt-" + runtimeHash } });
+        packs.First(p => p.Id == "host").Files["QuickNotes.WebHost.exe"] = host;
+        packs.Add(new FakePack { Id = "host-runtime", InstallTo = "resources/native/webhost", Mode = "files", Required = false, Group = "editors",
+            InputsHash = hostRuntimeHash, Files = { ["Microsoft.Web.WebView2.Core.dll"] = "wv2" } });
+        return packs;
+    }
+
+    [Test]
+    public async Task A_new_exe_downloads_only_the_small_app_pack_when_the_libraries_are_unchanged()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var (r1, m1) = gh.Publish("main", 1, SplitPacks());
+        await Install(gh, t.Path, r1, m1, "host", "web");
+        var (r2, m2) = gh.Publish("main", 2, SplitPacks(exe: "exe2"));
+        gh.Requests.Clear();
+        await SetupFlows.UpdateAsync(gh.Client(), new NullPlatform(), t.Path, r2, m2, null, null, CancellationToken.None);
+        Check.Sequence(new[] { "app-2.zip" }, gh.Requests.Where(r => r.EndsWith(".zip")).Select(r => r[(r.LastIndexOf('/') + 1)..]));
+        Check.Equal("exe2", File.ReadAllText(t.Combine("app", "QuickNotes.exe")));
+        Check.Equal("lib", File.ReadAllText(t.Combine("app", "_internal", "lib.bin")));
+        Check.Equal(1, InstallStateStore.Load(t.Path)!.Packs["runtime"].Build);
+    }
+
+    [Test]
+    public async Task An_install_made_with_the_single_core_pack_migrates_to_the_split_packs_without_leaving_junk()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var (r1, m1) = gh.Publish("main", 1, FakeGitHub.StandardPacks());
+        await Install(gh, t.Path, r1, m1, "host", "web");
+        File.WriteAllText(t.Combine("app", "_internal", "dropped-by-new-build.dll"), "x");   // not in core's zip: not ours to touch
+        var oldCore = InstallStateStore.Load(t.Path)!.Packs["core"].Files;
+        Check.True(oldCore.Contains("app/_internal/lib.bin"));
+
+        var (r2, m2) = gh.Publish("main", 2, SplitPacks());
+        await SetupFlows.UpdateAsync(gh.Client(), new NullPlatform(), t.Path, r2, m2, null, null, CancellationToken.None);
+
+        var state = InstallStateStore.Load(t.Path)!;
+        Check.True(!state.Packs.ContainsKey("core"), "core retired");
+        Check.True(state.Packs.ContainsKey("app") && state.Packs.ContainsKey("runtime") && state.Packs.ContainsKey("host-runtime"));
+        Check.Equal("exe", File.ReadAllText(t.Combine("app", "QuickNotes.exe")));
+        Check.Equal("lib", File.ReadAllText(t.Combine("app", "_internal", "lib.bin")));
+        Check.Equal("wv2", File.ReadAllText(t.Combine("resources", "native", "webhost", "Microsoft.Web.WebView2.Core.dll")));
+        Check.True(File.Exists(t.Combine("app", "_internal", "dropped-by-new-build.dll")), "files the old pack never recorded are left alone");
+        // the old single-file host is no longer shipped by the same pack layout, but its pack is unchanged here, so it stays
+        Check.True(File.Exists(t.Combine("resources", "native", "QuickNotes.WebHost.exe")));
+    }
+
+    [Test]
+    public async Task Retiring_a_pack_deletes_the_files_nothing_else_owns_and_rolls_back_with_the_swap()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var old = FakeGitHub.StandardPacks();
+        old[0].Files["_internal/only-in-old.dll"] = "gone";
+        var (r1, m1) = gh.Publish("main", 1, old);
+        await Install(gh, t.Path, r1, m1);
+
+        var (r2, m2) = gh.Publish("main", 2, SplitPacks());
+        await SetupFlows.UpdateAsync(gh.Client(), new NullPlatform(), t.Path, r2, m2, null, null, CancellationToken.None);
+        Check.True(!File.Exists(t.Combine("app", "_internal", "only-in-old.dll")), "a file no new pack ships is removed");
+
+        // same migration, but the swap fails after the retire step ran: the old file must come back
+        using var t2 = new TempDir();
+        var (r3, m3) = gh.Publish("main", 3, old);
+        await Install(gh, t2.Path, r3, m3);
+        var broken = SplitPacks();
+        broken.First(p => p.Id == "equations").Files.Clear();
+        broken.First(p => p.Id == "equations").Files["blocked.dll"] = "n";
+        broken.First(p => p.Id == "equations").InputsHash = "eq-new";
+        Directory.CreateDirectory(t2.Combine("resources", "native", "blocked.dll", "blocker"));
+        var (r4, m4) = gh.Publish("main", 4, broken);
+        await Check.ThrowsAsync(ErrorKind.FilesInUse, () => SetupFlows.UpdateAsync(gh.Client(), new NullPlatform(), t2.Path, r4, m4, null, null, CancellationToken.None), "Nothing was changed");
+        Check.Equal("gone", File.ReadAllText(t2.Combine("app", "_internal", "only-in-old.dll")));
+        Check.True(InstallStateStore.Load(t2.Path)!.Packs.ContainsKey("core"), "state still describes the old install");
+    }
+
+    [Test]
+    public async Task A_pack_added_to_a_group_the_user_already_has_comes_along_automatically()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var (r1, m1) = gh.Publish("main", 1, FakeGitHub.StandardPacks());
+        await Install(gh, t.Path, r1, m1, "host", "web");
+        var (r2, m2) = gh.Publish("main", 2, SplitPacks());
+        var sel = UpdatePlanner.Selection(m2, InstallStateStore.Load(t.Path));
+        Check.True(sel.Contains("host-runtime"), "new member of the installed editors group");
+
+        // and a user who never chose the editors does not get them pushed on them
+        using var t2 = new TempDir();
+        await Install(gh, t2.Path, r1, m1);
+        Check.True(!UpdatePlanner.Selection(m2, InstallStateStore.Load(t2.Path)).Contains("host-runtime"));
+    }
+
     [Test]
     public async Task User_edited_config_files_survive_an_update_of_their_pack()
     {

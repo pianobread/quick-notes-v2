@@ -65,8 +65,12 @@ public sealed class InstallEngine
                 File.Delete(zip);
             }
 
+            // Packs this manifest no longer has (an older build shipped one big "core" that is now several packs).
+            var retired = previous is null ? new List<string>()
+                : previous.Packs.Keys.Where(id => manifest.Packs.All(p => p.Id != id)).ToList();
+
             // 2. close whatever uses the files, now that everything needed is on disk
-            if (beforeSwap is not null && work.Count > 0)
+            if (beforeSwap is not null && (work.Count > 0 || retired.Count > 0))
             {
                 progress?.Report(new SetupProgress("close", "Closing Quick Notes", 0.85));
                 await beforeSwap(ct).ConfigureAwait(false);
@@ -91,6 +95,7 @@ public sealed class InstallEngine
                         InstallTo = pack.InstallTo, Mode = pack.Mode, Files = files,
                     };
                 }
+                RetirePacks(retired, previous!, state, journal);
                 state.Repository = manifest.Repository;
                 state.Branch = manifest.Branch;
                 state.Build = manifest.Build;
@@ -151,6 +156,31 @@ public sealed class InstallEngine
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         Directory.Move(staged, target);
         return entries.Select(e => PathSafety.Normalize(pack.InstallTo.TrimEnd('/', '\\')) + "/" + e).ToList();
+    }
+
+    /// <summary>
+    /// Drops packs the new manifest does not list. Their files are removed unless a pack that stays owns them too
+    /// (the files of the old single "core" pack are mostly re-supplied by its successors), so nothing is deleted
+    /// and then downloaded again, and nothing the new build needs is lost. Undone with the rest if the swap fails.
+    /// </summary>
+    private void RetirePacks(List<string> retired, InstallState previous, InstallState state, List<Action> journal)
+    {
+        foreach (var id in retired)
+        {
+            var owned = state.Packs.Where(kv => kv.Key != id).SelectMany(kv => kv.Value.Files)
+                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var rel in previous.Packs[id].Files.Where(f => !owned.Contains(f)))
+            {
+                string path;
+                try { path = PathSafety.Under(InstallDir, rel, "An installed file"); } catch (SetupException) { continue; }
+                if (!File.Exists(path)) continue;
+                var backup = Path.Combine(Old, id, "retired", rel.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+                File.Move(path, backup, overwrite: true);
+                journal.Add(() => { if (File.Exists(backup)) File.Move(backup, path, overwrite: true); });
+            }
+            state.Packs.Remove(id);
+        }
     }
 
     /// <summary>Files named *.config.json are the user's to edit: an existing one is kept and the new one is not written.</summary>
