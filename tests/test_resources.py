@@ -103,7 +103,7 @@ def test_call_sites_use_the_installed_layout(monkeypatch, tmp_path):
 
     _freeze(monkeypatch, tmp_path)
     dll = _touch(tmp_path / "resources" / "native" / "quick_notes_ratex_bridge.dll")
-    exe = _touch(tmp_path / "resources" / "native" / "QuickNotes.WebHost.exe")
+    exe = _touch(tmp_path / "resources" / "native" / "webhost" / "QuickNotes.WebHost.exe")
     web = _touch(tmp_path / "resources" / "web" / "index.html").parent
     fonts = tmp_path / "resources" / "fonts"
     fonts.mkdir()
@@ -129,7 +129,17 @@ def test_webhost_exe_and_web_root_resolve_independently(monkeypatch, tmp_path):
     from webhost.client import default_command
 
     _freeze(monkeypatch, tmp_path)
-    exe = _touch(tmp_path / "resources" / "native" / "QuickNotes.WebHost.exe")
+    exe = _touch(tmp_path / "resources" / "native" / "webhost" / "QuickNotes.WebHost.exe")
     cmd = default_command()          # no web folder installed anywhere
     assert cmd[0] == str(exe)
     assert cmd[2] == str(tmp_path / "resources" / "web")
+
+
+def test_a_single_file_host_from_before_the_split_is_still_found(monkeypatch, tmp_path):
+    from webhost.client import default_command
+
+    _freeze(monkeypatch, tmp_path)
+    old = _touch(tmp_path / "resources" / "native" / "QuickNotes.WebHost.exe")
+    assert default_command()[0] == str(old)
+    new = _touch(tmp_path / "resources" / "native" / "webhost" / "QuickNotes.WebHost.exe")
+    assert default_command()[0] == str(new)

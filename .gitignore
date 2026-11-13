@@ -16,6 +16,7 @@ webui/node_modules/
 webui/dist/
 resources/web/
 resources/native/QuickNotes.WebHost.exe
+resources/native/webhost/
 native/webhost/**/bin/
 native/webhost/**/obj/
 native/webhost/out/

@@ -38,6 +38,16 @@ class HostError(RuntimeError):
         self.code = code
 
 
+def host_exe() -> Path:
+    """The web host executable. It lives in its own folder (``resources/native/webhost/``) next to the libraries it
+    needs; a single-file build from before that split sat directly in ``resources/native/``, still found if present."""
+    current = resources.find("native", "webhost", "QuickNotes.WebHost.exe")
+    if current.exists():
+        return current
+    legacy = resources.find("native", "QuickNotes.WebHost.exe")
+    return legacy if legacy.exists() else current
+
+
 def default_command(
     web_root: Optional[Path] = None, user_data: Optional[Path] = None, debug: bool = False
 ) -> List[str]:
@@ -45,12 +55,12 @@ def default_command(
 
     ``QUICK_NOTES_WEBHOST`` overrides everything (a command line, split like a shell
     would; used by tests to start a fake host). Otherwise the executable is
-    ``resources/native/QuickNotes.WebHost.exe`` and the web files are ``resources/web``.
+    ``resources/native/webhost/QuickNotes.WebHost.exe`` and the web files are ``resources/web``.
     """
     override = os.environ.get(ENV_COMMAND)
     if override:
         return shlex.split(override, posix=(os.name != "nt"))
-    exe = resources.find("native", "QuickNotes.WebHost.exe")
+    exe = host_exe()
     root = Path(web_root) if web_root else resources.find("web")
     cmd = [str(exe), "--web-root", str(root)]
     if user_data:
