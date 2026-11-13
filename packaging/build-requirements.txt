@@ -1,0 +1,2 @@
+# Only needed to freeze the app (CI and anyone building an installable folder locally).
+pyinstaller

@@ -5,7 +5,7 @@ Three things are built from source and are not in the repo:
 | File | Source | Built by | In git? |
 |---|---|---|---|
 | `resources/native/quick_notes_ratex_bridge.dll` | `native/ratex_bridge/` (Rust) | `build_windows.ps1` | no (ignored) |
-| `resources/native/QuickNotes.WebHost.exe` | `native/webhost/` (C#, .NET 8) | `dotnet publish` | no (ignored) |
+| `resources/native/webhost/` (host exe + libraries) | `native/webhost/` (C#, .NET 8) | `dotnet publish` | no (ignored) |
 | `resources/web/` (Ketcher page) | `webui/` (Vite) | `npm run build` | no (ignored) |
 
 Without the last two the chemistry editor cannot open (`HostError("host_missing")`, or an empty window).
@@ -20,28 +20,44 @@ locally: `native\ratex_bridge\build_windows.ps1` and `build_webhost.ps1`.
 
 ## The workflow (`.github/workflows/build.yml`)
 
-Runs on every push to any branch and on pull requests, and by hand from the Actions tab. (There is no path
-filter: a Python-only change must still produce a release.)
+Runs on pushes (not ones that only touch `*.md` or `docs/`), on pull requests from forks (same-repo branches are
+already covered by their push), and by hand from the Actions tab.
 
-* **RaTeX bridge DLL** (Windows): pinned rustc 1.97.0, runs `build_windows.ps1` (vendors and patches the
-  crates, `cargo test`, build, layout JSON check), then `dev_tools/check_dll_exports.py` refuses a DLL
-  without the five exports.
-* **Web editor bundle** (Linux): `npm ci`, `npm run build`, then the Playwright browser test.
-* **Web host exe** (Windows): `dotnet publish`, self-contained single file.
-* **Python tests** (Linux): the tests for the resource resolver, build info, activation, diagnose and
-  release tooling.
-* **Quick Notes app** (Windows): stamps `build_info.json` with the run number, freezes the app with
-  PyInstaller (`packaging/QuickNotes.spec`) and smoke-tests it with `--diagnose`.
-* **Installer and updater** (Windows): runs the `setup/` tests, publishes both programs as self-contained
-  single files.
-* **Publish build release** (pushes only): `dev_tools/make_release.py assemble` builds the per-pack zips and
-  `manifest.json`, signs it if `RELEASE_SIGNING_KEY` is set, creates the release `build-<branch>-<N>` and prunes
-  old ones. See `docs/guides/installer-and-updater.md`.
-* **Publish prebuilt files** (pushes only): zips the three native/web files into `quicknotes-prebuilt.zip` on
-  the rolling pre-release `prebuilt-<branch>` (deleted and recreated each time) for `fetch_prebuilt.py`.
-  Nothing is committed back to the branch.
+**It builds only what changed.** The `plan` job hashes each unit's inputs (its sources, its tests, its toolchain and
+the build tooling itself, never prose) and compares them with the `units` recorded in the manifests of earlier
+releases (`make_release.py plan`). A unit that some earlier build already made is skipped and its packs are copied
+from that release. Consequences: a Python-only change compiles no Rust, C# or web code; a test-only change runs just the
+tests; merging a branch that was already built builds nothing; and when the branch's content equals its newest build,
+no release is published at all (run it by hand with *publish_anyway* to force one). Changing `make_release.py` or
+`build.yml` rebuilds everything, since they decide how the outputs are made.
 
-Pull requests build and test but publish nothing; the files are kept for a few days as run artifacts.
+Units:
+
+* **RaTeX bridge DLL** (Windows): pinned rustc 1.97.0, `build_windows.ps1`, then `check_dll_exports.py`.
+* **Web editor bundle** (Linux): `npm ci`, `npm run build`, the Playwright browser test.
+* **Web host** (Windows): `dotnet publish`, self-contained **folder** (not a single file, see below).
+* **Python tests** (Linux): resource resolver, build info, activation, diagnose, release tooling, prebuilt fetcher.
+* **Quick Notes app** (Windows): Python 3.12.10 with every package pinned in `packaging/constraints.txt`, PyInstaller
+  (`packaging/QuickNotes.spec`), smoke test with `--diagnose`. The build number is *not* baked in here.
+* **Installer and updater** (Windows): the `setup/` tests, then both programs as self-contained single files.
+* **Publish build release**: `make_release.py assemble` makes the per-pack zips and `manifest.json` (rebuilt units
+  freshly, the others copied), adds the `stamp` pack with the build number, signs if `RELEASE_SIGNING_KEY` is set,
+  creates `build-<branch>-<N>` and prunes old ones. See `docs/guides/installer-and-updater.md`.
+
+Nothing is committed back to the branch. Pull requests from forks build and test but publish nothing.
+
+## Why updates are small
+
+A build is not one big pack. The PyInstaller folder becomes `app` (the exe, which holds all the Python code, plus the
+icons), `runtime` (Python and other libraries), `qt`, `typst`, and `stamp` (just `build_info.json`); the web host becomes
+`host` (its own few files) and `host-runtime` (the .NET runtime). Library packs are identified by a hash of their
+*content*, so they are downloaded again only when a library really changed; `app` and `host` are the only ones that
+change with the code. A Python edit therefore costs a few MB plus a tiny stamp instead of ~60 MB.
+
+For that to work the libraries must be byte-identical between builds, which is why the Python version and packages are
+pinned (`packaging/constraints.txt`; raise a pin on purpose, in its own commit, and expect one bigger update) and why
+`base_library.zip` is rewritten with a fixed entry order when packed. If an update ever re-downloads a library pack
+without a dependency change, some file in it is not reproducible: compare two builds' pack contents.
 
 ## Needs and limits
 
@@ -50,4 +66,6 @@ Pull requests build and test but publish nothing; the files are kept for a few d
 * Before the first release, create the signing key (`setup/README.md`, "Signing").
 * The workflow was written without being run on GitHub; the first run may need small fixes (a toolchain
   version that rustup cannot find, the Playwright step).
-* The exe is a few tens of MB; that is why it is a release asset and not committed.
+* The binaries are tens of MB; that is why they are release assets and not committed.
+* The WebView2 NuGet reference in the host project still floats (`1.0.*`); a new version arrives with the next host rebuild.
+* The updater and installer are still self-contained single files (~tens of MB each); they change rarely and the updater only fetches itself when its own sources changed.

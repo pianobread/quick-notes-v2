@@ -46,13 +46,19 @@ public static class UpdatePlanner
         return new UpdatePlan(manifest, items);
     }
 
-    /// <summary>The optional packs that are installed now, plus any the user ticked.</summary>
+    /// <summary>
+    /// The optional packs that are installed now, plus any the user ticked. A group is all-or-nothing: when one of its packs
+    /// is selected, every pack of that group in this manifest is too, so a build that splits or adds a pack to a group the
+    /// user already has brings the new part along instead of leaving the feature half installed.
+    /// </summary>
     public static HashSet<string> Selection(Manifest manifest, InstallState? installed, IEnumerable<string>? extra = null)
     {
         var set = new HashSet<string>(extra ?? Enumerable.Empty<string>());
         if (installed is not null)
             foreach (var id in installed.Packs.Keys) set.Add(id);
         foreach (var p in manifest.Packs.Where(p => p.Required)) set.Add(p.Id);
+        var groups = manifest.Packs.Where(p => p.Group is not null && set.Contains(p.Id)).Select(p => p.Group!).ToHashSet();
+        foreach (var p in manifest.Packs.Where(p => p.Group is not null && groups.Contains(p.Group!))) set.Add(p.Id);
         return set;
     }
 

@@ -1,37 +1,100 @@
-# Builds Quick Notes and publishes it as installable releases.
+# Builds Quick Notes and publishes it as installable releases, building only what changed.
 #
-# Every push to any branch (and every pull request, which only builds and tests) builds:
+# A `plan` job hashes the inputs of each unit (RaTeX DLL, web bundle, web host, the app, installer + updater, and the
+# Python tests) and compares them with the `units` recorded in earlier releases' manifests (dev_tools/make_release.py
+# plan). A unit some earlier build already made is not built again, and its packs are copied from that release.
+# So a push that touches only Python source compiles no Rust, no C# and no web bundle, a docs-only push runs nothing,
+# and merging a branch that was already built builds nothing at all.
 #
 #   resources/native/quick_notes_ratex_bridge.dll   the RaTeX equation engine (Rust)
-#   resources/native/QuickNotes.WebHost.exe         the web host (C# / WebView2)
+#   resources/native/webhost/                       the web host (C# / WebView2), a folder of files
 #   resources/web/                                  the Ketcher chemistry editor (Vite bundle)
 #   dist/QuickNotes/                                the app itself (PyInstaller, one folder)
 #   QuickNotesSetup.exe, QuickNotesUpdater.exe      the installer and the updater (C# / WPF, setup/)
 #
-# On a push it then publishes
+# When something on the branch differs from its newest build, it publishes
 #   * `build-<branch>-<N>`, one immutable release per build (N = the workflow run number) holding one zip per
 #     pack, manifest.json (+ manifest.json.sig when RELEASE_SIGNING_KEY is set), QuickNotesSetup.exe and
-#     installer.config.json. The installer and the updater read these. See setup/README.md and
+#     installer.config.json. The installer and the updater read these, and `python dev_tools/fetch_prebuilt.py`
+#     takes the files for resources/ from the same release. See setup/README.md and
 #     docs/guides/installer-and-updater.md. Old builds are pruned (the newest 5 per branch stay).
-#   * `prebuilt-<branch>`, the rolling release `python dev_tools/fetch_prebuilt.py` downloads into resources/.
 # Nothing is committed back: no binary is tracked in git, so the history stays small.
 name: Build binaries
 
 on:
   push:
+    # Prose changes nothing that is built or tested.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  # Same-repository branches are already built by their push; only forks need the pull_request run (build + test only).
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_anyway:
+        description: "Publish a release even if nothing changed since the branch's newest build"
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
+env:
+  BRANCH: ${{ github.head_ref || github.ref_name }}
+
 jobs:
+  plan:
+    name: Plan (what changed?)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      build_ratex: ${{ steps.plan.outputs.build_ratex }}
+      build_web: ${{ steps.plan.outputs.build_web }}
+      build_host: ${{ steps.plan.outputs.build_host }}
+      build_app: ${{ steps.plan.outputs.build_app }}
+      build_setup: ${{ steps.plan.outputs.build_setup }}
+      build_pytests: ${{ steps.plan.outputs.build_pytests }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Read the manifests of earlier builds
+        run: |
+          mkdir manifests
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json || echo "[]" > releases.json
+          python dev_tools/make_release.py candidates --branch "$BRANCH" --limit 20 < releases.json > tags.txt
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p manifest.json -O "manifests/$tag.json" || true
+          done < tags.txt
+          ls manifests
+      - name: Plan
+        id: plan
+        run: |
+          extra=""
+          [ "${{ inputs.publish_anyway }}" = "true" ] && extra="--force-publish"
+          python dev_tools/make_release.py plan --branch "$BRANCH" --manifests manifests \
+            --out plan.json --github-output "$GITHUB_OUTPUT" $extra > /dev/null
+          cat plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan.json
+
   ratex-dll:
     name: RaTeX bridge DLL
+    needs: plan
+    if: needs.plan.outputs.build_ratex == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +123,8 @@ jobs:
 
   webui:
     name: Web editor bundle
+    needs: plan
+    if: needs.plan.outputs.build_web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -86,23 +151,29 @@ jobs:
           npm test
 
   webhost:
-    name: Web host exe
+    name: Web host
+    needs: plan
+    if: needs.plan.outputs.build_host == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Publish (self-contained single file)
+      # A folder, not a single file: the .NET runtime files inside are the same from build to build, so they are
+      # packed apart from the host's own few files and an update downloads only what changed.
+      - name: Publish (self-contained folder)
         run: dotnet publish native/webhost/src/WebHost.Windows -c Release -o native/webhost/out
       - uses: actions/upload-artifact@v4
         with:
-          name: webhost-exe
-          path: native/webhost/out/QuickNotes.WebHost.exe
+          name: webhost
+          path: native/webhost/out
           if-no-files-found: error
 
   python-tests:
     name: Python tests (release tooling and app-side changes)
+    needs: plan
+    if: needs.plan.outputs.build_pytests == 'true'
     runs-on: ubuntu-latest
     env:
       QT_QPA_PLATFORM: offscreen
@@ -110,34 +181,37 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: packaging/constraints.txt
       - name: Qt runtime libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
-      - run: pip install pytest PySide6-Essentials typst pypdf
+      - run: pip install -c packaging/constraints.txt pytest PySide6-Essentials typst pypdf
       - name: Run the tests
         run: >
           python -m pytest -q
           tests/test_resources.py tests/test_build_info.py tests/test_activation.py
-          tests/test_diagnose.py tests/test_make_release.py
+          tests/test_diagnose.py tests/test_make_release.py tests/test_fetch_prebuilt.py
 
-  core:
+  app:
     name: Quick Notes app (PyInstaller)
+    needs: plan
+    if: needs.plan.outputs.build_app == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # The Python version and every package are pinned (packaging/constraints.txt), so a rebuild of unchanged code
+      # gives byte-identical libraries and users do not re-download them.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
           cache: pip
-      - name: Stamp the build number
-        shell: bash
-        run: >
-          python dev_tools/make_release.py stamp
-          --number "${{ github.run_number }}"
-          --branch "${{ github.head_ref || github.ref_name }}"
-          --commit "${{ github.sha }}"
-          --out build_info.json
-      - run: pip install -r requirements.txt pyinstaller
+          cache-dependency-path: |
+            requirements.txt
+            packaging/constraints.txt
+      - run: pip install -c packaging/constraints.txt -r requirements.txt -r packaging/build-requirements.txt
+      # No build number here: it changes every build and would make the whole app look new. The release job puts it
+      # in a pack of its own (stamp).
       - run: pyinstaller packaging/QuickNotes.spec --noconfirm
       # Starts the frozen exe far enough to say what it is and where it looks for its files.
       - name: Smoke test the frozen exe
@@ -145,14 +219,7 @@ jobs:
         run: |
           dist/QuickNotes/QuickNotes.exe --diagnose diagnose.json
           cat diagnose.json
-          python - <<'PY'
-          import json, os, sys
-          d = json.load(open("diagnose.json"))
-          assert d["frozen"] is True, d
-          assert d["build"]["number"] == int(os.environ["RUN_NUMBER"]), d["build"]
-          PY
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
+          python -c "import json; d = json.load(open('diagnose.json')); assert d['frozen'] is True, d"
       - uses: actions/upload-artifact@v4
         with:
           name: app
@@ -161,6 +228,8 @@ jobs:
 
   setup:
     name: Installer and updater
+    needs: plan
+    if: needs.plan.outputs.build_setup == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -196,29 +265,50 @@ jobs:
 
   release:
     name: Publish build release
-    needs: [python-tests, ratex-dll, webui, webhost, core, setup]
-    if: github.event_name != 'pull_request'
+    needs: [plan, python-tests, ratex-dll, webui, webhost, app, setup]
+    # Units that were not rebuilt are skipped, which is fine; a unit that failed is not.
+    if: >-
+      always() && github.event_name != 'pull_request' && needs.plan.result == 'success'
+      && needs.plan.outputs.publish == 'true'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       # Artifact names are the folder names make_release.py assemble expects under built/.
       - uses: actions/download-artifact@v4
         with:
           path: built
+      # Units the plan did not rebuild come from the release that has them. Copied now, before step "Create the
+      # release" replaces a release of the same number.
+      - name: Fetch the packs that did not need rebuilding
+        run: |
+          python - <<'PY'
+          import json, pathlib, subprocess, os
+          plan = json.load(open("built/plan/plan.json"))
+          for unit, v in plan["units"].items():
+              if v["build"] or not v["files"]:
+                  continue
+              d = pathlib.Path("reuse") / unit
+              d.mkdir(parents=True, exist_ok=True)
+              cmd = ["gh", "release", "download", v["reuse"], "-R", os.environ["GITHUB_REPOSITORY"], "-D", str(d), "--clobber"]
+              for f in v["files"] + ["manifest.json"]:
+                  cmd += ["-p", f]
+              print(unit, "<-", v["reuse"], v["files"])
+              subprocess.run(cmd, check=True)
+          PY
       - name: Assemble the packs and the manifest
         run: |
           python dev_tools/make_release.py assemble \
-            --built built --out release \
+            --built built --reuse reuse --out release \
             --repo "$GITHUB_REPOSITORY" --branch "$BRANCH" \
             --build "${{ github.run_number }}" --commit "$GITHUB_SHA" > tag.txt
           cat tag.txt
@@ -274,38 +364,3 @@ jobs:
             gh release delete "$old" --yes --cleanup-tag
           done < doomed.txt
 
-  publish:
-    name: Publish prebuilt files (rolling release for fetch_prebuilt.py)
-    needs: [ratex-dll, webui, webhost]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          path: built
-      - name: Lay out resources/
-        run: |
-          mkdir -p stage/native stage/web
-          cp built/ratex-dll/quick_notes_ratex_bridge.dll stage/native/
-          cp built/webhost-exe/QuickNotes.WebHost.exe stage/native/
-          cp -r built/webui-dist/. stage/web/
-          cat > stage/manifest.json <<JSON
-          {"commit": "${GITHUB_SHA}", "branch": "${GITHUB_REF_NAME}", "built_at": "$(date -u +%FT%TZ)", "run": "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"}
-          JSON
-          (cd stage && zip -qr ../quicknotes-prebuilt.zip .)
-          ls -l quicknotes-prebuilt.zip
-      - name: Rolling release prebuilt-<branch>
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="prebuilt-${GITHUB_REF_NAME//\//-}"
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" quicknotes-prebuilt.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Prebuilt files ($GITHUB_REF_NAME)" \
-            --notes "Built from ${GITHUB_SHA}. Run \`python dev_tools/fetch_prebuilt.py\` to put these into resources/."

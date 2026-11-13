@@ -24,21 +24,21 @@ are kept unless you tick the box.
 
 ## Release structure
 
-Every push to any branch builds and publishes an immutable release `build-<branch-slug>-<N>` (N = workflow
+Every push that changes what is built (see `docs/guides/build-and-ci.md`) publishes an immutable release `build-<branch-slug>-<N>` (N = workflow
 run number):
 
 | Asset | |
 |---|---|
-| `<pack>-<N>.zip` | one per pack: `core` (the app), `equations`, `host`, `web`, `updater` |
-| `manifest.json` (+ `.sig`) | sizes, SHA-256, install folders, requirements; per-pack `inputsHash` so the updater skips unchanged packs |
+| `<pack>-<N>.zip` | one per pack: `app` (exe + Python code, a few MB), `stamp` (build number), `runtime`, `qt`, `typst`, `equations`, `host`, `host-runtime`, `web`, `updater`. Packs a build did not change are the same files as in the earlier release |
+| `manifest.json` (+ `.sig`) | sizes, SHA-256, install folders, requirements; per-pack `inputsHash` so the updater skips unchanged packs (library packs: hash of their content), and a `units` map the CI plan uses to skip rebuilding |
 | `QuickNotesSetup.exe`, `installer.config.json` | the installer |
 | `release-notes.md` body | first line is a machine marker (`<!-- quicknotes-release: {...} -->`); only releases with it are managed |
 
 Default-branch builds are normal "latest" releases; other branches are pre-releases. The newest 5 builds per
-branch are kept, builds of deleted branches are removed. The older rolling `prebuilt-<branch>` release still
-exists for `dev_tools/fetch_prebuilt.py` and is never pruned.
+branch are kept, builds of deleted branches are removed. `dev_tools/fetch_prebuilt.py` reads these same releases.
+A pre-split `prebuilt-<branch>` release, if one exists, is no longer used and is never pruned.
 
-Install layout: `<install>\app\` (core), `resources\native\`, `resources\web\`, `updater\`, `install-state.json`.
+Install layout: `<install>\app\` (app, runtime, qt, typst; the stamp goes in `app\_internal\`), `resources\native\` (+ `webhost\`), `resources\web\`, `updater\`, `install-state.json`.
 
 ## What changed in the app and the build
 
@@ -48,11 +48,19 @@ Install layout: `<install>\app\` (core), `resources\native\`, `resources\web\`, 
 * `utils/diagnose.py`: `QuickNotes.exe --diagnose out.json`, used by CI to smoke-test the frozen exe.
 * `packaging/QuickNotes.spec`: portable one-folder PyInstaller build (no `resources/native` or `resources/web`).
 * `dev_tools/make_release.py`: turns CI artifacts into the release (`stamp`, `assemble`, `prune`, `slug`).
-* `.github/workflows/build.yml`: triggers on all branches; adds the python-tests, core, setup and release jobs.
+* `.github/workflows/build.yml`: plans which units changed, builds only those, and publishes only when the branch changed.
 
 ## Status of the design in `docs/plans/build-packs-and-updates.md`
 
 Question 1 (how the app is distributed) is answered: an installer plus per-build releases. Phase 3 (a build
-that ships only core and the base packs) and the helper-swap option B of phase 4 (section 8.6) are implemented
+that ships only the app and the base packs) and the helper-swap option B of phase 4 (section 8.6) are implemented
 here, with a C# updater. Phases 0-2 (in-app pack manager and catalog) are not, but the install layout is the
 plan's baseline `resources\` layout so they compose.
+
+## Pack groups and migration
+
+Packs with the same `group` (`editors`: `host`, `host-runtime`, `web`) are installed and updated together: if the user has
+one, a newly added member of the group comes along. An install made with the old single `core` pack migrates on its next
+update: the new packs re-supply most of `core`'s files, so only the files nothing else owns are removed (undone with the
+rest if the swap fails). Adding optional fields (like `units`) to the manifest is safe for installed updaters; renaming
+or restructuring existing ones needs a new `format`.
