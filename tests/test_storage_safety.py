@@ -5,6 +5,7 @@ import pytest
 
 from storage.database import SCHEMA, Database
 from storage.notes_repository import NotesRepository
+from tests.snapshot_util import open_snapshot
 from storage.safety import (
     SnapshotRefused,
     create_snapshot,
@@ -121,7 +122,7 @@ def test_snapshot_is_verified_and_restorable(tmp_path):
     database = make_db(tmp_path / "live.db", notes=5)
     info = create_snapshot(database, tmp_path / "backups", "startup")
     assert info.note_count == 5
-    conn = sqlite3.connect(str(info.path))
+    conn = open_snapshot(info)
     assert conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 5
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     conn.close()

@@ -9,6 +9,7 @@ from storage import database as database_module
 from storage.database import REVISIONS_SCHEMA, SCHEMA, SCHEMA_VERSION, Database, StorageError
 from storage.notes_repository import NotesRepository
 from storage.safety import list_snapshots
+from tests.snapshot_util import open_snapshot
 
 APP_ID = 0x514E4F54
 
@@ -181,7 +182,7 @@ def test_upgrade_from_v2_takes_a_premigrate_snapshot_in_the_old_format(tmp_path)
     try:
         snaps = [s for s in list_snapshots(r.store.backups_dir) if s.label == "premigrate"]
         assert len(snaps) == 1
-        conn = sqlite3.connect(str(snaps[0].path))
+        conn = open_snapshot(snaps[0])
         try:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
             assert "uuid" not in columns(conn, "notes")

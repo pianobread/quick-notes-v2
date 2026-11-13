@@ -70,9 +70,10 @@ logger = logging.getLogger(__name__)
 
 EXPORT_FORMAT_VERSION = 1
 
-#: Asset cleanup (storage plan 4.5). The first release only *reports* what it would hold
-#: (a line in the log); set True to let it move unused pictures to the hold folder.
-ASSET_GC_LIVE = False
+#: Asset cleanup (storage plan 4.5). Live: at start-up, unused asset files older than the
+#: grace period are *moved* to the hold folder (erased only after a further 30 days, and
+#: rescued if referenced again). Set False to go back to a report-only run (a line in the log).
+ASSET_GC_LIVE = True
 #: The same for asset copies at the off-site destination (folder destinations only): report-only
 #: until set to True, then unused copies are moved to ``assets-hold`` there, never deleted outright.
 OFFSITE_ASSET_GC_LIVE = False

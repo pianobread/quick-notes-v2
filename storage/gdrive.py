@@ -33,7 +33,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from storage.offsite import OffsiteAuthError, OffsiteError, Provider, RemoteBackup
+from storage.offsite import OffsiteAuthError, OffsiteError, Provider, RemoteBackup, _compression_field
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +452,9 @@ class GoogleDriveProvider(Provider):
             note_count=int(props.get("note_count") or 0),
             label=str(props.get("label", "")),
             created_utc=str(props.get("created_utc") or item.get("createdTime", "")),
+            compression=_compression_field(props.get("compression")),
+            raw_sha256=str(props["raw_sha256"]) if props.get("raw_sha256") else None,
+            raw_size=int(props["raw_size"]) if props.get("raw_size") else None,
         )
 
     def upload(self, local: Path, name: str, meta: Dict[str, Any]) -> RemoteBackup:
@@ -459,17 +462,22 @@ class GoogleDriveProvider(Provider):
         local = Path(local)
         size = local.stat().st_size
         local_md5 = _md5(local)
-        body = {
-            "name": name,
-            "parents": [folder],
-            "appProperties": {
-                APP_PROPERTY: "1",
-                "sha256": str(meta.get("sha256", "")),
-                "note_count": str(meta.get("note_count", 0)),
-                "label": str(meta.get("label", "")),
-                "created_utc": str(meta.get("created_utc", "")),
-            },
+        properties = {
+            APP_PROPERTY: "1",
+            "sha256": str(meta.get("sha256", "")),
+            "note_count": str(meta.get("note_count", 0)),
+            "label": str(meta.get("label", "")),
+            "created_utc": str(meta.get("created_utc", "")),
         }
+        if meta.get("compression"):
+            properties.update(
+                {
+                    "compression": str(meta["compression"]),
+                    "raw_sha256": str(meta.get("raw_sha256", "")),
+                    "raw_size": str(meta.get("raw_size", "")),
+                }
+            )
+        body = {"name": name, "parents": [folder], "appProperties": properties}
         start = self._call(
             "POST",
             f"{self.client.upload_base}/files?uploadType=resumable&fields={urllib.parse.quote(self._FIELDS)}",
@@ -514,7 +522,11 @@ class GoogleDriveProvider(Provider):
             if resp.status != 200:
                 raise self._fail(resp, "list backups")
             data = resp.json()
-            out.extend(self._to_backup(i) for i in data.get("files", []))
+            for item in data.get("files", []):
+                try:
+                    out.append(self._to_backup(item))
+                except (OffsiteError, ValueError, KeyError):
+                    logger.warning("Ignoring Drive backup %s: its properties cannot be understood", item.get("name"))
             token = data.get("nextPageToken", "")
             if not token:
                 break

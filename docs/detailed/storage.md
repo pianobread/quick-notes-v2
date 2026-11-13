@@ -17,7 +17,7 @@ pytest -q` gives 592 passed, 137 skipped.
 * **SQLite, one file per profile**, durable settings (`DELETE` journal, `synchronous=FULL`, exclusive lock). Only `storage/database.py` holds a connection.
 * **Notes keep HTML and plain text.** Lists use light summaries, never the HTML.
 * **Delete means Trash** for 30 days; **history** keeps earlier versions (5-minute minimum gap, pruned by age, 200 cap).
-* **Verified snapshots** (`startup`, `shutdown`, `auto`, `manual`) are taken with SQLite's backup API, integrity-checked and kept with a manifest.
+* **Verified snapshots** (`startup`, `shutdown`, `auto`, `manual`) are taken with SQLite's backup API, integrity-checked, stored xz-compressed (`.db.xz`) and kept with a manifest.
 * **Start-up never silently starts empty.** Damaged, missing or shrunk stores are quarantined and the user chooses: restore, start empty, or quit.
 * **Off-site copies** go to a folder or Google Drive (`drive.file` scope), verified after upload; failures never touch notes.
 * **Old data locations** are imported copy-only, once.
@@ -128,8 +128,17 @@ Four jobs; none modifies an original database.
    was already quarantined is reused, not duplicated. Originals are only removed by `Store.move_to_quarantine`, after an explicit user choice.
 3. **Snapshots** (`create_snapshot`): refuses if the live database fails `integrity_check`
    (`SnapshotRefused`, so a damaged store can never rotate good backups out); copies with SQLite's
-   online backup API to a `.tmp`, verifies integrity and note count on the copy, writes
-   `notes-<label>-<stamp>.db` + `.json` manifest (label, created, note_count, sha256, size).
+   online backup API to a `.tmp`, verifies integrity and note count on the copy, compresses it with
+   xz (`storage/snapshot_files.py`, 4 MiB window so repeated history revisions and pictures dedupe),
+   decodes the result again and uses it only if it reproduces the verified bytes exactly (otherwise
+   the plain copy is kept: compression can never cost a backup), then writes
+   `notes-<label>-<stamp>.db.xz` + `.json` manifest (label, created, note_count, sha256, size,
+   `compression`, `raw_sha256`, `raw_size`) + `.assets` list. For a compressed snapshot `sha256`/`size`
+   describe the stored file (what is checked before use and copied off-site) and `raw_*` the database
+   inside it (what a restore must reproduce). Snapshots made before compression stay plain `.db` and
+   are listed, pruned, restored and uploaded exactly as before; a manifest and file that disagree about
+   compression are not listed. Sibling files are named with `snapshot_files.sibling` (never
+   `with_suffix`, which would turn `.db.xz` into `.db`).
    `prune_snapshots` keeps 10 per label **and** always the newest 3 that contain notes, so empty
    snapshots never push real ones out. Labels in use: `startup`, `shutdown`, `auto`, `manual`,
    `preimport`, `remote`.
@@ -147,8 +156,9 @@ Four jobs; none modifies an original database.
   less than half.
 * **Clean shutdown flag**: `mark_started()` sets `clean_shutdown=False` and returns the previous value;
   `mark_clean_shutdown()` sets it true with the counts.
-* **Restore**: `restore_snapshot` verifies the checksum, quarantines the current files first, then
-  swaps the snapshot in with `os.replace`. A user-requested restore from the Data dialog is stored
+* **Restore**: `restore_snapshot` verifies the checksum, unpacks a compressed snapshot to a temp file
+  and checks it against `raw_sha256`/`raw_size` (any failure leaves the current files untouched), then
+  quarantines the current files and swaps the new one in with `os.replace`. A user-requested restore from the Data dialog is stored
   as `restore-request.json` and applied at the *next start*, while nothing has the database open
   (the request is deleted before it is applied, so a failure cannot loop).
 
@@ -208,7 +218,9 @@ copied elsewhere. Config is `config\offsite.json` (`enabled`, `provider` = `fold
   files kept in a Drive folder "Quick Notes Backups", tagged with `appProperties`,
   "removed" = moved to the Drive trash. `OffsiteAuthError` sets `needs_reconnect`, which the Backups tab shows.
 * **User setup** for Drive (create an OAuth client, publish it "In production" so tokens do not expire
-  after 7 days) is in `guides/google-drive-setup.md`. Backups are the raw database, not encrypted by Quick Notes.
+  after 7 days) is in `guides/google-drive-setup.md`. Backups are the (compressed) database, not encrypted by Quick Notes. Off-site manifests / Drive
+  `appProperties` carry `compression`, `raw_sha256` and `raw_size`; a backup using a method this build does
+  not know is skipped in listings and refused on fetch.
 
 ## 8. Recipes
 
@@ -237,9 +249,12 @@ while the venv app runs, redirected-AppData cases (compare `diagnostics.json` fr
 
 ## 10. Known gaps
 
-* No global note count/size limit or compaction (`VACUUM`) is ever run.
+* No global note count/size limit or compaction (`VACUUM`) is ever run: deleting notes, history or Trash leaves free pages in
+  `notes.db`, so the file (and every snapshot copy of it) does not shrink.
 * Pictures live inside `content_html`, so every autosave rewrites them (measured: ~13 ms to save a
   2 MB note, growing linearly). Moving pictures to their own table/files is the largest remaining
   storage change and needs a data migration.
 * The Data dialog is still modal and its background jobs are module-level (`_ACTIVE_JOBS`) so a closed dialog cannot be signalled by a late job.
-* Snapshots are whole-database copies; a very large library makes every snapshot large.
+* Snapshots are whole-database copies (now xz-compressed, which mostly shrinks text and repeated history; pictures already
+  stored as PNG/JPEG compress little until they move to the asset store). Existing plain snapshots are not rewritten; they age out
+  by the normal pruning. Pinned snapshots (e.g. `prepictures`) stay plain until released.

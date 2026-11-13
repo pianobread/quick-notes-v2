@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional
 
 from storage.asset_backup import AssetListError, RecoveryReport, list_checksum_ok, read_asset_list, recover_assets
 from storage.asset_store import OK as ASSET_OK, AssetError, AssetStore, check_hash
+from storage import snapshot_files
 from storage.safety import SnapshotInfo, _sha256, list_snapshots
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,11 @@ class RemoteBackup:
     assets: Optional[Dict[str, Any]] = None
     #: How many needed assets could not be uploaded with it (0 = complete).
     assets_missing: int = 0
+    #: ``"xz"`` if the stored file is compressed; ``sha256`` / ``size`` then describe the
+    #: stored file and ``raw_sha256`` / ``raw_size`` the database inside it.
+    compression: Optional[str] = None
+    raw_sha256: Optional[str] = None
+    raw_size: Optional[int] = None
 
 
 def _utc_now() -> str:
@@ -80,6 +86,16 @@ def _write_json_atomic(path: Path, data: Dict[str, Any]) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(tmp, path)
+
+
+def _compression_field(value: Any) -> Optional[str]:
+    """The ``compression`` value of a manifest, or None for a plain backup. A method this
+    build does not know (a newer build wrote it) is refused rather than guessed at."""
+    if not value:
+        return None
+    if value not in snapshot_files.SUPPORTED:
+        raise OffsiteError(f"This backup uses a compression method ({value}) this version does not understand.")
+    return str(value)
 
 
 def _read_json(path: Path) -> Dict[str, Any]:
@@ -100,6 +116,10 @@ def snapshot_meta(snapshot: SnapshotInfo) -> Dict[str, Any]:
     }
     if snapshot.assets_path is not None:
         meta["assets"] = {"count": snapshot.asset_count, "sha256": snapshot.assets_sha256}
+    if snapshot.compression:
+        meta.update(
+            {"compression": snapshot.compression, "raw_sha256": snapshot.raw_sha256, "raw_size": snapshot.raw_size}
+        )
     return meta
 
 
@@ -306,7 +326,7 @@ class FolderProvider(Provider):
             pass
 
     def download_asset_list(self, backup: "RemoteBackup", dest: Path) -> None:
-        src = (self.folder / backup.name).with_suffix(".assets")
+        src = snapshot_files.sibling(self.folder / backup.name, ".assets")
         try:
             shutil.copyfile(src, dest)
         except OSError as exc:
@@ -336,11 +356,11 @@ class FolderProvider(Provider):
             if _sha256(tmp) != expected:
                 raise OffsiteError(f"Copy of {name} did not verify; it was discarded.")
             os.replace(tmp, target)
-            listing = Path(local).with_suffix(".assets")
+            listing = snapshot_files.sibling(Path(local), ".assets")
             if meta.get("assets") and listing.exists():
                 # Before the manifest, which is what makes the backup visible.
-                shutil.copyfile(listing, target.with_suffix(".assets"))
-            _write_json_atomic(target.with_suffix(".json"), meta)
+                shutil.copyfile(listing, snapshot_files.sibling(target, ".assets"))
+            _write_json_atomic(snapshot_files.sibling(target, ".json"), meta)
         except OSError as exc:
             raise OffsiteError(f"Could not copy {name} to {self.folder}: {exc}") from exc
         finally:
@@ -362,6 +382,9 @@ class FolderProvider(Provider):
             created_utc=str(meta.get("created_utc", "")),
             assets=meta.get("assets") if isinstance(meta.get("assets"), dict) else None,
             assets_missing=int(meta.get("assets_missing", 0) or 0),
+            compression=_compression_field(meta.get("compression")),
+            raw_sha256=str(meta["raw_sha256"]) if meta.get("raw_sha256") else None,
+            raw_size=int(meta["raw_size"]) if meta.get("raw_size") else None,
         )
 
     def list_backups(self) -> List[RemoteBackup]:
@@ -369,10 +392,14 @@ class FolderProvider(Provider):
         if not self.folder.exists():
             return out
         for manifest in self.folder.glob("notes-*.json"):
-            db_file = manifest.with_suffix(".db")
+            db_file = snapshot_files.data_file_for(manifest)
             meta = _read_json(manifest)
-            if db_file.exists() and meta.get("sha256"):
+            if db_file is None or not meta.get("sha256"):
+                continue
+            try:
                 out.append(self._backup_from(db_file, meta))
+            except (OffsiteError, ValueError, KeyError):
+                logger.warning("Ignoring off-site backup %s: its manifest cannot be understood", manifest.name)
         out.sort(key=lambda b: (b.created_utc, b.name), reverse=True)
         return out
 
@@ -396,7 +423,7 @@ class FolderProvider(Provider):
 
     def remove(self, backup: RemoteBackup) -> None:
         base = self.folder / backup.name
-        for path in (base, base.with_suffix(".json"), base.with_suffix(".assets")):
+        for path in (base, snapshot_files.sibling(base, ".json"), snapshot_files.sibling(base, ".assets")):
             try:
                 path.unlink()
             except OSError:
@@ -623,7 +650,11 @@ class OffsiteManager:
         if provider is None:
             raise OffsiteError("Off-site backup is not set up.")
         stamp = backup.created_utc[:19].replace("-", "").replace(":", "").replace("T", "T") or "00000000T000000"
-        name = f"notes-remote-{stamp}Z.db"
+        compression = _compression_field(backup.compression)
+        if compression and not backup.raw_sha256:
+            raise OffsiteError("This off-site backup is compressed but has no checksum for its contents.")
+        suffix = snapshot_files.SUFFIX_XZ if compression else snapshot_files.SUFFIX_RAW
+        name = f"notes-remote-{stamp}Z{suffix}"
         dest = self.backups_dir / name
         provider.download(backup, dest)
         meta = {
@@ -634,11 +665,13 @@ class OffsiteManager:
             "size": dest.stat().st_size,
             "source": provider.describe(),
         }
+        if compression:
+            meta.update({"compression": compression, "raw_sha256": backup.raw_sha256, "raw_size": backup.raw_size})
         if _sha256(dest) != meta["sha256"]:
             dest.unlink()
             raise OffsiteError("The downloaded backup does not match its checksum.")
         if backup.assets and provider.supports_assets:
-            listing = dest.with_suffix(".assets")
+            listing = snapshot_files.sibling(dest, ".assets")
             try:
                 provider.download_asset_list(backup, listing)
                 if not list_checksum_ok(listing.read_bytes(), backup.assets.get("sha256")):
@@ -651,7 +684,7 @@ class OffsiteManager:
                         pass
                 raise
             meta["assets"] = dict(backup.assets)
-        _write_json_atomic(dest.with_suffix(".json"), meta)
+        _write_json_atomic(snapshot_files.sibling(dest, ".json"), meta)
         for snap in list_snapshots(self.backups_dir):
             if snap.path == dest:
                 return snap

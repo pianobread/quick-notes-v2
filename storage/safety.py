@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from storage.database import Database
+from storage import snapshot_files
+from storage.snapshot_files import SnapshotCompressionError
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +230,16 @@ class SnapshotInfo:
     assets_path: Optional[Path] = None
     asset_count: int = 0
     assets_sha256: Optional[str] = None
+    #: ``"xz"`` when ``path`` is a compressed copy; ``sha256`` / ``size`` then describe
+    #: the compressed file and ``raw_sha256`` / ``raw_size`` the SQLite file inside it.
+    compression: Optional[str] = None
+    raw_sha256: Optional[str] = None
+    raw_size: Optional[int] = None
+
+    @property
+    def db_size(self) -> int:
+        """Size of the SQLite database this snapshot restores to."""
+        return self.raw_size if self.raw_size is not None else self.size
 
 
 def _count_notes(connection: sqlite3.Connection) -> int:
@@ -240,9 +252,16 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
     for manifest in Path(backups_dir).glob("notes-*.json"):
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
-            db_file = manifest.with_suffix(".db")
-            if not db_file.exists():
+            db_file = snapshot_files.data_file_for(manifest)
+            if db_file is None:
                 continue
+            compression = snapshot_files.compression_of(db_file)
+            if compression != (data.get("compression") or None):
+                continue  # file and manifest disagree: not a usable pair
+            raw_sha256 = raw_size = None
+            if compression:
+                raw_sha256 = str(data["raw_sha256"])
+                raw_size = int(data["raw_size"])
             assets_meta = data.get("assets") if isinstance(data.get("assets"), dict) else None
             out.append(
                 SnapshotInfo(
@@ -256,6 +275,9 @@ def list_snapshots(backups_dir: Path) -> List[SnapshotInfo]:
                     assets_path=(manifest.with_suffix(".assets") if assets_meta else None),
                     asset_count=int(assets_meta.get("count", 0)) if assets_meta else 0,
                     assets_sha256=str(assets_meta["sha256"]) if assets_meta and assets_meta.get("sha256") else None,
+                    compression=compression,
+                    raw_sha256=raw_sha256,
+                    raw_size=raw_size,
                 )
             )
         except (OSError, ValueError, KeyError):
@@ -330,7 +352,7 @@ def sweep_stale_snapshot_files(backups_dir: Path) -> List[Path]:
                 logger.exception("Could not remove stale snapshot temp file %s", leftover)
     now = time.time()
     for manifest in backups_dir.glob("notes-*.json"):
-        if manifest.with_suffix(".db").exists():
+        if snapshot_files.data_file_for(manifest) is not None:
             continue
         try:
             if now - manifest.stat().st_mtime < _ORPHAN_MANIFEST_MIN_AGE_SECONDS:
@@ -340,7 +362,7 @@ def sweep_stale_snapshot_files(backups_dir: Path) -> List[Path]:
         except OSError:
             logger.exception("Could not remove orphan manifest %s", manifest)
     for listing in backups_dir.glob("notes-*.assets"):
-        if listing.with_suffix(".db").exists():
+        if snapshot_files.data_file_for(listing) is not None:
             continue
         try:
             if now - listing.stat().st_mtime < _ORPHAN_MANIFEST_MIN_AGE_SECONDS:
@@ -371,17 +393,20 @@ def create_snapshot(
     label: str,
     keep_per_label: int = 10,
     protect_with_notes: int = 3,
+    compress: bool = True,
 ) -> SnapshotInfo:
     """Take a verified snapshot of the live database.
 
     Raises ``SnapshotRefused`` if the live database fails its integrity
-    check, so a damaged store can never rotate good backups out.
+    check, so a damaged store can never rotate good backups out. The copy is
+    stored xz-compressed unless ``compress`` is False (or compressing fails:
+    an uncompressed backup is always better than none).
     """
     problems = database.quick_check()
     if problems:
         raise SnapshotRefused("; ".join(problems[:3]))
     return _publish_snapshot(
-        database.connection, database.db_path, backups_dir, label, keep_per_label, protect_with_notes
+        database.connection, database.db_path, backups_dir, label, keep_per_label, protect_with_notes, compress
     )
 
 
@@ -391,6 +416,7 @@ def create_snapshot_of_file(
     label: str,
     keep_per_label: int = 10,
     protect_with_notes: int = 3,
+    compress: bool = True,
 ) -> SnapshotInfo:
     """Like :func:`create_snapshot`, for a database file nothing has open yet.
 
@@ -412,7 +438,9 @@ def create_snapshot_of_file(
             problems = _integrity_problems(live)
             if problems:
                 raise SnapshotRefused("; ".join(problems[:3]))
-            return _publish_snapshot(live, db_path, backups_dir, label, keep_per_label, protect_with_notes)
+            return _publish_snapshot(
+                live, db_path, backups_dir, label, keep_per_label, protect_with_notes, compress
+            )
         except sqlite3.Error as exc:
             raise SnapshotRefused(f"cannot read database: {exc}") from exc
     finally:
@@ -426,6 +454,7 @@ def _publish_snapshot(
     label: str,
     keep_per_label: int,
     protect_with_notes: int,
+    compress: bool = True,
 ) -> SnapshotInfo:
     """Copy ``live`` into the backups folder and publish it crash-safely.
 
@@ -433,11 +462,14 @@ def _publish_snapshot(
     snapshot that is incomplete:
 
     1. backup API into ``.notes-<...>.db.tmp``, verified independently, fsynced;
-    2. manifest written (temp, fsync, rename);
-    3. database renamed to its final name. Listing needs *both* files, so the
+    2. unless ``compress`` is off, an xz copy is written to ``.notes-<...>.db.xz.tmp``
+       and decoded again; it is used only if it decodes to exactly the verified bytes
+       (otherwise the plain copy is kept: a backup is never lost to a compression problem);
+    3. asset list and manifest written (temp, fsync, rename);
+    4. the data file renamed to its final name. Listing needs *both* files, so the
        snapshot becomes visible at this last step.
 
-    A crash before step 3 leaves a temp file or a manifest without a database;
+    A crash before step 4 leaves a temp file or a manifest without a data file;
     ``sweep_stale_snapshot_files`` removes both on the next snapshot.
     """
     backups_dir = Path(backups_dir)
@@ -447,9 +479,10 @@ def _publish_snapshot(
     note_count = _count_notes(live)
 
     stamp = _utc_stamp()
-    final_db = backups_dir / f"notes-{label}-{stamp}.db"
-    final_manifest = final_db.with_suffix(".json")
-    tmp_db = backups_dir / f".{final_db.name}.tmp"
+    base_name = f"notes-{label}-{stamp}"
+    final_manifest = backups_dir / (base_name + ".json")
+    final_assets = backups_dir / (base_name + ".assets")
+    tmp_db = backups_dir / f".{base_name}.db.tmp"
 
     dest = sqlite3.connect(str(tmp_db))
     try:
@@ -476,34 +509,53 @@ def _publish_snapshot(
             pass
         raise SnapshotRefused(f"snapshot failed verification: {rows[:3]} notes {copied_count}/{note_count}")
 
-    final_assets = final_db.with_suffix(".assets")
     assets_text = json.dumps(
         {"format": 1, "assets": [{"hash": h, "size": asset_set[h]} for h in sorted(asset_set)]}, indent=1
     )
     _fsync_file(tmp_db)
-    digest = _sha256(tmp_db)
-    size = tmp_db.stat().st_size
+    raw_digest = _sha256(tmp_db)
+    raw_size = tmp_db.stat().st_size
+    stored_tmp, digest, size = tmp_db, raw_digest, raw_size
+    compression: Optional[str] = None
+    final_db = backups_dir / (base_name + snapshot_files.SUFFIX_RAW)
+    if compress:
+        xz_tmp = backups_dir / f".{base_name}{snapshot_files.SUFFIX_XZ}.tmp"
+        try:
+            snapshot_files.compress_file(tmp_db, xz_tmp)
+            if snapshot_files.decompressed_digest(xz_tmp) != (raw_digest, raw_size):
+                raise SnapshotCompressionError("the compressed copy does not decode to the verified database")
+            stored_tmp, digest, size = xz_tmp, _sha256(xz_tmp), xz_tmp.stat().st_size
+            compression = snapshot_files.XZ
+            final_db = backups_dir / (base_name + snapshot_files.SUFFIX_XZ)
+        except (OSError, SnapshotCompressionError):
+            logger.exception("Could not compress snapshot %s; keeping the plain copy", base_name)
+            try:
+                xz_tmp.unlink()
+            except OSError:
+                pass
     created = datetime.now(timezone.utc).isoformat()
     _write_text_durable(final_assets, assets_text)  # before the manifest that vouches for it
-    _write_text_durable(
-        final_manifest,
-        json.dumps(
-            {
-                "label": label,
-                "created_utc": created,
-                "note_count": note_count,
-                "sha256": digest,
-                "size": size,
-                "source": str(source_path),
-                "assets": {
-                    "count": len(asset_set),
-                    "sha256": hashlib.sha256(assets_text.encode("utf-8")).hexdigest(),
-                },
-            },
-            indent=2,
-        ),
-    )
-    os.replace(tmp_db, final_db)
+    manifest_data: Dict[str, object] = {
+        "label": label,
+        "created_utc": created,
+        "note_count": note_count,
+        "sha256": digest,
+        "size": size,
+        "source": str(source_path),
+        "assets": {
+            "count": len(asset_set),
+            "sha256": hashlib.sha256(assets_text.encode("utf-8")).hexdigest(),
+        },
+    }
+    if compression:
+        manifest_data.update({"compression": compression, "raw_sha256": raw_digest, "raw_size": raw_size})
+    _write_text_durable(final_manifest, json.dumps(manifest_data, indent=2))
+    os.replace(stored_tmp, final_db)
+    if stored_tmp is not tmp_db:
+        try:
+            tmp_db.unlink()  # the plain copy is only a stepping stone now
+        except OSError:
+            logger.warning("Could not remove %s", tmp_db)
     _fsync_dir(backups_dir)
     info = SnapshotInfo(
         path=final_db,
@@ -516,8 +568,14 @@ def _publish_snapshot(
         assets_path=final_assets,
         asset_count=len(asset_set),
         assets_sha256=hashlib.sha256(assets_text.encode("utf-8")).hexdigest(),
+        compression=compression,
+        raw_sha256=raw_digest if compression else None,
+        raw_size=raw_size if compression else None,
     )
-    logger.info("Snapshot %s created (%d notes, %d bytes)", final_db.name, note_count, size)
+    logger.info(
+        "Snapshot %s created (%d notes, %d bytes%s)", final_db.name, note_count, size,
+        f", {raw_size} before compression" if compression else "",
+    )
     prune_snapshots(backups_dir, keep_per_label=keep_per_label, protect_with_notes=protect_with_notes)
     return info
 

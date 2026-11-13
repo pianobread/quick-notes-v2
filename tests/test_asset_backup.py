@@ -15,6 +15,7 @@ from storage.database import Database
 from storage.notes_repository import NotesRepository
 from storage.offsite import FolderProvider, OffsiteConfig, OffsiteError, OffsiteManager, Provider
 from storage.refs import asset_uri
+from storage import snapshot_files
 from storage.safety import create_snapshot, list_snapshots, prune_snapshots, sweep_stale_snapshot_files
 from storage.store import Store
 
@@ -158,7 +159,7 @@ def test_assets_are_uploaded_and_verified_before_the_database(env):
         assert prov.has_asset(h, len(data)) and prov.verify_remote_asset(h)
     remote = prov.list_backups()[0]
     assert remote.assets["count"] == 2 and remote.assets_missing == 0
-    assert (tmp / "remote" / s.path.with_suffix(".assets").name).exists()
+    assert (tmp / "remote" / snapshot_files.sibling(s.path, ".assets").name).exists()
     # a second sync uploads nothing again
     prov.log.clear(); manager(tmp, prov, store).sync()
     assert prov.log == []
