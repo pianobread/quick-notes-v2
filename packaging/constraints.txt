@@ -1,0 +1,17 @@
+# Exact versions CI freezes the app with (pip install -r requirements.txt -r packaging/build-requirements.txt -c packaging/constraints.txt).
+#
+# Why this file exists: requirements.txt says ">=" so a developer can run from source on whatever Python they have, but a
+# floating build means a new upstream release silently changes the big library packs (Qt, typst) and every user
+# re-downloads them. With these pins the library packs change only when somebody edits this file, on purpose.
+# It also keeps CI on 6.11.2: PySide6 6.12 has the window-layering bug described in requirements.txt.
+#
+# To upgrade: change the version here, push, and the next build ships the changed pack (and only that pack).
+# Resolved for win_amd64 / CPython 3.12 (the version .github/workflows/build.yml installs).
+PySide6-Essentials==6.11.2
+shiboken6==6.11.2
+typst==0.15.2
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+altgraph==0.17.5
+packaging==26.3
+setuptools==84.2.1

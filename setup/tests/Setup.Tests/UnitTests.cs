@@ -102,10 +102,11 @@ public sealed class MarkerAndManifestTests
         var m = Manifest.Parse(File.ReadAllText(path));
         Check.Equal(42, m.Build);
         Check.Equal("main", m.Branch);
-        Check.Sequence(new[] { "core", "equations", "host", "web", "updater" }, m.Packs.Select(p => p.Id));
+        Check.Sequence(new[] { "app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "updater" }, m.Packs.Select(p => p.Id));
         var host = m.Packs.Single(p => p.Id == "host");
-        Check.True(!host.Required && host.Group == "editors" && host.Mode == "files" && host.InstallTo == "resources/native");
-        Check.True(m.Packs.Single(p => p.Id == "core").Required);
+        Check.True(!host.Required && host.Group == "editors" && host.Mode == "files" && host.InstallTo == "resources/native/webhost");
+        Check.True(m.Packs.Single(p => p.Id == "host-runtime").Group == "editors");
+        Check.True(m.Packs.Single(p => p.Id == "app").Required);
         Check.True(m.Groups["editors"].Default);
         Check.Equal(64, m.Packs[0].Sha256.Length);
         Check.Equal(64, m.Packs[0].InputsHash.Length);
