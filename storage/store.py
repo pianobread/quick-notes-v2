@@ -138,6 +138,10 @@ class Store:
         self._update_state(clean_shutdown=False, last_start_utc=_utc_now(), last_pid=os.getpid())
         return previous if isinstance(previous, bool) else None
 
+    def record_vacuum(self) -> None:
+        """Remember when the database was last compacted (see ``storage.maintenance``)."""
+        self._update_state(last_vacuum_utc=_utc_now())
+
     def mark_refs_dirty(self) -> None:
         """The derived reference index could not be updated during a save (the save
         itself succeeded). Remembered across a crash; start-up rebuilds the index."""

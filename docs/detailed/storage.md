@@ -249,8 +249,10 @@ while the venv app runs, redirected-AppData cases (compare `diagnostics.json` fr
 
 ## 10. Known gaps
 
-* No global note count/size limit or compaction (`VACUUM`) is ever run: deleting notes, history or Trash leaves free pages in
-  `notes.db`, so the file (and every snapshot copy of it) does not shrink.
+* No global note count/size limit. Compaction (`storage/maintenance.py`) runs `VACUUM` at start-up right after the `startup` snapshot
+  (and once more when the picture migration finishes) if at least 20% / 1 MB of the file is free pages, at most once a day, only with a
+  verified snapshot present and enough free disk space (database folder and temp folder); SQLite rolls a failed VACUUM back, the integrity
+  check and note count are compared afterwards, and it never raises. State: `last_vacuum_utc` in `state.json`.
 * Pictures live inside `content_html`, so every autosave rewrites them (measured: ~13 ms to save a
   2 MB note, growing linearly). Moving pictures to their own table/files is the largest remaining
   storage change and needs a data migration.

@@ -117,8 +117,8 @@ def test_the_store_sink_registers_the_picture_and_never_raises(app):
 
 
 def test_switch_defaults():
-    """Pictures stay embedded until the migration is switched on; local asset cleanup is live;
-    the off-site cleanup stays report-only."""
-    assert application.PICTURES_IN_STORE is False
+    """Pictures go to the asset store; local asset cleanup is live; the off-site cleanup stays
+    report-only."""
+    assert application.PICTURES_IN_STORE is True
     assert application.ASSET_GC_LIVE is True
     assert application.OFFSITE_ASSET_GC_LIVE is False

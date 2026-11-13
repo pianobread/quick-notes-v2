@@ -48,7 +48,8 @@ from app.startup import (
     StartupAborted,
     open_store,
 )
-from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
+from storage.maintenance import vacuum_if_worthwhile
+from storage.safety import SnapshotRefused, create_snapshot, list_snapshots, spill_note_html
 from storage.gdrive import GoogleClient, GoogleDriveProvider, TokenStore, authorize
 from storage.offsite import FolderProvider, OffsiteManager
 from ui.data_dialog import DataDialog
@@ -82,8 +83,8 @@ OFFSITE_ASSET_GC_LIVE = False
 #: pictures go to the store instead of being embedded in the note, and existing embedded
 #: pictures are moved there in small slices after start-up (a safety snapshot is taken and
 #: pinned first). Backups carry the pictures for folder destinations; Google Drive cannot
-#: hold them yet. Turn this on only after running the whole suite on Windows.
-PICTURES_IN_STORE = False
+#: hold them yet (they are then reported as NOT backed up). Not yet run on Windows.
+PICTURES_IN_STORE = True
 _MIGRATION_SLICE_SECONDS = 0.15
 _MIGRATION_PAUSE_MS = 60
 _MIGRATION_START_DELAY_MS = 3000
@@ -439,6 +440,13 @@ class QuickNotesApp:
             state["slices"], state["notes"], state["revisions"], state["pictures"],
             len(skip) - state["failures"], state["failures"],
         )
+        # The migration freed a lot of space inside the database file: compact it now rather
+        # than waiting for the next start (same safety rules; ignores the once-a-day limit).
+        compaction = vacuum_if_worthwhile(
+            self.database, self.store, ignore_interval=True,
+            has_verified_snapshot=bool(list_snapshots(self.store.backups_dir)),
+        )
+        logger.info(compaction.summary())
 
     def _run_offsite_asset_cleanup(self) -> None:
         """Off-site asset cleanup in the background (files only): the set of hashes this

@@ -30,6 +30,7 @@ from storage.catalog import AssetCatalog
 from storage.database import Database, StorageError
 from storage.legacy_import import ImportReport, import_legacy_notes, import_legacy_settings
 from storage.notes_repository import NotesRepository
+from storage.maintenance import vacuum_if_worthwhile
 from storage.safety import SnapshotRefused, create_snapshot, create_snapshot_of_file, quarantine_database_files
 from storage.store import (
     DAMAGED,
@@ -89,16 +90,19 @@ def _count_notes(database: Database) -> int:
     return int(database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
 
 
-def _snapshot(database: Database, store: Store, label: str, events: List[str]) -> None:
+def _snapshot(database: Database, store: Store, label: str, events: List[str]) -> bool:
+    """Take a snapshot; True if it succeeded."""
     try:
         info = create_snapshot(database, store.backups_dir, label)
         events.append(f"snapshot {label}: {info.note_count} notes")
+        return True
     except SnapshotRefused as exc:
         logger.error("Snapshot '%s' refused: %s", label, exc)
         events.append(f"snapshot {label} refused: {exc}")
     except Exception:  # noqa: BLE001 - a failed backup must not stop the app
         logger.exception("Snapshot '%s' failed", label)
         events.append(f"snapshot {label} failed")
+    return False
 
 
 def _premigration_snapshot(store: Store, db_path: Path, events: List[str]) -> Optional[StoreHealth]:
@@ -218,7 +222,12 @@ def open_store(
         if report.imported:
             events.append(f"imported {report.imported} notes from legacy locations")
 
-    _snapshot(database, store, "startup", events)
+    snapshot_ok = _snapshot(database, store, "startup", events)
+    # Compact the file if deletes have left a lot of free space (at most once a day, and only
+    # with the snapshot just taken to fall back on). Never stops the app.
+    vacuum = vacuum_if_worthwhile(database, store, has_verified_snapshot=snapshot_ok)
+    if vacuum.ran or vacuum.problem:
+        events.append(vacuum.summary())
     store.record_known_good(_count_notes(database), _db_size(db_path))
     previous_clean = store.mark_started()
     asset_store, asset_catalog, asset_report, drafts = _prepare_assets(
