@@ -32,6 +32,7 @@ from storage.safety import (
     list_snapshots,
     quarantine_database_files,
 )
+from storage.snapshot_files import SnapshotCompressionError, decompress_file
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,13 @@ class StoreHealth:
     @property
     def ok(self) -> bool:
         return self.kind in (OK, FIRST_RUN)
+
+
+def _discard(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def _utc_now() -> str:
@@ -129,6 +137,10 @@ class Store:
         previous = self.state().get("clean_shutdown")
         self._update_state(clean_shutdown=False, last_start_utc=_utc_now(), last_pid=os.getpid())
         return previous if isinstance(previous, bool) else None
+
+    def record_vacuum(self) -> None:
+        """Remember when the database was last compacted (see ``storage.maintenance``)."""
+        self._update_state(last_vacuum_utc=_utc_now())
 
     def mark_refs_dirty(self) -> None:
         """The derived reference index could not be updated during a save (the save
@@ -247,19 +259,34 @@ class Store:
         files are quarantined first, never overwritten."""
         if _sha256(snapshot.path) != snapshot.sha256:
             raise ValueError("Snapshot failed verification; refusing to restore it.")
-        folder = self.move_to_quarantine(db_path, "before-restore")
         db_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = db_path.with_name(db_path.name + ".restore.tmp")
         try:
             tmp.unlink()  # debris from an interrupted earlier restore
         except OSError:
             pass
-        shutil.copy2(snapshot.path, tmp)
+        # Prepare the replacement first: if a compressed snapshot cannot be unpacked
+        # (or unpacks to something other than what was backed up) the current files
+        # are still exactly where they were.
+        if snapshot.compression:
+            if not snapshot.raw_sha256:
+                raise ValueError("Snapshot has no checksum for its contents; refusing to restore it.")
+            try:
+                digest, size = decompress_file(snapshot.path, tmp)
+            except (SnapshotCompressionError, OSError) as exc:
+                _discard(tmp)
+                raise ValueError(f"Snapshot could not be unpacked; refusing to restore it ({exc}).") from exc
+            if digest != snapshot.raw_sha256 or size != snapshot.db_size:
+                _discard(tmp)
+                raise ValueError("Snapshot unpacked to different data than was backed up; refusing to restore it.")
+        else:
+            shutil.copy2(snapshot.path, tmp)
         _fsync_file(tmp)
+        folder = self.move_to_quarantine(db_path, "before-restore")
         os.replace(tmp, db_path)
         logger.warning("Restored %s over %s (previous files: %s)", snapshot.path.name, db_path, folder)
         # The user chose this state; the old known-good counts no longer apply.
-        self.record_known_good(snapshot.note_count, snapshot.size)
+        self.record_known_good(snapshot.note_count, snapshot.db_size)
         return db_path
 
     def start_empty(self, db_path: Path) -> Optional[Path]:

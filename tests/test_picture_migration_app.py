@@ -116,5 +116,9 @@ def test_the_store_sink_registers_the_picture_and_never_raises(app):
     assert app._store_picture(data) is None
 
 
-def test_both_switches_default_to_off():
-    assert application.PICTURES_IN_STORE is False and application.ASSET_GC_LIVE is False
+def test_switch_defaults():
+    """Pictures go to the asset store; local asset cleanup is live; the off-site cleanup stays
+    report-only."""
+    assert application.PICTURES_IN_STORE is True
+    assert application.ASSET_GC_LIVE is True
+    assert application.OFFSITE_ASSET_GC_LIVE is False

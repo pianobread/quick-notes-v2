@@ -89,16 +89,19 @@ def _count_notes(database: Database) -> int:
     return int(database.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
 
 
-def _snapshot(database: Database, store: Store, label: str, events: List[str]) -> None:
+def _snapshot(database: Database, store: Store, label: str, events: List[str]) -> bool:
+    """Take a snapshot; True if it succeeded."""
     try:
         info = create_snapshot(database, store.backups_dir, label)
         events.append(f"snapshot {label}: {info.note_count} notes")
+        return True
     except SnapshotRefused as exc:
         logger.error("Snapshot '%s' refused: %s", label, exc)
         events.append(f"snapshot {label} refused: {exc}")
     except Exception:  # noqa: BLE001 - a failed backup must not stop the app
         logger.exception("Snapshot '%s' failed", label)
         events.append(f"snapshot {label} failed")
+    return False
 
 
 def _premigration_snapshot(store: Store, db_path: Path, events: List[str]) -> Optional[StoreHealth]:

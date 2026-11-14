@@ -463,7 +463,7 @@ def test_failure_while_publishing_leaves_no_visible_snapshot_and_debris_is_swept
     import storage.safety as safety
     real = os.replace
     def failing(src, dst):
-        if str(dst).endswith(".db"):
+        if str(dst).endswith((".db", ".db.xz")):
             raise OSError(errno.EIO, "I/O error")
         return real(src, dst)
     monkeypatch.setattr(safety.os, "replace", failing)

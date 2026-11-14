@@ -411,25 +411,56 @@ def test_expired_hold_referenced_between_scan_and_action_is_not_erased(env, monk
     assert env.gc(days=20 + 31).rescued == [h]                    # the next run puts it back
 
 
-def test_app_startup_cleanup_is_report_only_and_never_raises(env, monkeypatch, caplog):
+def _app_for_cleanup(env):
     import types
-    import logging
     from app import application
-    pic_note(env)
-    orphan = env.put(b"orphan")
     app = application.QuickNotesApp.__new__(application.QuickNotesApp)
     app.asset_store, app.asset_catalog = env.store, env.catalog
     app.store = types.SimpleNamespace(backups_dir=env.backups)
     app.startup_result = types.SimpleNamespace(unclean_previous_exit=False, asset_report=None)
-    assert application.ASSET_GC_LIVE is False
+    return app
+
+
+def _age(env, asset_hash, days):
+    """Make an asset look ``days`` old to the grace-period check (file time and catalog time)."""
+    long_ago = datetime.now(timezone.utc) - timedelta(days=days)
+    os.utime(env.store.path_for(asset_hash), (long_ago.timestamp(), long_ago.timestamp()))
+    env.db.connection.execute("UPDATE assets SET created_at = ? WHERE hash = ?", (long_ago.isoformat(), asset_hash))
+    env.db.connection.commit()
+
+
+def test_app_startup_cleanup_is_live_by_default_and_never_raises(env, monkeypatch, caplog):
+    import logging
+    from app import application
+    keep_note, keep = pic_note(env, b"keep")
+    fresh = env.put(b"fresh orphan")
+    stale = env.put(b"stale orphan")
+    _age(env, stale, 40)
+    _age(env, keep, 40)
+    app = _app_for_cleanup(env)
+    assert application.ASSET_GC_LIVE is True
     with caplog.at_level(logging.INFO):
         app._run_asset_cleanup()
-    assert env.store.exists(orphan) and env.held() == []           # report only
-    assert any("Asset cleanup dry run" in r.getMessage() for r in caplog.records)
+    assert env.held() == [stale] and not env.store.exists(stale)   # old orphan moved to the hold folder
+    assert env.store.exists(fresh) and env.store.exists(keep)      # grace period and references protect the rest
+    assert any("Asset cleanup run:" in r.getMessage() for r in caplog.records)
     monkeypatch.setattr(application, "run_gc", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     app._run_asset_cleanup()                                       # swallowed, logged
     app.asset_store = None
     app._run_asset_cleanup()                                       # no store: no-op
+
+
+def test_app_startup_cleanup_can_be_switched_back_to_report_only(env, monkeypatch, caplog):
+    import logging
+    from app import application
+    pic_note(env)
+    orphan = env.put(b"orphan")
+    _age(env, orphan, 40)
+    monkeypatch.setattr(application, "ASSET_GC_LIVE", False)
+    with caplog.at_level(logging.INFO):
+        _app_for_cleanup(env)._run_asset_cleanup()
+    assert env.store.exists(orphan) and env.held() == []           # report only
+    assert any("Asset cleanup dry run" in r.getMessage() for r in caplog.records)
 
 
 # ------------------------------------------------------- Erase now for Trash notes

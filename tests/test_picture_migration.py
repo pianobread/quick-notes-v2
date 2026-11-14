@@ -180,8 +180,8 @@ def test_snapshot_is_taken_first_pinned_and_reused(env):
     r = PictureMigration(repo, store, sniff_validate, take_snapshot=snapshot_hook(db, backups)).run()
     snaps = [s for s in list_snapshots(backups) if s.label == "prepictures"]
     assert len(snaps) == 1 and r.snapshot == snaps[0].path.name and r.snapshot in pinned_snapshots(backups)
-    import sqlite3
-    old = sqlite3.connect(str(snaps[0].path))
+    from tests.snapshot_util import open_snapshot
+    old = open_snapshot(snaps[0])
     assert "data:image" in old.execute("SELECT content_html FROM notes").fetchone()[0]   # originals preserved
     old.close()
     repo.create(page(uri(png(41))), "u")

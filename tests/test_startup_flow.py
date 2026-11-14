@@ -54,7 +54,7 @@ def test_first_run_creates_identity_and_snapshot(tmp_path):
     r = start(tmp_path)
     assert r.first_run is True
     assert r.store.identity()["store_uuid"]
-    assert any(s.name.endswith(".db") for s in r.store.backups_dir.iterdir())
+    assert any(s.name.endswith(".db.xz") for s in r.store.backups_dir.iterdir())   # new snapshots are compressed
     assert r.database.applied_pragmas["journal_mode"] == "delete"
     shutdown(r)
 

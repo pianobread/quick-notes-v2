@@ -17,6 +17,7 @@ from storage import safety
 from storage.content_rules import has_embedded_object, is_blank, sql_has_embedded_object
 from storage.database import SCHEMA, SCHEMA_VERSION, Database
 from storage.notes_repository import NotesRepository
+from tests.snapshot_util import open_snapshot
 from storage.safety import (
     SnapshotRefused,
     create_snapshot,
@@ -130,7 +131,7 @@ def test_crash_after_manifest_before_database_rename_lists_nothing(tmp_path, mon
     real_replace = os.replace
 
     def crash_on_db_rename(src, dst):
-        if str(dst).endswith(".db"):
+        if str(dst).endswith((".db", ".db.xz")):
             raise KeyboardInterrupt("simulated crash")
         return real_replace(src, dst)
 
@@ -243,7 +244,7 @@ def test_upgrade_takes_a_premigrate_snapshot_of_the_old_file_first(tmp_path):
         assert len(snaps) == 1
         assert snaps[0].note_count == 3
         # The snapshot holds the *old* format: proof it was taken before migrating.
-        check = sqlite3.connect(str(snaps[0].path))
+        check = open_snapshot(snaps[0])
         try:
             assert check.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION
             cols = {r[1] for r in check.execute("PRAGMA table_info(notes)")}
