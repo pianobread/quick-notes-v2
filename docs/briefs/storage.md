@@ -11,4 +11,4 @@ Full version: `../detailed/storage.md`. Code: `storage/`, `models/`, `app/startu
 * **Off-site:** copy verified snapshots (the compressed file) to a folder or Google Drive (`drive.file` scope, PKCE sign-in, DPAPI-stored token). Failures are recorded and retried, never raised.
 * **Legacy import** from the old AppData locations is copy-only and happens once per unchanged source.
 * **Dev tip:** set `QUICKNOTES_PROFILE=dev` to run the source tree beside the installed app.
-* **Watch out:** pictures sit inside note HTML (every autosave rewrites them); the DB file is compacted (`VACUUM`) at start-up at most once a day when 20%+ is free space (`storage/maintenance.py`); DPAPI and real Google sign-in were never run here.
+* **Watch out:** pictures sit inside note HTML (every autosave rewrites them); the DB file only shrinks when you press Data > Backups > Compact database (`VACUUM` on a worker, backup first; never automatic); DPAPI and real Google sign-in were never run here.

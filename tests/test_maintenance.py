@@ -127,3 +127,42 @@ def test_never_raises(env, monkeypatch):
     db, repo, store, _ = env
     monkeypatch.setattr(maintenance, "_pragma", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
     assert vacuum_if_worthwhile(db, store).problem
+
+
+def test_a_manual_request_lowers_the_bar_but_not_the_safety_rules(env):
+    db, repo, store, _ = env
+    ids = [repo.create("<p>" + "y" * 9000 + "</p>", str(i)).id for i in range(30)]
+    with db.transaction() as cur:
+        cur.execute("DELETE FROM notes WHERE id > ?", (ids[2],))        # a few hundred KB free: under the automatic bar
+    assert not vacuum_if_worthwhile(db, store).ran
+    assert maintenance.reclaimable_bytes(db) > 64 * 1024
+    assert "snapshot" in vacuum_if_worthwhile(db, store, force=True, has_verified_snapshot=False).skipped
+    assert vacuum_if_worthwhile(db, store, force=True, ignore_interval=True).ran
+    assert maintenance.reclaimable_bytes(db) == 0
+
+
+def test_app_compact_takes_a_backup_first_and_reports(env, monkeypatch):
+    import types
+    from app import application
+    from storage.safety import list_snapshots
+    db, repo, store, tmp = env
+    kept = bloat(db, repo)
+    app = application.QuickNotesApp.__new__(application.QuickNotesApp)
+    app.database, app.store = db, store
+    message = app.compact_database()
+    assert message.startswith("Done:")
+    labels = [s.label for s in list_snapshots(store.backups_dir)]
+    assert "precompact" in labels
+    assert db.connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == kept
+    assert app.compact_database().startswith("Nothing to do")           # nothing left to reclaim
+    monkeypatch.setattr(application, "create_snapshot", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    bloat(db, repo)
+    size_before = db.db_path.stat().st_size
+    assert "Nothing was changed" in app.compact_database()              # no backup, no compaction
+    assert db.db_path.stat().st_size == size_before
+
+
+def test_nothing_compacts_automatically_at_start_up():
+    import inspect
+    from app import startup
+    assert "vacuum" not in inspect.getsource(startup).lower()

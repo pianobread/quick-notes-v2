@@ -30,7 +30,6 @@ from storage.catalog import AssetCatalog
 from storage.database import Database, StorageError
 from storage.legacy_import import ImportReport, import_legacy_notes, import_legacy_settings
 from storage.notes_repository import NotesRepository
-from storage.maintenance import vacuum_if_worthwhile
 from storage.safety import SnapshotRefused, create_snapshot, create_snapshot_of_file, quarantine_database_files
 from storage.store import (
     DAMAGED,
@@ -222,12 +221,7 @@ def open_store(
         if report.imported:
             events.append(f"imported {report.imported} notes from legacy locations")
 
-    snapshot_ok = _snapshot(database, store, "startup", events)
-    # Compact the file if deletes have left a lot of free space (at most once a day, and only
-    # with the snapshot just taken to fall back on). Never stops the app.
-    vacuum = vacuum_if_worthwhile(database, store, has_verified_snapshot=snapshot_ok)
-    if vacuum.ran or vacuum.problem:
-        events.append(vacuum.summary())
+    _snapshot(database, store, "startup", events)
     store.record_known_good(_count_notes(database), _db_size(db_path))
     previous_clean = store.mark_started()
     asset_store, asset_catalog, asset_report, drafts = _prepare_assets(

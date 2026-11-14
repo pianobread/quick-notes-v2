@@ -48,8 +48,8 @@ from app.startup import (
     StartupAborted,
     open_store,
 )
-from storage.maintenance import vacuum_if_worthwhile
-from storage.safety import SnapshotRefused, create_snapshot, list_snapshots, spill_note_html
+from storage.maintenance import reclaimable_bytes, vacuum_if_worthwhile
+from storage.safety import SnapshotRefused, create_snapshot, spill_note_html
 from storage.gdrive import GoogleClient, GoogleDriveProvider, TokenStore, authorize
 from storage.offsite import FolderProvider, OffsiteManager
 from ui.data_dialog import DataDialog
@@ -88,6 +88,10 @@ PICTURES_IN_STORE = True
 _MIGRATION_SLICE_SECONDS = 0.15
 _MIGRATION_PAUSE_MS = 60
 _MIGRATION_START_DELAY_MS = 3000
+
+
+def _mb(num_bytes: int) -> str:
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
 def _safe_filename(name: str) -> str:
@@ -440,13 +444,9 @@ class QuickNotesApp:
             state["slices"], state["notes"], state["revisions"], state["pictures"],
             len(skip) - state["failures"], state["failures"],
         )
-        # The migration freed a lot of space inside the database file: compact it now rather
-        # than waiting for the next start (same safety rules; ignores the once-a-day limit).
-        compaction = vacuum_if_worthwhile(
-            self.database, self.store, ignore_interval=True,
-            has_verified_snapshot=bool(list_snapshots(self.store.backups_dir)),
-        )
-        logger.info(compaction.summary())
+        free = reclaimable_bytes(self.database)
+        if free:
+            logger.info("The database file now holds %d bytes of free space; Data > Backups > Compact database reclaims it.", free)
 
     def _run_offsite_asset_cleanup(self) -> None:
         """Off-site asset cleanup in the background (files only): the set of hashes this
@@ -477,6 +477,22 @@ class QuickNotesApp:
                     logger.warning("Off-site asset cleanup: %s", problem)
 
         threading.Thread(target=work, name="offsite-asset-cleanup", daemon=True).start()
+
+    def compact_database(self):
+        """Data > Backups > Compact database: take a ``precompact`` snapshot, then ``VACUUM``.
+        Meant for a worker thread (the dialog runs it there); returns a one-line summary."""
+        try:
+            create_snapshot(self.database, self.store.backups_dir, "precompact")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Snapshot before compaction failed")
+            return f"Nothing was changed: the safety backup could not be made ({exc})."
+        result = vacuum_if_worthwhile(self.database, self.store, ignore_interval=True, force=True)
+        logger.info(result.summary())
+        if result.ran and not result.problem:
+            return f"Done: the database went from {_mb(result.bytes_before)} to {_mb(result.bytes_after)}."
+        if result.problem:
+            return result.problem
+        return f"Nothing to do: {result.skipped}."
 
     def erase_trashed_now(self, note_ids: List[int]):
         """Trash "Erase now": delete these notes for good and remove their pictures and

@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from models.note import derive_display_name
 from storage.asset_inline import inline_asset_uris
+from storage.maintenance import reclaimable_bytes
 from storage.notes_repository import TRASH_RETENTION
 from storage.offsite import OffsiteConfig, OffsiteError, RemoteBackup
 from storage.safety import list_snapshots
@@ -287,6 +288,19 @@ class DataDialog(ThemedDialog):
         row.addStretch(1)
         v.addLayout(row)
 
+        crow = QHBoxLayout()
+        self._compact_btn = QPushButton("Compact database")
+        self._compact_btn.setToolTip(
+            "Gives back the space left behind by deleted notes and history. Takes a backup first; "
+            "notes cannot be edited for a few seconds while it runs."
+        )
+        self._compact_btn.clicked.connect(self._compact_now)
+        self._compact_label = QLabel()
+        crow.addWidget(self._compact_btn)
+        crow.addWidget(self._compact_label, 1)
+        v.addLayout(crow)
+        self._refresh_compact_label()
+
         v.addSpacing(8)
         v.addWidget(QLabel("<b>Off-site copy</b> (protects against a lost disk or a reinstall)"))
         cfg = self._app.offsite.config()
@@ -421,6 +435,31 @@ class DataDialog(ThemedDialog):
         if self._confirm("Disconnect Google Drive? Existing backups stay in your Drive."):
             self._app.drive_tokens.clear()
             self._refresh_offsite_ui()
+
+    def _refresh_compact_label(self) -> None:
+        free = reclaimable_bytes(self._app.database)
+        self._compact_label.setText(f"{free / (1024 * 1024):.1f} MB of unused space inside the database file")
+
+    def _compact_now(self) -> None:
+        if not self._confirm(
+            "Compact the database now?\n\nA backup is taken first. It can take a few seconds, "
+            "during which notes cannot be edited."
+        ):
+            return
+        self._compact_btn.setEnabled(False)
+        self._compact_label.setText("Compacting... please keep this window open.")
+
+        def finished(summary, exc):
+            self._compact_btn.setEnabled(True)
+            self._reload_snapshots()
+            if exc is not None:
+                self._refresh_compact_label()
+                message_box.warning(self, "Quick Notes", f"Compaction failed; your notes were not changed:\n\n{exc}")
+                return
+            self._refresh_compact_label()
+            message_box.information(self, "Quick Notes", summary)
+
+        self._run(self._app.compact_database, finished)
 
     def _sync_now(self) -> None:
         self._sync_btn.setEnabled(False)
