@@ -305,7 +305,7 @@ class EditorToolbar(QToolBar):
                 icons.set_icon(button, name, color, size=16)
         table_icon = icons.load_icon("table", color, 16)
         if table_icon is not None:
-            self._table_menu.menuAction().setIcon(table_icon)
+            self._table_action.setIcon(table_icon)
         self._relayout()
 
     def _add_equation_button(self) -> QToolButton:
@@ -321,17 +321,11 @@ class EditorToolbar(QToolBar):
         return button
 
     def _add_table_entry(self) -> None:
-        """The Insert menu's "Table" entry: a sub-menu with every table command (insert, rows,
-        columns, widths, delete); the ones that need a table are greyed out while the caret is
-        not in one."""
-        self._table_menu = QMenu("Table", self._insert_menu)
-        self._table_menu.aboutToShow.connect(self._refresh_table_menu)
-        self._insert_menu.addMenu(self._table_menu)
-        self._refresh_table_menu()
-
-    def _refresh_table_menu(self) -> None:
-        self._table_menu.clear()
-        self._editor.fill_table_menu(self._table_menu)
+        """The Insert menu's "Table..." entry: a plain item (no sub-menu) that asks for rows x
+        columns and inserts the table. Editing an existing table is in the editor's right-click
+        Table menu."""
+        self._table_action = self._insert_menu.addAction("Table...")
+        self._table_action.triggered.connect(lambda _=False: self._editor.prompt_new_table())
 
     def update_format_states(self) -> None:
         cursor = self._editor.textCursor()

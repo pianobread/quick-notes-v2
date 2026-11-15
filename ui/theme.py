@@ -570,6 +570,10 @@ def _build_stylesheet(theme: Dict[str, str], translucent: bool = False, images: 
         QListWidget::item:hover {{
             background-color: {hover_bg};
         }}
+        /* Must come after :hover, or hovering a selected row hides its selection colour. */
+        QListWidget::item:selected:hover {{
+            background-color: {selection_bg};
+        }}
         QSplitter::handle {{
             background-color: {border_dim};
         }}
