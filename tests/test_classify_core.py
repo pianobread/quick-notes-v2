@@ -137,3 +137,23 @@ def test_fake_encoder_is_deterministic_and_normalised():
 def test_labels_constant_matches_rule_hit_keys():
     from classify.rules import rule_hits
     assert tuple(rule_hits(from_markup(["x y"])[0])) == LABELS
+
+
+# ---------------------------------------------------------------- rules widened from the benchmark kit
+
+def test_imperative_verbs_and_assigned_tasks_are_actions():
+    assert "act" in labels_of("Read the Fed paper on anchoring expectations.")
+    assert "act" in labels_of("Practice twenty flashcards before bed.")
+    assert "act" in labels_of("Omar to send the revised timeline to the design team by Wednesday.")
+    assert "act" not in labels_of("Reading was the main source of income for the guild in those years of growth.")
+
+
+def test_example_wording_beats_definition():
+    assert labels_of("Answering routine email is a typical example of shallow work.") == {"ex"}
+    assert "def" in labels_of("The Estates-General was the assembly of the three social orders of France.")
+
+
+def test_key_words_and_bold_anywhere_are_key_points():
+    assert "key" in labels_of("The central objection is that it can justify sacrificing individuals.")
+    assert "key" in labels_of("**Decision:** we ship the beta on the 20th.")
+    assert "key" not in labels_of("# **Heading with bold**")

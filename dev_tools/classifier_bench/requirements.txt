@@ -1,0 +1,5 @@
+numpy
+scikit-learn
+model2vec            # static embeddings (potion-*)
+sentence-transformers  # MiniLM, bge-small, EmbeddingGemma (pulls in PyTorch)
+pytest               # optional, for test_bench.py

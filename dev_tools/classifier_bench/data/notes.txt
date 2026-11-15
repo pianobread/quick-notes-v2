@@ -1,0 +1,336 @@
+// Seed dataset for the note-line classifier prototype.
+// Format: one block per line:   labels | text
+//   labels: comma-separated from  def  key  act  q  ex  warn   or  -  for none
+//   text:   raw note text. Leading "# " = heading, "- " = bullet, **bold** = bold.
+//   "=== name" starts a new document. Blocks are in note order (context matters).
+// Written by hand (by Claude) as a starting point. Add your own real notes below.
+
+=== bio: photosynthesis
+- | # Photosynthesis
+def | Photosynthesis is the process plants use to convert light energy into chemical energy stored in glucose.
+def,key | **Chlorophyll** is the green pigment that absorbs mostly red and blue light.
+ex | For example, a leaf in full sun can fix several times more carbon than one in shade.
+key | The light reactions produce ATP and NADPH, which the Calvin cycle then uses to build sugar.
+- | Lab section moved to Thursday afternoon.
+q | Why do some plants use C4 photosynthesis instead?
+warn | Don't confuse the Calvin cycle with the Krebs cycle, they happen in different organelles.
+act | Review chapter 8 diagrams before the quiz.
+
+=== meeting: product sync
+- | # Product sync, Tuesday
+- | Attendees: Sara, Omar, Lina, and Jake.
+key | **Decision:** we ship the beta on the 20th, no more feature additions after Friday.
+act | Omar to send the revised timeline to the design team by Wednesday.
+act | - [ ] Lina: book the demo room for the 18th.
+q | Do we still need legal sign-off on the new terms page?
+warn | Careful with the payment flow, the staging keys expire this weekend.
+- | Jake said the onboarding survey got about 200 responses so far.
+ex | For instance, three users dropped off at the address step.
+- | Next sync is same time next week.
+
+=== code: decorators
+- | # Python decorators
+- | Watched the first half of the tutorial video.
+def | A decorator is a function that takes another function and returns a modified version of it.
+ex | Writing @cache above a function definition applies a decorator that memoizes the results.
+key | Decorators run at definition time, not at call time.
+warn | Never forget functools.wraps, otherwise the wrapped function loses its name and docstring.
+q | How do decorators with arguments differ from plain ones, do they need another layer of nesting?
+act | Rewrite the retry logic in the sync module using a decorator.
+key | The wrapper must accept *args and **kwargs or it will break on some signatures.
+
+=== history: french revolution
+- | # French Revolution
+- | Reading for Monday is chapters 4 to 6.
+def | The Estates-General was the assembly of the three social orders of France: clergy, nobility, and commoners.
+key | The storming of the Bastille in 1789 became the symbolic start of the revolution.
+key | **Important:** the financial crisis, not ideology alone, forced the king to call the assembly.
+q | How much did the harvest failures of 1788 contribute?
+ex | The Tennis Court Oath is an example of the Third Estate acting without royal permission.
+- | Professor mentioned a documentary we can watch.
+warn | Do not mix up the Jacobins with the Girondins on the exam, the essay questions target that.
+act | Email the TA about the extension for the paper.
+
+=== math: derivatives
+- | # Calculus notes
+- | Class ended early today.
+def | The derivative of a function at a point is the slope of its tangent line there.
+def | A critical point is a point where the derivative is zero or undefined.
+ex | Take f(x) = x^3 - 3x: the derivative is 3x^2 - 3, so the critical points are x = 1 and x = -1.
+key | If the derivative changes from positive to negative, the point is a local maximum.
+warn | Watch out: a zero derivative does not guarantee an extremum, think of x^3 at 0.
+q | When does the second derivative test fail?
+act | Do problems 12 through 20 from section 4.3 tonight.
+
+=== life: weekend
+- | # Weekend
+act | Buy groceries: eggs, rice, olive oil, lemons.
+- | The weather looks nice on Saturday.
+act | Call the landlord about the leaking tap.
+q | Should I take the train or drive to Dana's place?
+act,warn | Don't forget the passport is still at the embassy, pick it up before Friday.
+- | Dinner with the cousins was fun.
+act | Renew the car insurance before the 30th.
+act | Charge the camera batteries.
+
+=== econ: inflation
+- | # Macro lecture 5
+- | The guest speaker came from the central bank.
+def | Inflation is a sustained rise in the general price level over time.
+def | Real interest rate refers to the nominal rate minus expected inflation.
+key | Central banks raise rates to cool demand, which slows price growth with a lag.
+ex | In the 1970s oil shocks pushed prices up while unemployment also rose, a pattern called stagflation.
+key | **Expectations matter as much as current prices.**
+q | Why did the lag look shorter in the last cycle?
+warn | Careful, CPI and PCE are not interchangeable in the problem set.
+act | Read the Fed paper on anchoring expectations.
+
+=== cooking: bread
+- | # Sourdough attempt 3
+- | Kitchen was quite warm today.
+def | Autolyse means resting flour and water together before adding salt and starter.
+key | Hydration of about 75 percent gave the best crumb.
+warn | Don't use cold water, the starter slows down and the dough stays dense.
+ex | A 4 hour bulk ferment at 24 degrees worked well in the afternoon.
+q | Would a longer cold proof make the crust blister more?
+key | The dough is ready when it jiggles and has bubbles on the surface.
+act | Buy a bench scraper and a proper banneton.
+
+=== physics: momentum
+- | # Mechanics
+def | Momentum is the product of an object's mass and its velocity.
+key | In a closed system, total momentum is conserved in every collision.
+ex | A 2 kg cart moving at 3 m/s hits a stationary 1 kg cart and they stick, so the final speed is 2 m/s.
+q | What happens to momentum when friction is present?
+warn | Kinetic energy is not conserved in perfectly inelastic collisions, only momentum is.
+act | Remember to bring a calculator tomorrow.
+- | The lecture hall was freezing.
+
+=== work: idea notes
+- | # Idea: shared reading list
+- | Maybe call it Margin.
+key | The core value is that friends see what each other is reading right now.
+q | Would people share unfinished books or only finished ones?
+def | Retention here means a user coming back to log a book at least once a month.
+act | Talk to five avid readers this week and record what they say.
+warn | Avoid building a recommendation engine first, it is a big time sink with unclear value.
+ex | For example, a book club could use the list to pick the next title.
+- | The logo can wait.
+
+=== health: sleep
+- | # Sleep notes
+- | Slept badly last night.
+key | Consistent wake time matters more than total hours for most people.
+def | Circadian rhythm is the roughly 24 hour internal cycle that regulates sleep and alertness.
+warn | Avoid caffeine after 2 pm, it can stay in the system for six hours or more.
+q | Does napping hurt night sleep if it is under 20 minutes?
+ex | Dimming lights an hour before bed, like switching to warm lamps, helps melatonin rise.
+act | Set a phone alarm for 10:30 pm as a wind-down reminder.
+
+=== books: deep work
+- | # Deep Work, chapter 2
+- | The writing style is clear but a bit repetitive.
+key | **The author argues that focus is becoming rare and therefore valuable.**
+def | Shallow work refers to non-demanding tasks, often done while distracted, that do not create much new value.
+ex | Answering routine email is a typical example of shallow work.
+q | How realistic is a four hour deep work block with a team that pings constantly?
+warn | Don't schedule meetings in the first block of the day.
+act | Try the one hour block tomorrow morning and track interruptions.
+
+=== cs: tcp
+- | # Networking lecture 7
+- | Lab 3 starts next week.
+def | TCP is a connection-oriented protocol that guarantees ordered, reliable delivery of bytes.
+def | A three-way handshake is the SYN, SYN-ACK, ACK exchange used to open a connection.
+key | Congestion control keeps the sender from overwhelming the network by shrinking its window after loss.
+ex | Streaming video often uses UDP because a late packet is worse than a lost one.
+warn | Careful, UDP has no delivery guarantee, so the application must handle loss itself.
+q | How does TCP Cubic differ from Reno in how fast it recovers?
+act | Finish the socket programming exercise by Sunday.
+
+=== travel: istanbul
+- | # Istanbul trip
+- | Friends recommended the old town.
+act | Book the flight before prices go up.
+act | Check whether the visa is required for my passport.
+q | Is the ferry across the Bosphorus worth it or just a tourist trap?
+key | **Hotel must be near a tram stop, that matters more than the room size.**
+warn | Beware of taxi drivers who refuse the meter near the main square.
+ex | Example budget: 60 dollars a day covers a hostel, two meals, and transit.
+- | Might go in April.
+
+=== chem: acids
+- | # Acids and bases
+- | Lab goggles are in the second drawer.
+def | A buffer is a solution that resists changes in pH when small amounts of acid or base are added.
+def | pH is the negative base-10 logarithm of the hydrogen ion concentration.
+key | A strong acid dissociates completely in water, a weak acid only partly.
+ex | Acetic acid in vinegar is a weak acid.
+q | How do I pick the right indicator for a weak acid titration?
+warn | Always add acid to water, never water to acid.
+act | Prepare the 0.1 M NaOH solution before the titration lab.
+
+=== psych: memory
+- | # Memory
+def | Working memory is the system that holds and manipulates information for a few seconds.
+key | Spaced repetition beats cramming for long-term retention.
+- | Seminar discussion got heated about replication.
+ex | Reviewing flashcards after 1 day, 3 days, and 7 days is an example of spacing.
+q | Is the 7 plus or minus 2 claim still accepted?
+warn | Don't treat the forgetting curve numbers as exact, they come from a few small studies.
+act | Write the summary of the Baddeley paper.
+
+=== design: app redesign
+- | # Settings screen redesign
+- | Colors are still placeholders.
+key | The main goal is fewer taps to reach the three most-used toggles.
+def | A progressive disclosure pattern means showing advanced options only after the user asks for them.
+ex | E.g. keep the notification schedule hidden under an Advanced row.
+q | Are we sure users even know the dark mode toggle exists?
+warn | Don't shrink touch targets below 44 points, accessibility testing will fail it.
+act | Sketch two layouts and show them to the team on Monday.
+
+=== money: budget
+- | # October budget
+- | Rent 1200, utilities 140, food 400.
+key | **Savings first**: move 20 percent on payday before spending anything.
+def | An emergency fund is cash set aside to cover three to six months of essential expenses.
+ex | If I earn 3000 a month, 600 goes to savings automatically.
+q | Is it better to pay off the card first or build the fund first?
+warn | Do not put the emergency fund in anything that can lose value.
+act | Cancel the two subscriptions I never use.
+- | Coffee spending is getting out of hand.
+
+=== garden: spring
+- | # Spring planting
+- | The neighbour's cat keeps digging in the bed.
+def | Hardening off is the gradual exposure of seedlings to outdoor conditions before planting out.
+key | Last frost is around April 15 here, so tomatoes go out after that.
+warn | Never plant mint in the open bed, it takes over everything.
+q | Will the shaded corner support lettuce through the summer?
+ex | Basil next to tomatoes is a common pairing, for instance.
+act | Order seed potatoes and a bag of compost.
+
+=== career: interview
+- | # Interview prep
+- | The office is near the river.
+key | **Structure every answer as situation, action, result.**
+def | The STAR method is a way of answering behavioral questions by describing situation, task, action, and result.
+act | Prepare three stories about conflict, failure, and leadership.
+q | How do I answer the salary expectations question without anchoring too low?
+ex | Example story: the migration that slipped two weeks and how I rescoped it.
+warn | Don't criticize the previous manager, even if asked directly.
+- | Interview is at 2 pm on Thursday.
+
+=== math: eigen
+- | # Linear algebra, week 6
+- | Office hours are on Wednesday.
+def | An eigenvector of a matrix is a nonzero vector that is only scaled when the matrix is applied to it.
+def | The determinant measures how a linear map scales volume.
+key | A matrix is invertible exactly when its determinant is nonzero.
+ex | Rotation by 90 degrees in the plane has no real eigenvectors.
+warn | Don't assume every matrix is diagonalizable, defective matrices exist.
+q | How does the Jordan form generalize diagonalization?
+act | Submit the problem set through the portal before midnight.
+
+=== team: retro
+- | # Sprint retro
+- | Morale was good overall.
+key | The biggest blocker this sprint was waiting for review on pull requests.
+act | Set a rule: reviews must start within one working day.
+q | Should we drop the Friday standup now that we use async updates?
+ex | The search bug was caught only after deploy, for instance.
+warn | Do not skip the staging test before release, the last outage came from that.
+act | Priya will update the release checklist.
+- | Pizza on Thursday.
+
+=== lang: spanish
+- | # Spanish notes
+- | Tutor is available on Tuesdays.
+def | The subjunctive mood is used to express doubt, wishes, or hypothetical situations.
+key | Ser is for identity and permanent traits, while estar is for states and locations.
+ex | "Estoy cansado" is an example of a temporary state with estar.
+warn | Careful with false friends, embarazada does not mean embarrassed.
+q | When exactly do I use por versus para?
+act | Practice twenty flashcards before bed.
+
+=== cs: os scheduling
+- | # Operating systems
+- | Midterm covers weeks one to six.
+def | A context switch is the act of saving one process's state and loading another's so the CPU can run it.
+key | Round robin gives fairness, but a poor choice of time slice hurts throughput.
+ex | If the time slice is 4 ms and three processes are ready, each gets the CPU in turn every 12 ms.
+q | How does the Linux scheduler decide between interactive and batch tasks?
+warn | Do not hold a spinlock while sleeping, it can deadlock the kernel.
+act | Re-read the paging chapter before the midterm.
+
+=== work: roadmap
+- | # Q1 roadmap draft
+- | We have four engineers and a part-time designer.
+key | **The single priority is shipping search before anything else.**
+q | Can we realistically finish the export feature by March?
+def | A milestone here means a demoable slice, not just finished code.
+ex | The first milestone is search over titles only, for example.
+warn | Careful about promising dates to customers before the estimate review.
+act | Ask finance whether the contractor budget is approved.
+- | Review again on the 10th.
+
+=== phil: ethics
+- | # Ethics seminar
+- | The discussion ran long.
+def | Utilitarianism is the view that the right action is the one that maximizes overall well-being.
+key | The central objection is that it can justify sacrificing individuals for the aggregate.
+ex | The trolley problem is the standard example used to test this intuition.
+q | Does rule utilitarianism escape the objection or just hide it?
+warn | Don't equate utilitarianism with simple selfishness, the essay will lose marks.
+act | Draft a one page response to the Mill reading.
+
+=== fitness: plan
+- | # Training plan
+- | Gym is crowded after six.
+key | **Progressive overload is the main driver of strength gains.**
+def | A deload week is a planned week with reduced volume to let the body recover.
+act | Add the squat day on Monday and the rowing day on Wednesday.
+q | Is five sets of five better than three sets of eight for my goal?
+warn | Do not increase weekly running distance by more than about ten percent.
+ex | Adding 2.5 kg to the bar each week is one way to do it.
+
+=== cs: databases
+- | # Database indexing
+- | The staging database is restored nightly.
+def | An index is a data structure that lets the database find rows without scanning the whole table.
+key | An index speeds up reads but slows down writes, since every insert must update it.
+q | When is a composite index better than two separate ones?
+ex | A B-tree index on the email column makes lookups by email fast.
+warn | Careful with indexes on low-cardinality columns, the planner may ignore them.
+act | Run EXPLAIN on the slow dashboard query.
+
+=== life: journal
+- | Long day. Woke up late and missed the bus.
+- | Lunch with Maya, she is moving to Berlin in the spring.
+key | Realized I work much better when I write the plan the night before.
+act | Write tomorrow's plan before closing the laptop.
+- | Might repaint the bedroom, not sure about the color yet.
+q | Why do I always feel tired after the afternoon meeting?
+- | The book is a gift from my aunt.
+- | Called mom, she sounds well.
+
+=== science: vaccines
+- | # Immunology reading
+- | The paper is from 2019 and uses a mouse model.
+def | Herd immunity is the indirect protection that occurs when enough of a population is immune.
+warn | Do not generalize the mouse results to humans without the trial data.
+key | **The adjuvant, not the antigen, drove most of the antibody response.**
+q | What was the sample size per group?
+ex | The control group received saline only, for example.
+act | Find the supplementary table with the dose ranges.
+- | Figure 3 is hard to read.
+
+=== misc: grab bag
+- | The report is a long one and it is mostly appendix.
+- | This is the third meeting this week.
+q | Anyone know if the printer is working again?
+- | What a long day it has been.
+act | Reply to the vendor about the invoice.
+key | The cheapest option is not always the best one, total cost over two years is what counts.
+- | Parking was a nightmare.

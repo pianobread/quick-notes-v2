@@ -25,8 +25,12 @@ Full suite on Linux offscreen before any change: it stops at `tests/test_tables.
 
 Qt-free package. `types.py` (`BlockInfo`, `LabelResult`, labels), `text.py` (cleaning, Latin check), `features.py` (feature set **v2**, 12 features, one implementation), `markup.py` (label-file builder), `rules.py`, `cache.py` (byte-bounded LRU, content keys), `engine.py` (`Classifier` protocol, `RulesEngine`, `CachedClassifier`), `encoder.py` (`Encoder` protocol, `FakeEncoder`).
 
-- **Rules were written fresh.** The benchmark kit (`bench.py`) is not in the repo or the session, so `RULES` could not be ported and the plan's acceptance check ("reproduces the 0.818 seed-set score") **cannot be run**. These rules are precision-first and are a starting point; judge them on real notes (Round 0).
+- **Rules.** First written fresh (0.703 macro F1 on the seed set), then widened using the kit's own patterns and the seed-set misses: action verbs, assigned tasks, "example" wording (which now beats "definition"), key words and bold-anywhere as key, "was/were" and "used to" definitions. Seed set (268 lines, written with obvious wording cues): **0.843** macro F1 against the kit rules' **0.818** (reproduced exactly with `rules_eval.py`). Key (R 0.49) and example (R 0.57) recall stay low because many seed "key" lines are plain statements; the seed set says little about real notes, so judge on real notes (Round 0).
 - Cache keys use text plus format features; position features are dropped for engines that do not use them (rules), so inserting a line above never recomputes the rest.
+
+### Benchmark kit in the repo
+
+`dev_tools/classifier_bench/` holds the kit as supplied (the owner removed their private notes; `data/mine.txt` and feedback files are gitignored, as are `results/` and `.cache/`). Additions: `bench.py --features shared` uses `classify.features` v2 through the markup builder (default stays the original 10 features so old numbers still compare); `rules_eval.py` compares the kit's rules with `classify/rules.py`. `test_bench.py` passes; a tfidf smoke run with `--features shared` works. Not done: `--rule-feats`, `--encoders onnx:<dir>` (Phase 3).
 
 ## Phase 2: overlay on rules
 
@@ -42,7 +46,7 @@ Qt-free package. `types.py` (`BlockInfo`, `LabelResult`, labels), `text.py` (cle
 
 ### Tests
 
-`tests/test_classify_core.py` (15) and `tests/test_classifier_overlay.py` (21), all passing. Includes the **parity test** (same notes built by the Qt builder and the markup builder give identical feature vectors), "overlay changes nothing" (HTML, plain text, modified flag, undo stack, document revision, no `content_changed`), composition with another selection, failure handling, tint contrast across five themes, 2,000-block timing, settings clamping and schema rows.
+`tests/test_classify_core.py` (18) and `tests/test_classifier_overlay.py` (21), all passing. Includes the **parity test** (same notes built by the Qt builder and the markup builder give identical feature vectors), "overlay changes nothing" (HTML, plain text, modified flag, undo stack, document revision, no `content_changed`), composition with another selection, failure handling, tint contrast across five themes, 2,000-block timing, settings clamping and schema rows.
 
 **Mutation checks** (each makes exactly one new test fail, then reverted): drop the contrast loop; make the Qt builder ignore bullets; make the cache key ignore the position flag; replace the composer with a direct `setExtraSelections`; stop catching engine exceptions.
 

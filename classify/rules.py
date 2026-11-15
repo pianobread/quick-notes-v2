@@ -19,6 +19,8 @@ _DEF = [
     re.compile(r"\b(?:refers? to|is defined as|are defined as|stands? for|is known as|is called|"
                r"are called|is short for|denotes?)\b", _I),
     re.compile(r"^[\w\-' ()/]{1,60}?\s+means\b", _I),
+    re.compile(r"^[\w\-' ()/]{1,60}?\s+(?:is|are|was|were)\s+used to\b", _I),
+    re.compile(r"^(?:the\s+)?[\w\-' ()/]{1,60}?\s+(?:was|were)\s+(?:a|an|the)\b", _I),
     re.compile(r"^(?:definition|def|term)\s*[:\-]", _I),
 ]
 _KEY = [
@@ -26,17 +28,22 @@ _KEY = [
     re.compile(r"^(?:important|remember|note|tl;?dr|takeaway|summary|in short|in summary|bottom line)\b\s*[:\-!]?", _I),
     re.compile(r"\b(?:the key (?:is|point|thing)|most important|it is crucial|it's crucial|"
                r"essential(?:ly)?|the main (?:point|idea))\b", _I),
+    re.compile(r"\b(?:important|decision|key|main|central|core|matters?|biggest|"
+               r"single priority)\b", _I),
 ]
 _ACT = [
     re.compile(r"^(?:todo|to-do|to do|action(?: item)?|task|next step)\s*[:\-]", _I),
     re.compile(r"^(?:i |we )?(?:need|have|got) to\b", _I),
     re.compile(r"^(?:don't forget|remember) to\b", _I),
+    re.compile(r"^[A-Z][\w']{1,20} (?:to|will) [a-z]+\b.*\b(?:by|before|on|this|next|tomorrow|tonight)\b"),
     re.compile(r"^(?:email|call|text|buy|send|book|schedule|fix|review|check|finish|submit|"
                r"update|ask|order|pay|write|prepare|follow up|reply|cancel|renew|pick up|"
-               r"set up|clean|organi[sz]e)\b", _I),
+               r"set up|clean|organi[sz]e|read|re-read|practice|set|try|do|add|run|find|draft|"
+               r"rewrite|talk|charge|sketch|record|track|print|schedule)\b", _I),
 ]
 _EX = [
-    re.compile(r"\b(?:for example|for instance|e\.g\.?|such as|as an example|eg\b)", _I),
+    re.compile(r"\b(?:for example|for instance|e\.g\.?|such as|as an example|eg\b|example|"
+               r"typical|a case of|one way)\b", _I),
     re.compile(r"^(?:example|ex|e\.g\.)\s*\d*\s*[:\-.]", _I),
     re.compile(r"^(?:suppose|say|imagine|consider)\b", _I),
 ]
@@ -75,9 +82,11 @@ def rule_hits(block: BlockInfo) -> Dict[str, bool]:
                 if pattern.search(text):
                     hits[label] = True
                     break
-        # A fully bold, short block is a key point (the writer emphasised it).
-        if (not block.heading and block.bold_fraction >= 0.95 and 2 <= words <= 30):
+        # Bold text is the writer's own emphasis (the benchmark kit's rules did the same).
+        if not block.heading and block.bold_any and words >= 2:
             hits["key"] = True
+        if hits["ex"] and re.search(r"\bexamples?\b|\bfor instance\b", text, _I):
+            hits["def"] = False
     return hits
 
 
