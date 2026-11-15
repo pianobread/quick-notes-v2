@@ -529,22 +529,21 @@ def test_the_fill_menu_greys_out_table_commands_outside_a_table(editor):
     assert by_label["Row below"].isEnabled()
 
 
-def test_the_insert_menu_has_a_table_entry_whose_commands_follow_the_caret(editor):
+def test_the_insert_menu_has_a_plain_table_entry_that_asks_for_a_size(editor, monkeypatch):
     from PySide6.QtWidgets import QToolButton
     from ui.editor_toolbar import EditorToolbar
     toolbar = EditorToolbar(editor)
     (insert,) = [b for b in toolbar.findChildren(QToolButton) if b.text() == "Insert"]
-    assert [a.text() for a in insert.menu().actions()][:2] == ["Image...", "Table"]
+    actions = insert.menu().actions()
+    assert [a.text() for a in actions][:2] == ["Image...", "Table..."]
+    assert actions[1].menu() is None                       # an item, not a sub-menu
     assert not [b for b in toolbar.findChildren(QToolButton) if b.accessibleName() == "Table"]   # not a bar button
-    labels = lambda: {a.text().split("\t")[0]: a for a in toolbar._table_menu.actions() if a.text()}   # noqa: E731
-    editor.setPlainText("x")
-    toolbar._table_menu.aboutToShow.emit()
-    assert labels()["Insert table..."].isEnabled() and not labels()["Row below"].isEnabled()
-    editor.insert_table(2, 2)
-    toolbar._table_menu.aboutToShow.emit()
-    assert labels()["Row below"].isEnabled()
+    asked = []
+    monkeypatch.setattr(editor, "prompt_new_table", lambda: asked.append(True))
+    actions[1].trigger()
+    assert asked == [True]
     toolbar.apply_icons("#ffffff")
-    assert not toolbar._table_menu.menuAction().icon().isNull()
+    assert not actions[1].icon().isNull()
 
 
 def test_the_table_icon_is_a_grid_in_a_frame():
