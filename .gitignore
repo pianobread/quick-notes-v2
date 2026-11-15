@@ -38,3 +38,9 @@ build_info.json
 # C# build output
 setup/**/bin/
 setup/**/obj/
+
+# note classifier prototype: model files and private labelled/feedback data never go in git
+resources/models/
+dev_tools/classifier_bench/data/mine.txt
+dev_tools/classifier_bench/data/feedback*.jsonl
+**/classifier/feedback.jsonl
