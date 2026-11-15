@@ -2,7 +2,7 @@
 
 Companion to `docs/plans/note-classifier-prototype.md`. Branch `feature/note-classifier`, started 15 Nov 2026 from `main` at `87f6bc9`. Nothing is pushed: patches are handed to the owner.
 
-Covers Phase 0, Phase 1 and Phase 2 (rules engine and overlay). Phases 3 (model), 4 (feedback) and 5 (judging) are not started.
+Covers Phase 0, Phase 1 and Phase 2 (rules engine and overlay), and Phase 3a (labelling inside a sentence, 16 Nov). Whole-block model engine, feedback capture (4) and judging (5) are not started.
 
 ## Phase 0: answers to plan section 11 (against `87f6bc9`)
 
@@ -60,3 +60,15 @@ Qt-free package. `types.py` (`BlockInfo`, `LabelResult`, labels), `text.py` (cle
 ### Next
 
 Owner: Round 0 judging with `classifier_enabled` on, and P0b (re-label a sample). Then Phase 3 needs the benchmark kit and the owner's Windows runs.
+
+## Phase 3a: labelling inside a sentence (16 Nov 2026)
+
+Design, results and decisions: `docs/plans/note-classifier-span-model.md`. Commit `aa74e9d`.
+
+- **Added (Qt-free, `classify/`):** `segment.py`, `span_markup.py`, `span_rules.py`, `spans.py`, `token_encoder.py`, `span_head.py`, `span_engine.py`, `model_folder.py`; `text.clean_text_mapped`; `Span`, `BlockInfo.bold_ranges`, `LabelResult.spans`; bold ranges in the cache key.
+- **UI:** the adapter produces bold ranges; the overlay paints character ranges mapped back through the cleaner, keeps refreshing while the model catches up, and the tooltip depends on the pointer. Setting `classifier_engine` gains `blocks` (the old whole-block tint). `auto` and `rules` now paint clauses.
+- **Dev tools (`dev_tools/classifier/`):** `span_eval.py`, `span_train.py`, `train_span_head.py`, `import_span_labels.py`; data `spans.txt` (180 blocks, written by Claude).
+- **Tests:** `tests/test_classify_spans.py` (42), `tests/test_span_import.py` (4), 8 overlay tests added. 90 classifier tests pass on Linux offscreen. Mutation checks, each failing a test: bold ranges out of the cache key, caching results that still wait for the model, no fallback on encoder failure, painting without the offset map, no question split, no continuation inheritance, `allow_pickle=True`. Three of these first survived (test premises too weak) and the tests were strengthened.
+- **Not run:** the full suite (stopped by the owner; CI runs it), anything on Windows.
+- **Deviation:** encoding runs on the UI thread in 48-block slices rather than a worker job (see the design doc, section 6).
+- **Test premises I got wrong while writing:** a trailing full stop is excluded from spans; two spans separated by a space merge; "Return ..." is not a rule verb. None was a code bug.
