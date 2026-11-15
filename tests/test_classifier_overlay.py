@@ -289,3 +289,115 @@ def test_schema_rows_point_at_real_settings_fields():
     names = {f.key for f in fields()}
     for key in ("classifier_enabled", "classifier_engine", "shortcut_toggle_highlights"):
         assert key in names and hasattr(Settings(), key)
+
+
+# ------------------------------------------------------------------ spans inside a block
+
+SPAN_SAMPLE = [
+    "Photosynthesis is the process plants use to make sugar, but don't confuse it with respiration.",
+    "- [ ] email the maintainer",
+    "We talked for a long time about many other things and **the budget froze** apparently",
+]
+
+
+def _painted(editor):
+    return [(s.cursor.selectedText(), s.cursor.block().text()) for s in editor.extraSelections()]
+
+
+def test_qt_and_markup_builders_agree_on_bold_ranges(editor):
+    fill(editor, SPAN_SAMPLE)
+    qt = [info for _, info in blocks_from_document(editor.document())]
+    md = from_markup(SPAN_SAMPLE)
+    from classify.span_markup import parse_block
+    ours = [parse_block(line)[0] for line in SPAN_SAMPLE]
+    assert [b.text for b in qt] == [b.text for b in ours]
+    for q, m in zip(qt, ours):
+        assert q.bold_ranges == m.bold_ranges, q.text
+    assert qt[2].bold_ranges == ((qt[2].text.index("the budget"), qt[2].text.index(" apparently")),)
+    assert len(md) == len(qt)
+
+
+def test_rules_paint_the_clause_not_the_whole_paragraph(editor):
+    fill(editor, SPAN_SAMPLE)
+    editor.classifier_overlay.configure(True, ["def", "warn", "act", "key"], "rules")
+    painted = [text for text, _ in _painted(editor)]
+    assert "Photosynthesis is the process plants use to make sugar" in painted
+    assert "don't confuse it with respiration" in painted
+    assert "email the maintainer" in painted             # the checkbox glyph is not painted
+    assert "the budget froze" in painted                 # a bold phrase inside a long sentence
+    assert not any(t.startswith("We talked") for t in painted)
+
+
+def test_blocks_engine_keeps_the_whole_block_highlight(editor):
+    fill(editor, SPAN_SAMPLE)
+    editor.classifier_overlay.configure(True, ["def", "warn"], "blocks")
+    sel = editor.extraSelections()
+    assert sel and sel[0].cursor.block().text().startswith("Photosynthesis")
+    assert not sel[0].cursor.hasSelection()              # full-width selection, no character range
+
+
+def test_span_painting_survives_objects_and_collapsed_spaces(editor):
+    editor.clear()
+    cursor = editor.textCursor()
+    cursor.insertText("see \ufffc  then   ok,  never   leave the  stove")
+    editor.classifier_overlay.configure(True, ["warn"], "rules")
+    painted = [text for text, _ in _painted(editor)]
+    assert painted == ["never   leave the  stove"]       # exact raw characters, nothing shifted
+
+
+def test_span_highlights_change_nothing_stored(editor):
+    fill(editor, SPAN_SAMPLE)
+    editor.document().setModified(False)
+    editor.document().clearUndoRedoStacks()
+    html, revision = editor.to_html(), editor.document().revision()
+    editor.classifier_overlay.configure(True, ["def", "warn", "act", "key"], "rules")
+    assert editor.extraSelections()
+    assert editor.to_html() == html and editor.document().revision() == revision
+    assert not editor.document().isModified()
+
+
+def test_tooltip_depends_on_where_you_point(editor):
+    fill(editor, SPAN_SAMPLE)
+    overlay = editor.classifier_overlay
+    overlay.configure(True, ["def", "warn"], "rules")
+    block = editor.document().findBlockByNumber(0)
+    text = block.text()
+    assert overlay.tooltip_for_block(block, 5) == "Definition"
+    assert overlay.tooltip_for_block(block, text.index("confuse")) == "Warning"
+    assert overlay.tooltip_for_block(block) == "Definition, Warning"
+
+
+def test_a_model_that_cannot_load_falls_back_to_rules(editor, tmp_path):
+    fill(editor, SPAN_SAMPLE)
+    editor.classifier_overlay.model_dir = str(tmp_path)          # empty folder
+    editor.classifier_overlay.configure(True, ["warn"], "auto")
+    assert [t for t, _ in _painted(editor)] == ["don't confuse it with respiration"]
+
+
+def test_overlay_keeps_refreshing_while_the_model_catches_up(editor, monkeypatch):
+    fill(editor, SPAN_SAMPLE)
+    overlay = editor.classifier_overlay
+
+    class Slow:
+        name = "slow"
+        pending = 2
+
+        def classify(self, blocks):
+            from classify.span_engine import RulesSpanEngine
+            result = RulesSpanEngine().classify(blocks)
+            self.pending -= 1
+            return result
+
+    overlay._classifier = Slow()
+    overlay._enabled = True
+    calls = []
+    monkeypatch.setattr("ui.classifier_overlay.QTimer.singleShot", lambda ms, fn: calls.append(ms))
+    overlay.refresh()
+    assert calls == [40]                                        # asked to run again
+    overlay.refresh()                                           # the model has caught up now
+    assert calls == [40]                                        # no further refresh requested
+
+
+def test_the_blocks_engine_setting_is_accepted():
+    assert Settings(classifier_engine="blocks").clamped().classifier_engine == "blocks"
+    assert Settings(classifier_engine="nonsense").clamped().classifier_engine == "auto"

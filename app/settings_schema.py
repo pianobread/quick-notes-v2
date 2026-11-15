@@ -69,8 +69,11 @@ def fields() -> List[Field]:
               "Experimental. Tints blocks that look like a definition, key point, action, question, "
               "example or warning. Paint only: your notes are never changed.", group="Highlights"),
         Field("classifier_engine", "Highlight engine", "choice", "Editor",
-              "Automatic uses the model when it is installed, otherwise simple rules.",
-              choices=(("auto", "Automatic"), ("rules", "Rules only")), group="Highlights"),
+              "Automatic uses the model when it is installed, otherwise simple rules. "
+              "Rules and the model highlight the part of a sentence that carries the label; "
+              "'Whole blocks' tints the whole paragraph (the first prototype).",
+              choices=(("auto", "Automatic"), ("rules", "Rules only"),
+                       ("blocks", "Whole blocks (rules)")), group="Highlights"),
         # ---- Equations
         Field("equation_font_size", "Default size", "int", "Equations",
               "Equations you have not resized follow this. Resize one with Ctrl+= / Ctrl+- or right-click.",

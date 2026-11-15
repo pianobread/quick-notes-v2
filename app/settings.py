@@ -83,7 +83,7 @@ class Settings:
     # Note classifier prototype (see classify/): paint-only highlights, never stored
     classifier_enabled: bool = False
     classifier_labels: str = "def,key,act,q,ex,warn"   # comma list of labels to show
-    classifier_engine: str = "auto"                     # "auto" | "rules" | "model"
+    classifier_engine: str = "auto"                     # "auto" | "rules" | "model" | "blocks"
 
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
@@ -130,7 +130,7 @@ class Settings:
             classifier_enabled=bool(self.classifier_enabled),
             classifier_labels=_clean_labels(self.classifier_labels),
             classifier_engine=self.classifier_engine
-            if self.classifier_engine in ("auto", "rules", "model") else "auto",
+            if self.classifier_engine in ("auto", "rules", "model", "blocks") else "auto",
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",

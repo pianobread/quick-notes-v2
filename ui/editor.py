@@ -119,7 +119,8 @@ class NoteEditor(TableMixin, ComponentMixin, EquationClipboardMixin, LiveEquatio
         overlay = getattr(self, "classifier_overlay", None)
         if overlay is None or not overlay.enabled:
             return False
-        text = overlay.tooltip_for_block(self.cursorForPosition(event.pos()).block())
+        cursor = self.cursorForPosition(event.pos())
+        text = overlay.tooltip_for_block(cursor.block(), cursor.positionInBlock())
         if not text:
             return False
         from PySide6.QtWidgets import QToolTip

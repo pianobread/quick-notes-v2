@@ -23,6 +23,8 @@ def block_key(block: BlockInfo, *, use_position: bool) -> str:
     if not use_position:
         feats = feats[:7] + feats[10:]        # drop rel_pos, is_first, is_last
     fmt = ",".join(f"{v:.3f}" for v in feats)
+    if block.bold_ranges:                      # span engines place spans by bold phrase
+        fmt += "|" + ",".join(f"{a}-{b}" for a, b in block.bold_ranges)
     return text_key(block.text) + ":" + hashlib.blake2b(fmt.encode(), digest_size=8).hexdigest()
 
 

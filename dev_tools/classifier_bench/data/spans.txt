@@ -1,0 +1,243 @@
+// Span-annotated dev set for the within-sentence classifier (written by Claude, like notes.txt).
+//
+// One block per line. Spans are written inline as  {label|text}  or  {label,label|text}
+// (several labels = the same words carry several labels). Spans may nest and may sit
+// next to each other. Everything outside a span is "O" (nothing to highlight).
+//   labels:   def key act q ex warn
+//   prefixes: "# " heading, "- " bullet, "- [ ] " checkbox, **bold** as in notes.txt
+//   "=== name" starts a new note (the grouping unit for cross-validation).
+//
+// Annotation convention (keep it when you add notes):
+//   def   the clause that says what a term is (term and definition together)
+//   key   the takeaway, decision or important fact; if the writer bolded a phrase, the bold phrase
+//   act   a task: the verb phrase, with its assignee and deadline
+//   q     the question clause, not the narration before it
+//   ex    from the example cue to the end of the example
+//   warn  the caution clause
+//   Leading bullets and the final full stop stay outside the span.
+//
+// Written with deliberately mixed registers (fragments, lower case, run-ons, cue-free
+// statements, hard negatives such as "never" in narration). It still reflects how Claude
+// writes notes, so treat scores as a smoke test; the owner's own spans are the real test.
+
+=== bio: photosynthesis
+# Photosynthesis
+{def|Photosynthesis is the process plants use to turn light into sugar}, but {warn|don't confuse it with respiration}.
+{key|**Chlorophyll** absorbs mostly red and blue light, which is why leaves look green}.
+Lab section moved to thursday afternoon and nobody told the TAs.
+{def|Stomata are the small pores on a leaf that let CO2 in and water vapour out} ({ex|e.g. they close at midday in hot weather}).
+{q|Why do C4 plants waste less energy in hot climates?}
+- {act|re-read the Calvin cycle diagram before the quiz}
+Honestly the light reactions made more sense after the video.
+
+=== work: product sync
+# Product sync
+Attendees were Sara, Omar and Lina; Jake joined late.
+{key|**we ship the beta on the 20th**} and {key|no new features after Friday}.
+{act|Omar to send the revised timeline to design by Wednesday}, {key|legal wants to see it first}.
+- [ ] {act|Lina: book the demo room for the 18th}
+Not sure whether the terms page changed, {q|do we still need legal sign-off?}
+{warn|Careful with the payment flow}, {warn|the staging keys expire this weekend}.
+Survey got about 200 responses so far, mostly from the EU.
+{ex|For instance three users dropped off at the address step}.
+Next sync same time next week.
+
+=== code: decorators
+# Python decorators
+Watched the first half of the tutorial video.
+{def|A decorator is a function that takes another function and returns a modified version of it}.
+{ex|Writing @cache above a function applies a decorator that memoizes the results}.
+{key|Decorators run at definition time, not at call time}.
+{warn|Never forget functools.wraps}, {warn|otherwise the wrapped function loses its name and docstring}.
+{q|How do decorators with arguments differ from plain ones, do they need another layer of nesting?}
+{act|Rewrite the retry logic in the sync module with a decorator} and {act|add a test for the backoff}.
+I never really understood closures until this week.
+
+=== history: french revolution
+# French Revolution
+Reading for Monday is chapters 4 to 6.
+{def|The Estates-General was the assembly of the three social orders of France: clergy, nobility and commoners}.
+{key|The storming of the Bastille in 1789 became the symbolic start of the revolution}.
+{key|**the financial crisis, not ideology alone, forced the king to call the assembly**}.
+{q|how much did the harvest failures of 1788 contribute?}
+{ex|The Tennis Court Oath is an example of the Third Estate acting without royal permission}.
+Professor mentioned a documentary we can watch.
+{warn|Do not mix up the Jacobins with the Girondins on the exam}, the essay questions target that.
+{act|Email the TA about the extension for the paper}.
+
+=== math: derivatives
+# Calculus notes
+Class ended early today.
+{def|The derivative of a function at a point is the slope of its tangent line there}.
+{def|A critical point is a point where the derivative is zero or undefined}.
+{ex|Take f(x) = x^3 - 3x: the derivative is 3x^2 - 3, so the critical points are x = 1 and x = -1}.
+{key|If the derivative changes from positive to negative, the point is a local maximum}.
+{warn|Watch out: a zero derivative does not guarantee an extremum}, {ex|think of x^3 at 0}.
+{q|When does the second derivative test fail?}
+{act|Do problems 12 through 20 from section 4.3 tonight}.
+
+=== life: weekend
+# Weekend
+- {act|Buy groceries: eggs, rice, olive oil, lemons}
+The weather looks nice on Saturday.
+{act|Call the landlord about the leaking tap}, {key|he is away from the 12th}.
+{q|Should I take the train or drive to Dana's place?}
+{act,warn|Don't forget the passport is still at the embassy, pick it up before Friday}.
+Dinner with the cousins was fun, we stayed until midnight.
+- [ ] {act|Renew the car insurance before the 30th}
+- [ ] {act|Charge the camera batteries}
+
+=== econ: inflation
+# Macro lecture 5
+The guest speaker came from the central bank.
+{def|Inflation is a sustained rise in the general price level over time}.
+{def|Real interest rate refers to the nominal rate minus expected inflation}.
+{key|**When inflation is higher than expected, borrowers gain and lenders lose**}.
+{ex|A fixed-rate mortgage is a good example}: {key|the payment stays the same while wages rise}.
+{warn|Don't treat CPI as the whole story}, {warn|it misses housing quality changes}.
+{q|Is the central bank's target symmetric?}
+{act|Read the Fed minutes before Thursday's seminar}.
+
+=== recipe: ramen
+# Tonkotsu ramen
+Makes about four bowls, took me most of the afternoon.
+{key|**Simmer the bones for at least 8 hours**} {warn|but keep the lid slightly open or it will boil over}.
+{def|Tare is the concentrated seasoning that goes in the bowl before the broth}.
+{ex|For example shoyu tare mixes soy sauce, mirin and a little kombu stock}.
+{warn|Never leave the stove unattended}.
+- {act|buy pork bones and kombu}
+- {act|soak the noodles for ten minutes}
+Next time try less salt.
+
+=== startup: pricing
+# Pricing call with Marta
+Marta runs ops at a mid-size logistics firm.
+{key|**they will pay up to 40 a seat**}, {key|but only with annual billing}.
+{q|Do we offer a discount for more than 50 seats?}
+{act|Draft the pricing page copy by Monday} and {act|send Marta the revised quote}.
+{def|Seat-based pricing means the customer pays per active user per month}.
+{warn|Avoid promising SSO this quarter}, {key|the roadmap is full until March}.
+She asked about the Slack integration twice.
+{ex|One customer in the pilot has 12 seats and uses only 3}.
+
+=== bio: cell biology
+# Cell notes
+{def|Mitochondria are the organelles that produce most of the cell's ATP}.
+{key|Cells with high energy demand, like muscle cells, contain far more mitochondria}.
+{def|The cell membrane is a phospholipid bilayer that controls what enters and leaves}, {key|and it is selectively permeable}.
+Went over the slides on osmosis very quickly.
+{q|What is the difference between diffusion and facilitated diffusion?}
+{warn|Do not confuse osmosis with diffusion of solutes}, {ex|osmosis is only about water moving across a membrane}.
+- {act|make flashcards for organelles}
+The lab report is due in two weeks.
+
+=== dev: git rebase
+# git rebase vs merge
+{def|Rebase rewrites the commits of a branch on top of another base}.
+{warn|Never rebase commits that are already pushed to a shared branch}.
+{key|merge keeps history exactly as it happened}, rebase makes it linear.
+{ex|e.g. git rebase -i HEAD~3 lets you squash the last three commits}.
+{q|does GitHub squash merge count as a rebase?}
+{act|clean up the feature branch before opening the PR}
+we have been merging everything for two years and it is fine.
+
+=== phil: ethics seminar
+# Week 4: utilitarianism
+Read the Mill excerpt twice, it is dense.
+{def|Utilitarianism holds that the right action is the one that maximises overall wellbeing}.
+{key|**Mill separates higher and lower pleasures**}, which answers the push-pin objection.
+{ex|A doctor who harvests organs from one patient to save five is the standard counterexample}.
+{q|Does rule utilitarianism escape this?}
+{warn|Be careful not to equate utilitarian with selfish}.
+{act|Write 500 words on act versus rule utilitarianism by Friday}.
+Prof mentioned the trolley problem again.
+
+=== house: moving
+# Moving checklist
+- [ ] {act|Cancel the internet at the old flat before the 25th}
+- [ ] {act|Book the van for Saturday morning}
+- [ ] {act|Forward mail}
+{key|Deposit gets returned within 30 days if the flat is clean}.
+{warn|Take photos of every room before handing over the keys}, {warn|the landlord disputed scratches last time}.
+{q|Who has the spare key?}
+The new place has a small balcony and faces east.
+{ex|Things we are not taking: the old sofa, the bookshelf with the broken shelf}.
+
+=== meeting: design review
+# Design review
+Present: Aya, Dev, Priya.
+{key|The onboarding flow drops 30% of users at step three}.
+{act|Aya to prototype a shorter flow this week}, {act|Dev to pull the funnel numbers}.
+{q|Can we merge the address and payment screens?}
+{def|The funnel is the sequence of screens a new user passes before their first note}.
+{warn|Do not ship the new colours without checking contrast}.
+Priya brought coffee, the room was freezing.
+{ex|For example the grey button text fails AA on the cream background}.
+
+=== chem: acids
+# Acids and bases
+{def|An acid is a substance that donates protons in water}, {def|a base accepts them}.
+{key|**pH is a logarithmic scale**, so one unit is a tenfold change}.
+{warn|Always add acid to water, never water to acid}.
+{ex|Lemon juice has a pH around 2 while bleach sits near 12}.
+{q|why is a strong acid not always dangerous at low concentration?}
+- {act|finish the titration write-up}
+Our group got a weird endpoint again.
+
+=== travel: lisbon
+# Lisbon trip
+Flights are booked, the hotel is near Alfama.
+{act|Buy the tram pass on arrival} {key|it covers the metro too}.
+{warn|Watch your wallet on tram 28}.
+{q|Is it worth the day trip to Sintra?}
+{ex|Good cheap lunch: the tasca near the fish market does a plate of the day for 9 euros}.
+- [ ] {act|download offline maps}
+It rained the whole second day last time.
+
+=== study: spaced repetition
+# Learning notes
+{def|Spaced repetition is a technique where you review material at increasing intervals}.
+{key|Reviewing right before you forget is more effective than cramming}.
+{warn|Don't add cards you do not understand}, {key|a card should test one idea}.
+{ex|For instance a cloze card hides one word in a sentence}.
+I tried it for a month, mixed results.
+{q|How many new cards per day is sustainable?}
+{act|set the daily new card limit to 15}
+
+=== finance: budget
+# November budget
+Rent went up again, groceries too.
+{key|**we are 200 over on groceries**}.
+{act|Move 150 from savings to the checking account by the 1st}.
+{warn|Do not pay the credit card minimum only}, {warn|interest compounds monthly}.
+{def|An emergency fund is three to six months of expenses kept in cash}.
+{q|should we switch to a cheaper phone plan?}
+{ex|Last month the subscriptions alone were 62: music, cloud storage, the news site}.
+
+=== dev: sql indexes
+# SQL indexes
+{def|An index is a data structure that speeds up lookups at the cost of slower writes}.
+{key|a composite index only helps if the query uses its leftmost columns}.
+{warn|Too many indexes slow down inserts}, {ex|for example a table with twelve indexes took three times longer to load}.
+{q|do we need an index on created_at?}
+{act|run EXPLAIN on the slow dashboard query}
+Spent the morning reading the query planner docs.
+
+=== misc: reading list
+# Reading
+Finished two chapters on the train.
+{key|The author argues that attention, not time, is the scarce resource}.
+{q|Is that claim testable?}
+{act|Return the library book by the 12th}.
+{def|A commonplace book is a notebook where you collect quotes and ideas}.
+Liked the chapter on boredom, a bit long though.
+
+=== lab: protocol
+# PCR protocol
+{def|PCR amplifies a specific stretch of DNA by cycling temperature}.
+{key|**annealing temperature depends on the primers**}.
+{warn|Keep the polymerase on ice at all times}.
+{ex|e.g. 95C for 30 s, 55C for 30 s, 72C for 1 min, repeated 30 times}.
+{act|Order new primers for the second target}, {act|label the tubes before starting}.
+{q|did the negative control show a band?}
+Gel took forever to run.
