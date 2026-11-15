@@ -93,6 +93,38 @@ class NoteEditor(TableMixin, ComponentMixin, EquationClipboardMixin, LiveEquatio
         self.textChanged.connect(self.content_changed)
         self._resize_drag: Optional[dict] = None   # a picture handle being dragged
         self.selectionChanged.connect(self.viewport().update)   # handles follow the selection
+        self._extra_sources: dict = {}           # name -> [ExtraSelection]; see set_extra_selections_for
+        self._init_classifier_overlay()
+
+    # -- extra selections (one composer, so no source clobbers another) -------
+
+    def set_extra_selections_for(self, name: str, selections) -> None:
+        """Show ``selections`` under ``name`` together with every other source's."""
+        if selections:
+            self._extra_sources[name] = list(selections)
+        else:
+            self._extra_sources.pop(name, None)
+        merged = [sel for key in sorted(self._extra_sources) for sel in self._extra_sources[key]]
+        self.setExtraSelections(merged)
+
+    # -- note classifier highlights (paint only, see ui/classifier_overlay.py) --
+
+    def _init_classifier_overlay(self) -> None:
+        from ui.classifier_overlay import ClassifierOverlay
+        self.classifier_overlay = ClassifierOverlay(self)
+        self.classifier_overlay.selections_changed.connect(
+            lambda sels: self.set_extra_selections_for("classifier", sels))
+
+    def _classifier_tooltip(self, event) -> bool:
+        overlay = getattr(self, "classifier_overlay", None)
+        if overlay is None or not overlay.enabled:
+            return False
+        text = overlay.tooltip_for_block(self.cursorForPosition(event.pos()).block())
+        if not text:
+            return False
+        from PySide6.QtWidgets import QToolTip
+        QToolTip.showText(event.globalPos(), text, self.viewport())
+        return True
 
     # -- persistence helpers --------------------------------------------
 
@@ -1258,6 +1290,8 @@ class NoteEditor(TableMixin, ComponentMixin, EquationClipboardMixin, LiveEquatio
 
     def viewportEvent(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip and self._live_tooltip(event):
+            return True
+        if event.type() == QEvent.Type.ToolTip and self._classifier_tooltip(event):
             return True
         return super().viewportEvent(event)
 

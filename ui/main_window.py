@@ -101,6 +101,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._move_shortcuts = self._create_move_shortcuts()
         self._backdrop_shortcut = self._create_local_shortcut(self.toggle_backdrop_requested.emit)
         self._search_shortcut = self._create_local_shortcut(self.toggle_note_search)
+        self._highlights_shortcut = self._create_local_shortcut(self.editor.classifier_overlay.toggle)
         self.apply_settings(settings)
         self._apply_icons(str(self.appearance.theme.get("text_color", "#f0f0f0")))
         self._restore_position(settings)
@@ -364,6 +365,12 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.editor.set_accent_color(accent)
         self.editor.set_table_line_color(_blend(fg, bg, 0.5))
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
+        self.editor.classifier_overlay.set_colors(bg, fg)
+        self.editor.classifier_overlay.configure(
+            settings.classifier_enabled,
+            [part for part in settings.classifier_labels.split(",") if part],
+            settings.classifier_engine,
+        )
 
         # Publish the look. Every themed window (this one, Settings, the equation editor,
         # the Data window...) follows it, see ui/appearance.py.
@@ -376,6 +383,7 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self._move_shortcuts["right"].setKey(QKeySequence(settings.shortcut_move_right))
         self._backdrop_shortcut.setKey(QKeySequence(settings.shortcut_toggle_backdrop))
         self._search_shortcut.setKey(QKeySequence(settings.shortcut_search_notes))
+        self._highlights_shortcut.setKey(QKeySequence(settings.shortcut_toggle_highlights))
 
     def on_appearance_changed(self, appearance: Appearance) -> None:
         self._resolved_bg = appearance.background

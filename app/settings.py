@@ -40,6 +40,7 @@ class Settings:
     shortcut_search_notes: str = "Ctrl+K"             # open the note list with the search box focused
     shortcut_equation_mode: str = "Ctrl+Shift+L"      # equation editor: Visual <-> LaTeX
     shortcut_equation_symbols: str = "Ctrl+Shift+S"   # equation editor: show / hide the symbol list
+    shortcut_toggle_highlights: str = "Ctrl+Shift+H"  # note classifier highlights on / off
 
     # Window
     window_opacity: float = 0.92      # background alpha of the *Solid* style
@@ -78,6 +79,11 @@ class Settings:
     equation_all_collapsed: bool = False
     latex_paste_mode: str = "auto"          # "auto" convert pasted LaTeX | "ask" (chip) | "never"
     latex_copy_format: str = "dollar"       # how equations are written in copied text: dollar | paren | bare | fenced
+
+    # Note classifier prototype (see classify/): paint-only highlights, never stored
+    classifier_enabled: bool = False
+    classifier_labels: str = "def,key,act,q,ex,warn"   # comma list of labels to show
+    classifier_engine: str = "auto"                     # "auto" | "rules" | "model"
 
     # PDF export (see pdfexport/)
     pdf_paper: str = "a4"  # "a4" | "a5" | "us-letter" | "us-legal"
@@ -121,6 +127,10 @@ class Settings:
             latex_paste_mode=self.latex_paste_mode if self.latex_paste_mode in ("auto", "ask", "never") else "auto",
             latex_copy_format=self.latex_copy_format if self.latex_copy_format in ("dollar", "paren", "bare", "fenced") else "dollar",
             backdrop_tint=min(max(float(self.backdrop_tint), 0.0), 1.0),
+            classifier_enabled=bool(self.classifier_enabled),
+            classifier_labels=_clean_labels(self.classifier_labels),
+            classifier_engine=self.classifier_engine
+            if self.classifier_engine in ("auto", "rules", "model") else "auto",
             appearance_mode=self.appearance_mode
             if self.appearance_mode in valid_modes
             else "system",
@@ -128,6 +138,16 @@ class Settings:
             if self.background_style in valid_styles
             else "solid",
         )
+
+
+def _clean_labels(value) -> str:
+    """Keep only known classifier labels, in canonical order (empty string = show none)."""
+    from classify.types import LABELS
+    try:
+        wanted = {part.strip() for part in str(value).split(",")}
+    except Exception:  # noqa: BLE001
+        wanted = set(LABELS)
+    return ",".join(label for label in LABELS if label in wanted)
 
 
 def _clean_coord(raw: Any) -> Optional[int]:

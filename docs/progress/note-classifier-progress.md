@@ -1,0 +1,58 @@
+# Note classifier prototype: progress log
+
+Companion to `docs/plans/note-classifier-prototype.md`. Branch `feature/note-classifier`, started 15 Nov 2026 from `main` at `87f6bc9`. Nothing is pushed: patches are handed to the owner.
+
+Covers Phase 0, Phase 1 and Phase 2 (rules engine and overlay). Phases 3 (model), 4 (feedback) and 5 (judging) are not started.
+
+## Phase 0: answers to plan section 11 (against `87f6bc9`)
+
+1. **Editor base class / extra selections.** `NoteEditor(TableMixin, ComponentMixin, EquationClipboardMixin, LiveEquationMixin, QTextEdit)` in `ui/editor.py`. `setExtraSelections` was **not used anywhere** in the app (grep of all non-test code), so there was no list to clobber. Added one composer, `NoteEditor.set_extra_selections_for(name, selections)`, so search or equation outlines can join later without overwriting each other.
+2. **Checkboxes, lists, headings.** A checkbox is plain text: `NoteEditor.insert_checkbox` inserts `☐ ` (U+2610); clicking toggles to `☑` (U+2611) (`_maybe_toggle_checkbox`). It is not a list. Bullets are real `QTextList`s. A heading is not a block format: `set_heading` merges a char format of **20 / 16 / 14 pt, bold** for levels 1 to 3 over the block. `ui/classifier_adapter.py` therefore detects a heading as "at least 95 % bold and larger than the default font", level by those absolute sizes.
+3. **Inline objects.** Equations, pictures and diagrams appear as U+FFFC in `QTextBlock.text()` (`NoteEditor._OBJECT_CHAR`). No other placeholder was found. The cleaner (`classify/text.py`) strips U+FFFC and the checkbox glyphs.
+4. **Change signal.** `document().contentsChanged` is used (fires on content and format changes, not on selection changes). `NoteEditor.textChanged` is already wired to `content_changed`/autosave and is left alone. **Not verified:** whether a live equation edit changes the document (the overlay is tolerant either way: results are cached per block content).
+5. **Dependencies.** `numpy` is not in `requirements.txt`; the Phase 1/2 code imports it only in `classify/encoder.py` (the test fake), which nothing in the app imports. `onnxruntime` and `tokenizers` are not present (needed from Phase 3). Packaging of `classify/` in the PyInstaller spec was **not checked**.
+6. **Palette helpers.** `app/palette.py`: `parse_color`, `contrast`, `ensure_contrast`, `luminance`, `derive_palette`. The main window already pushes `bg` and `fg` to the editor from `apply_settings` (that is the theme-change path), so the overlay gets colours the same way (`classifier_overlay.set_colors`).
+7. **Worker pattern.** `ui/data_dialog.py::_Job` (a `QObject`, no parent, kept in module-level `_ACTIVE_JOBS`). Not needed yet: the rules engine runs on the UI thread (see below). The model path in Phase 3 should reuse it.
+8. **Profile folder.** `utils/paths.py` has `_sub(name)` helpers per profile. No `classifier/` folder was added yet (Phase 4).
+9. **Settings pages.** `Settings` dataclass + `clamped()` in `app/settings.py`, rows in `app/settings_schema.py` (`Field(...)`, categories incl. Editor and Shortcuts).
+10. **Headless editor tests.** Yes: `NoteEditor()` can be built under `QT_QPA_PLATFORM=offscreen` with a module-level `QApplication` fixture (pattern of `tests/test_appearance_system.py`).
+
+### Baseline
+
+Full suite on Linux offscreen before any change: it stops at `tests/test_tables.py::test_pdf_of_a_full_width_even_table_is_as_before`, which **fails on untouched `main`** too (a Typst output difference; unrelated to this work). The README's recorded baseline (592 passed) is older than the current tree.
+
+## Phase 1: `classify/` core
+
+Qt-free package. `types.py` (`BlockInfo`, `LabelResult`, labels), `text.py` (cleaning, Latin check), `features.py` (feature set **v2**, 12 features, one implementation), `markup.py` (label-file builder), `rules.py`, `cache.py` (byte-bounded LRU, content keys), `engine.py` (`Classifier` protocol, `RulesEngine`, `CachedClassifier`), `encoder.py` (`Encoder` protocol, `FakeEncoder`).
+
+- **Rules were written fresh.** The benchmark kit (`bench.py`) is not in the repo or the session, so `RULES` could not be ported and the plan's acceptance check ("reproduces the 0.818 seed-set score") **cannot be run**. These rules are precision-first and are a starting point; judge them on real notes (Round 0).
+- Cache keys use text plus format features; position features are dropped for engines that do not use them (rules), so inserting a line above never recomputes the rest.
+
+## Phase 2: overlay on rules
+
+- `ui/classifier_adapter.py`: `QTextBlock` to `BlockInfo`. Checkbox implies list item in both builders (parity).
+- `ui/classifier_overlay.py`: `ClassifierOverlay` produces full-width `ExtraSelection`s only. 800 ms debounce, tint weakened until the note text keeps 4.5:1 contrast, tooltip with the label name, any exception turns highlights off for the session and logs once.
+- Settings: `classifier_enabled` (default **off**), `classifier_labels` (comma list, no UI row yet), `classifier_engine` (`auto`/`rules`/`model`; today every value uses rules). Shortcut `shortcut_toggle_highlights` default `Ctrl+Shift+H` (empty disables). Settings row for the toggle and engine under Editor; shortcut row under Shortcuts.
+
+### Deviations from the plan (all small)
+
+- **Rules run on the UI thread**, not a worker: measured 41 ms for 2,000 blocks (Linux offscreen). The model engine in Phase 3 goes through a worker job.
+- **The toggle shortcut is created in `ui/main_window.py`** next to the existing local shortcuts (backdrop, search) rather than in `QuickNotesApp`, because that is where those live. Settings application also runs through `MainWindow.apply_settings`.
+- The debug-mode score tooltip is not built (Phase 4).
+
+### Tests
+
+`tests/test_classify_core.py` (15) and `tests/test_classifier_overlay.py` (21), all passing. Includes the **parity test** (same notes built by the Qt builder and the markup builder give identical feature vectors), "overlay changes nothing" (HTML, plain text, modified flag, undo stack, document revision, no `content_changed`), composition with another selection, failure handling, tint contrast across five themes, 2,000-block timing, settings clamping and schema rows.
+
+**Mutation checks** (each makes exactly one new test fail, then reverted): drop the contrast loop; make the Qt builder ignore bullets; make the cache key ignore the position flag; replace the composer with a direct `setExtraSelections`; stop catching engine exceptions.
+
+### Not verified
+
+- Windows: nothing was run there (theme contrast by eye, typing feel, Acrylic/Mica backdrops under the tint).
+- Quality of the rules on real notes; no benchmark was run.
+- Typing-time latency with very large notes beyond the 2,000-block timing.
+- That `classify/` is included by the packaged build.
+
+### Next
+
+Owner: Round 0 judging with `classifier_enabled` on, and P0b (re-label a sample). Then Phase 3 needs the benchmark kit and the owner's Windows runs.

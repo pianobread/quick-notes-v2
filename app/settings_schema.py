@@ -65,6 +65,12 @@ def fields() -> List[Field]:
         # ---- Editor
         Field("editor_font", "Font", "font", "Editor"),
         Field("text_size", "Text size", "int", "Editor", minimum=8, maximum=48, suffix=" pt"),
+        Field("classifier_enabled", "Highlight note blocks", "bool", "Editor",
+              "Experimental. Tints blocks that look like a definition, key point, action, question, "
+              "example or warning. Paint only: your notes are never changed.", group="Highlights"),
+        Field("classifier_engine", "Highlight engine", "choice", "Editor",
+              "Automatic uses the model when it is installed, otherwise simple rules.",
+              choices=(("auto", "Automatic"), ("rules", "Rules only")), group="Highlights"),
         # ---- Equations
         Field("equation_font_size", "Default size", "int", "Equations",
               "Equations you have not resized follow this. Resize one with Ctrl+= / Ctrl+- or right-click.",
@@ -103,6 +109,9 @@ def fields() -> List[Field]:
               "Only while Quick Notes is focused. Each style keeps its own opacity.", group="Window and notes"),
         Field("shortcut_search_notes", "Search notes", "shortcut", "Shortcuts",
               "Opens the note list and puts the cursor in its search box.", group="Window and notes"),
+        Field("shortcut_toggle_highlights", "Toggle highlights", "shortcut", "Shortcuts",
+              "Only while Quick Notes is focused. Turns the experimental block highlights on or off.",
+              group="Window and notes"),
         Field("shortcut_equation_mode", "Visual / LaTeX", "shortcut", "Shortcuts",
               "Switches the equation editor between the visual editor and LaTeX text.",
               group="Equation editor"),
