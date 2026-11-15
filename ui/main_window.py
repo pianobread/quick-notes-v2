@@ -249,6 +249,10 @@ class MainWindow(ThemedWindowMixin, QWidget):
     def refresh_note_list(self, notes: List[Note], selected_id: Optional[int] = None) -> None:
         self.note_list.set_notes(notes, selected_id)
 
+    def note_list_query(self) -> str:
+        """The search text currently filtering the note list ('' when showing everything)."""
+        return self.note_list.search_text().strip()
+
     def update_note_in_list(self, summary, selected_id: Optional[int] = None) -> None:
         """Update (or add) one row after a save, without rebuilding the list."""
         self.note_list.update_note(summary, selected_id)

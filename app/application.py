@@ -806,7 +806,12 @@ class QuickNotesApp:
         self.window.refresh_note_list(notes, current.id if current else None)
 
     def _refresh_note_list(self) -> None:
-        notes = self.note_manager.get_note_summaries()
+        # Keep an active search filter: opening a note must not reset the list to everything.
+        query = self.window.note_list_query()
+        if query:
+            notes = self.note_manager.search_note_summaries(query)
+        else:
+            notes = self.note_manager.get_note_summaries()
         current = self.note_manager.current_note
         self.window.refresh_note_list(notes, current.id if current else None)
 
