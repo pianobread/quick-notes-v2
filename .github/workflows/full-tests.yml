@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   tests:
@@ -33,3 +34,38 @@ jobs:
 
       - name: Run complete test suite
         run: python -m pytest -q -ra
+
+  cleanup-artifacts:
+    name: Keep only the 5 newest Actions artifacts
+    runs-on: ubuntu-latest
+    needs: tests
+    if: always()
+    steps:
+      - name: Delete older Actions artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Finding repository Actions artifacts..."
+          artifact_ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | [.id, .created_at] | @tsv' \
+            | sort -t $'\t' -k2,2r \
+            | tail -n +6 \
+            | cut -f1)
+
+          if [[ -z "$artifact_ids" ]]; then
+            echo "There are 5 or fewer artifacts. Nothing to delete."
+            exit 0
+          fi
+
+          deleted=0
+          while IFS= read -r artifact_id; do
+            [[ -z "$artifact_id" ]] && continue
+            echo "Deleting artifact $artifact_id"
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$artifact_id"
+            deleted=$((deleted + 1))
+          done <<< "$artifact_ids"
+
+          echo "Deleted $deleted old artifact(s). The 5 newest are retained."
