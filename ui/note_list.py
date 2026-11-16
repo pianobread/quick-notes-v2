@@ -35,8 +35,20 @@ _MODIFIED_ROLE = 1001
 USE_12_HOUR_CLOCK = True
 
 
+def _local_datetime(when: datetime) -> datetime:
+    """Convert an aware timestamp to the system's local timezone for display.
+
+    Naive datetimes are already treated as local wall time, matching Python's
+    datetime.astimezone() convention without changing legacy values.
+    """
+    if when.tzinfo is not None and when.utcoffset() is not None:
+        return when.astimezone()
+    return when
+
+
 def clock_text(when: datetime) -> str:
     """The time of day of ``when`` in the style chosen by ``USE_12_HOUR_CLOCK``."""
+    when = _local_datetime(when)
     if not USE_12_HOUR_CLOCK:
         return when.strftime("%H:%M")
     hour = when.hour % 12 or 12
@@ -47,7 +59,8 @@ def friendly_date(when: Optional[datetime], now: Optional[datetime] = None) -> s
     """A short, human date for a note row: ``14:05`` (or ``2:05 PM``), ``Yesterday``, ``Mon``, ``12 Oct``, ``12 Oct 2024``."""
     if when is None:
         return ""
-    now = now or datetime.now()
+    when = _local_datetime(when)
+    now = _local_datetime(now or datetime.now())
     days = (now.date() - when.date()).days
     if days <= 0:
         return clock_text(when)
@@ -113,6 +126,7 @@ class _NoteListWidget(QListWidget):
             item = self.itemAt(event.pos())
             modified = item.data(_MODIFIED_ROLE) if item is not None else None
             if modified is not None:
+                modified = _local_datetime(modified)
                 QToolTip.showText(event.globalPos(), f"{modified:%Y-%m-%d} {clock_text(modified)}", self)
             else:
                 QToolTip.hideText()
