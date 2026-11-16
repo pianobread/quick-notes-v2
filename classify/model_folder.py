@@ -14,7 +14,6 @@ import os
 from typing import Optional, Tuple
 
 from classify.features import FEATURES_VERSION
-from classify.span_head import SPAN_FEATURES_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +32,8 @@ def load_span_engine(folder: str) -> Tuple[Optional[object], str]:
     if not os.path.isfile(manifest_path):
         return None, "no model folder"
     try:
+        from classify.span_head import SPAN_FEATURES_VERSION     # numpy: only when a model is loaded
+
         with open(manifest_path, encoding="utf-8") as handle:
             manifest = json.load(handle)
         if int(manifest.get("features_version", -1)) != FEATURES_VERSION:

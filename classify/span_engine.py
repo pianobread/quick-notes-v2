@@ -121,6 +121,22 @@ class SpanEngine:
                 spans.extend(s for s in rules if s.label == label)
         return _result(merge_spans(block.text, spans), "model", scores)
 
+    def span_label_scores(self, block: BlockInfo, start: int, end: int) -> Dict[str, float]:
+        """The head's strongest word probability per label inside ``block.text[start:end]``.
+        Empty when the block has not been encoded or the model is off. Used by the training
+        review to show a second guess for one stretch rather than for the whole block."""
+        from classify.span_head import word_features
+
+        enc = None if self.degraded else self._enc_cache.get(text_key(block.text))
+        if enc is None or not enc.words:
+            return {}
+        probs = self.head.proba(word_features(block, enc, segment(block.text), self.config.use_context))
+        inside = [w for w, (a, b) in enumerate(enc.words) if a < end and b > start]
+        if not inside:
+            return {}
+        return {label: float(probs[inside, col].max()) for col, label in enumerate(self.head.labels)
+                if self.config.modes.get(label, "both") != "off"}
+
     def classify(self, blocks: Sequence[BlockInfo]) -> "list[LabelResult]":
         usable = [b for b in blocks if b.text and is_mostly_latin(b.text)]
         if not self.degraded:

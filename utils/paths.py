@@ -98,6 +98,12 @@ def get_backups_dir() -> Path:
     return _sub("backups")
 
 
+def get_classifier_dir() -> Path:
+    """Highlight-model training: the review file (it holds note text), trained models and
+    which one is active. See classify/training/."""
+    return _sub("classifier")
+
+
 def get_assets_dir() -> Path:
     """Root of the content-addressed asset store (see storage/asset_store.py)."""
     return _sub("assets")

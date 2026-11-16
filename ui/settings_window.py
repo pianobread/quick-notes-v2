@@ -134,6 +134,7 @@ class SettingsWindow(ThemedDialog):
     #: ``{setting key: new value}`` of what changed, after a short pause.
     settings_changed = Signal(dict)
     data_requested = Signal()
+    training_requested = Signal()
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent, title="Settings")
@@ -240,6 +241,8 @@ class SettingsWindow(ThemedDialog):
             form.addRow(row.label, row.control)
             self._rows.append(row)
             self._rows_by_key[field.key] = row
+        if category == "Editor":
+            outer.addWidget(self._build_training_section())
         if category == "Appearance":
             note = QLabel("The window's size and position are remembered automatically.")
             note.setWordWrap(True)
@@ -532,6 +535,26 @@ class SettingsWindow(ThemedDialog):
         lay.addWidget(text)
         button = QPushButton("Open Data, Trash && Backups...")
         button.clicked.connect(self.data_requested)
+        lay.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        return box
+
+    def _build_training_section(self) -> QWidget:
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 8, 0, 0)
+        heading = QLabel("Teach the highlights")
+        heading.setObjectName("settingsGroup")
+        f = heading.font()
+        f.setBold(True)
+        heading.setFont(f)
+        lay.addWidget(heading)
+        text = QLabel("Pick some of your notes, let a stronger model suggest highlights, correct them with "
+                      "the keyboard, and train the small highlight model on your corrections. A new model "
+                      "is only used if it does better than the one you have.")
+        text.setWordWrap(True)
+        lay.addWidget(text)
+        button = QPushButton("Train highlights...")
+        button.clicked.connect(self.training_requested)
         lay.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         return box
 

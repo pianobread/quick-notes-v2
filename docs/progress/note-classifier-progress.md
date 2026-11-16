@@ -72,3 +72,25 @@ Design, results and decisions: `docs/plans/note-classifier-span-model.md`. Commi
 - **Not run:** the full suite (stopped by the owner; CI runs it), anything on Windows.
 - **Deviation:** encoding runs on the UI thread in 48-block slices rather than a worker job (see the design doc, section 6).
 - **Test premises I got wrong while writing:** a trailing full stop is excluded from spans; two spans separated by a space merge; "Return ..." is not a rule verb. None was a code bug.
+
+## Phase 3b: train the highlight model from your own notes (17 Nov 2026)
+
+Settings, Editor, "Train highlights..." opens `ui/training_dialog.py`. Flow: choose notes and a teacher, review its suggestions with the keyboard, train, compare, install only if better.
+
+- **Added (Qt-free, `classify/training/`):** `proposals.py` (a proposal = one stretch of one block with its label and second guess; id from note, text and range; review order that alternates labels and puts unsure ones first), `teachers.py` (any span engine, or a language model behind an OpenAI-style endpoint), `dataset.py` (append-only `review.jsonl`, examples, held-out split), `session.py` (the keys, undo), `fitting.py`, `evaluation.py`, `pipeline.py`, `registry.py`. `classify/span_fit.py` is `fit_mil` moved out of `dev_tools` and given a `mask`; the dev scripts re-export it.
+- **Other changes:** `SpanEngine.span_label_scores` (second guess for one stretch); `model_folder` and the registry no longer import numpy at module load; the overlay gets `reload_model`; `main_window` resolves the model through `registry.resolve_model_dir` (environment override, then the installed model, then the bundled one); `utils.paths.get_classifier_dir`.
+- **Files, all under `<profile>/classifier/`:** `review.jsonl` (your decisions with note text and neighbouring blocks: private), `models/<id>/` (one complete model folder per candidate), `active.json` (pointer plus previous, for rollback), `training_prefs.json` (teacher choices, never the key).
+- **Decisions.** Only labels the user judged are learned from (mask): a label never shown for a block is unknown, not "no". One note in five (stable hash of the note's uuid) is never trained on and decides the comparison. Thresholds come from out-of-fold predictions on the training notes, so they are not tuned on the test notes. A label with fewer than 5 accepted stays with the rules. The new model is installable only if, on held-out notes, average precision over the labels with at least 5 accepted and 5 turned-down examples is better by 0.02 and no label drops by more than 0.05. With too little held-out data it never installs. The dialog has no "install anyway". The LLM teacher refuses a non-local address unless the user ticks the box, never follows redirects, and the prompt treats the notes as data.
+- **Tests:** `test_training_core.py` (45), `test_training_fit.py` (29), `test_training_dialog.py` (15). Classifier suites 182 pass; the full suite 1893 passed, 357 skipped. Mutation checks, each failing a test: install without the margin; ignore a label that got worse; train on test notes; unjudged labels as negatives (first survived, test added); remote LLM allowed silently; dialog installing a worse model; undo not written; decided snippets asked again; install without the integrity check; mask ignored.
+- **Failing before my change too:** `tests/test_tables.py::test_pdf_of_a_full_width_even_table_is_as_before` (Typst output), unrelated.
+
+### Not verified
+
+- Anything on Windows, and any real encoder: tests use the fake encoder and a fake HTTP transport. No real language model server was contacted.
+- That the dialog feels right with hundreds of notes (note blocks are built on the UI thread, 8 notes per tick).
+- Whether a large-encoder model folder (for example an embedding model) can be exported with the current `dev_tools/classifier` scripts; the dialog loads any folder `load_span_engine` accepts.
+- That a trained model beats the bundled one on real notes: that depends on the owner's reviews.
+
+### Next
+
+Owner: review 100 to 200 snippets across several notes, train, read the comparison table. Then decide the margins (0.02 and 0.05) from a real run.

@@ -61,6 +61,7 @@ from utils.paths import (
     get_google_token_path,
     get_offsite_config_path,
     get_app_data_dir,
+    get_classifier_dir,
     get_database_path,
     get_profile,
     get_recovered_dir,
@@ -181,6 +182,7 @@ class QuickNotesApp:
 
         self._shortcut_manager = None  # created once the window has a native handle
         self._settings_window = None
+        self._training_dialog = None
 
         self._connect_signals()
         self._open_most_recent_or_new()
@@ -848,6 +850,7 @@ class QuickNotesApp:
         dialog = SettingsWindow(self.settings, self.window)
         dialog.settings_changed.connect(self.apply_setting_changes)
         dialog.data_requested.connect(self.open_data_dialog)
+        dialog.training_requested.connect(self.open_training_dialog)
         dialog.finished.connect(lambda _r, d=dialog: self._settings_window_closed(d))
         self._settings_window = dialog
         self.windows.register(dialog)
@@ -983,6 +986,36 @@ class QuickNotesApp:
         dialog.note_reloaded.connect(self._reload_current_note)
         dialog.quit_requested.connect(self.quit)
         run_modal(dialog)
+
+    def open_training_dialog(self) -> None:
+        """Review a stronger model's highlights and train the small one (ui/training_dialog.py)."""
+        from ui.training_dialog import TrainingDialog
+        existing = self._training_dialog
+        if existing is not None:
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
+        self.window.flush_pending_edits()
+        dialog = TrainingDialog(self.repository, self.window)
+        dialog.model_changed.connect(self._reload_highlight_model)
+        dialog.finished.connect(lambda _r, d=dialog: self._training_dialog_closed(d))
+        self._training_dialog = dialog
+        self.windows.register(dialog)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _training_dialog_closed(self, dialog) -> None:
+        if self._training_dialog is dialog:
+            self._training_dialog = None
+        dialog.deleteLater()
+
+    def _reload_highlight_model(self) -> None:
+        from classify.training.registry import resolve_model_dir
+        from utils.resources import find
+        folder = resolve_model_dir(str(find("models", "note-classifier")), str(get_classifier_dir()))
+        self.window.editor.classifier_overlay.reload_model(folder)
 
     def _reload_current_note(self) -> None:
         current = self.note_manager.current_note

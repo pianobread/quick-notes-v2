@@ -96,6 +96,15 @@ class ClassifierOverlay(QObject):
             self._classifier = None     # engine choice may have changed: rebuild lazily
             self.refresh()
 
+    def reload_model(self, model_dir: Optional[str]) -> None:
+        """Use another model folder (a newly installed or rolled-back model) from now on."""
+        if model_dir == self.model_dir:
+            return
+        self.model_dir = model_dir
+        self._classifier = None
+        if self._enabled:
+            self.refresh()
+
     def set_colors(self, background: str, text: str) -> None:
         bg, fg = parse_color(background), parse_color(text)
         if (bg, fg) != (self._background, self._text):

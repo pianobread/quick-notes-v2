@@ -367,11 +367,11 @@ class MainWindow(ThemedWindowMixin, QWidget):
         self.editor.set_latex_clipboard_prefs(settings.latex_paste_mode, settings.latex_copy_format)
         self.editor.classifier_overlay.set_colors(bg, fg)
         if self.editor.classifier_overlay.model_dir is None:
-            import os
-            from classify.model_folder import ENV_DIR
+            from classify.training.registry import resolve_model_dir
+            from utils.paths import get_classifier_dir
             from utils.resources import find
-            self.editor.classifier_overlay.model_dir = (
-                os.environ.get(ENV_DIR) or str(find("models", "note-classifier")))
+            self.editor.classifier_overlay.model_dir = resolve_model_dir(
+                str(find("models", "note-classifier")), str(get_classifier_dir()))
         self.editor.classifier_overlay.configure(
             settings.classifier_enabled,
             [part for part in settings.classifier_labels.split(",") if part],
