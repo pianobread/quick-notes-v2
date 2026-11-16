@@ -493,3 +493,24 @@ def test_answers_are_counted_by_kind(tmp_path):
 def test_an_empty_queue_is_already_finished(tmp_path):
     s = ReviewSession([], ds.ReviewStore(str(tmp_path / "r.jsonl")))
     assert s.finished and s.current is None and s.total == 0
+
+
+# ------------------------------------------------------------------ a build without numpy
+
+def test_missing_packages_are_named_and_explained(monkeypatch):
+    import importlib.util as util
+    from classify.training import environment as env
+    real = util.find_spec
+    monkeypatch.setattr(util, "find_spec", lambda name, *a: None if name in ("numpy", "tokenizers") else real(name, *a))
+    assert env.missing_packages() == ["numpy", "tokenizers"]
+    text = env.explain(["numpy", "tokenizers"])
+    assert "numpy, tokenizers" in text and "pip install numpy tokenizers" in text
+    monkeypatch.setattr(util, "find_spec", lambda name, *a: object())
+    assert env.missing_packages() == []
+
+
+def test_the_pointer_and_environment_modules_import_without_numpy():
+    import subprocess, sys
+    code = ("import sys; sys.modules['numpy'] = None\n"
+            "import classify.training.registry, classify.training.environment, classify.model_folder\n")
+    assert subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(__file__))).returncode == 0

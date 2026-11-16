@@ -989,6 +989,11 @@ class QuickNotesApp:
 
     def open_training_dialog(self) -> None:
         """Review a stronger model's highlights and train the small one (ui/training_dialog.py)."""
+        from classify.training.environment import explain, missing_packages
+        missing = missing_packages()
+        if missing:
+            message_box.information(self.window, "Train highlights", explain(missing))
+            return
         from ui.training_dialog import TrainingDialog
         existing = self._training_dialog
         if existing is not None:

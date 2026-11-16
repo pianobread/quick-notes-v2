@@ -42,8 +42,11 @@ def choose_base_dir(classifier_dir: str, bundled: str) -> Optional[str]:
 
 
 def default_encoder(folder: str):
-    from classify.token_encoder import load_onnx_encoder
-    return load_onnx_encoder(folder, threads=2)
+    try:
+        from classify.token_encoder import load_onnx_encoder
+        return load_onnx_encoder(folder, threads=2)
+    except ImportError as exc:
+        raise FitError(f"the encoder needs a package this build does not include ({exc.name})") from exc
 
 
 def default_active_engine(folder: Optional[str]):
