@@ -46,7 +46,8 @@ FORMAT = 1
 MARKER_PREFIX = "<!-- quicknotes-release: "
 MARKER_RE = re.compile(r"^<!-- quicknotes-release: (\{.*\}) -->$")
 
-GROUPS = {"editors": {"title": "Chemistry and diagram editors", "default": True}}
+GROUPS = {"editors": {"title": "Chemistry and diagram editors", "default": True},
+          "training": {"title": "Highlight training", "default": False}}
 
 # -- units: what CI builds -------------------------------------------------------------------------------
 
@@ -62,6 +63,8 @@ UNITS: Dict[str, Dict[str, Any]] = {
     "web": {"paths": ["webui"], "toolchain": "node-20 vite"},
     "host": {"paths": ["native/webhost"], "toolchain": "dotnet-8.0 win-x64 self-contained"},
     "app": {"paths": APP_SOURCES, "toolchain": "python-3.12.10 windows-x64 pyinstaller"},
+    "ml": {"paths": ["packaging/ml-requirements.txt"],
+           "toolchain": "python-3.12.10 windows-x64 pip-target"},
     "setup": {"paths": ["setup"], "toolchain": "dotnet-8.0 win-x64 self-contained"},
     # Tests only: nothing is built, but a passing run is recorded so the same inputs are not tested twice.
     "pytests": {"paths": APP_SOURCES + ["tests", "dev_tools", "setup/tests/Setup.Tests/Fixtures"],
@@ -70,7 +73,7 @@ UNITS: Dict[str, Dict[str, Any]] = {
 
 #: CI artifact folders (under ``--built``) each unit uploads. A unit with none of them present was not built this time.
 ARTIFACTS = {"ratex": ["ratex-dll"], "web": ["webui-dist"], "host": ["webhost"], "app": ["app"],
-             "setup": ["updater", "installer"]}
+             "ml": ["ml-site"], "setup": ["updater", "installer"]}
 
 # -- packs: what users download ---------------------------------------------------------------------------
 #
@@ -96,6 +99,9 @@ PACKS: List[Dict[str, Any]] = [
      "mode": "files", "required": False, "group": "editors", "must_contain": None, "hash": "content", "deps": []},
     {"id": "web", "title": "Chemistry and diagram editors", "unit": "web", "installTo": "resources/web", "mode": "folder",
      "required": False, "group": "editors", "must_contain": "index.html", "hash": "source", "deps": []},
+    {"id": "ml", "title": "Highlight training libraries (numpy, onnxruntime, tokenizers)", "unit": "ml",
+     "installTo": "resources/ml", "mode": "folder", "required": False, "group": "training",
+     "must_contain": "ml.json", "hash": "content", "deps": []},
     {"id": "updater", "title": "Quick Notes updater", "unit": "setup", "installTo": "updater", "mode": "files",
      "required": True, "group": None, "must_contain": "QuickNotesUpdater.exe", "hash": "source", "deps": []},
 ]
@@ -144,6 +150,22 @@ def write_json(path: Path, data: Any) -> None:
     with open(path, "w", encoding="utf-8", newline="\n") as out:
         json.dump(data, out, indent=2, ensure_ascii=False)
         out.write("\n")
+
+
+def ml_marker(folder: Path, python: str, platform: str = "win32") -> Dict[str, Any]:
+    """Write ``ml.json`` into a ``pip install --target`` folder: which Python it was built for (see utils/optional_python.py)
+    and the versions inside, read from the ``*.dist-info`` folders pip left."""
+    versions: Dict[str, str] = {}
+    for info in sorted(folder.glob("*.dist-info")):
+        name, _, rest = info.name[:-len(".dist-info")].rpartition("-")
+        if name:
+            versions[name.lower().replace("_", "-")] = rest
+    for need in ("numpy", "onnxruntime", "tokenizers"):
+        if need not in versions:
+            raise ReleaseError(f"'{need}' is not in {folder}: the ml pack would be unusable")
+    data = {"python": python, "platform": platform, "packages": versions}
+    write_json(folder / "ml.json", data)
+    return data
 
 
 def stamp_bytes(number: int, branch: str, commit: str) -> bytes:
@@ -292,6 +314,8 @@ def collect(unit: str, built: Path) -> Dict[str, List[Entry]]:
         return split(list_entries(d["webhost"]), host_pack_of)
     if unit == "app":
         return split(list_entries(d["app"]), app_pack_of)
+    if unit == "ml":
+        return {"ml": list_entries(d["ml-site"])}
     if unit == "setup":
         return {"updater": list_entries(d["updater"])}
     raise ReleaseError(f"unknown unit '{unit}'")
@@ -586,6 +610,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("stamp")
     p.add_argument("--number", type=int, required=True); p.add_argument("--branch", required=True)
     p.add_argument("--commit", required=True); p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("ml-marker")
+    p.add_argument("--dir", type=Path, required=True); p.add_argument("--python", required=True)
     p = sub.add_parser("candidates")
     p.add_argument("--branch", required=True); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("plan")
@@ -607,6 +633,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(slug(a.branch))
         elif a.cmd == "stamp":
             stamp(a.number, a.branch, a.commit, a.out)
+        elif a.cmd == "ml-marker":
+            ml_marker(a.dir, a.python)
         elif a.cmd == "candidates":
             for tag in candidates(parse_pages(sys.stdin.read()), a.branch, a.limit):
                 print(tag)

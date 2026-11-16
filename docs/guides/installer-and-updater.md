@@ -29,7 +29,7 @@ run number):
 
 | Asset | |
 |---|---|
-| `<pack>-<N>.zip` | one per pack: `app` (exe + Python code, a few MB), `stamp` (build number), `runtime`, `qt`, `typst`, `equations`, `host`, `host-runtime`, `web`, `updater`. Packs a build did not change are the same files as in the earlier release |
+| `<pack>-<N>.zip` | one per pack: `app` (exe + Python code, a few MB), `stamp` (build number), `runtime`, `qt`, `typst`, `equations`, `host`, `host-runtime`, `web`, `ml`, `updater`. Packs a build did not change are the same files as in the earlier release |
 | `manifest.json` (+ `.sig`) | sizes, SHA-256, install folders, requirements; per-pack `inputsHash` so the updater skips unchanged packs (library packs: hash of their content), and a `units` map the CI plan uses to skip rebuilding |
 | `QuickNotesSetup.exe`, `installer.config.json` | the installer |
 | `release-notes.md` body | first line is a machine marker (`<!-- quicknotes-release: {...} -->`); only releases with it are managed |
@@ -59,7 +59,7 @@ plan's baseline `resources\` layout so they compose.
 
 ## Pack groups and migration
 
-Packs with the same `group` (`editors`: `host`, `host-runtime`, `web`) are installed and updated together: if the user has
+The `ml` pack (group `training`, off by default, installs to `resources\ml\`) holds numpy, onnxruntime and tokenizers for the highlight model and its training screen; the app adds that folder to `sys.path` (`utils/optional_python.py`) and works without it. Packs with the same `group` (`editors`: `host`, `host-runtime`, `web`) are installed and updated together: if the user has
 one, a newly added member of the group comes along. An install made with the old single `core` pack migrates on its next
 update: the new packs re-supply most of `core`'s files, so only the files nothing else owns are removed (undone with the
 rest if the swap fails). Adding optional fields (like `units`) to the manifest is safe for installed updaters; renaming

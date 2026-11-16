@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-from utils import build_info, resources
+from utils import build_info, optional_python, resources
 from utils.paths import get_profile
 
 
@@ -33,6 +33,7 @@ def collect() -> Dict[str, Any]:
             "webhost_exe": Path(default_command()[0]).is_file(),
             "web_index": resources.find("web", "index.html").is_file(),
         },
+        "ml_pack": optional_python.describe(),
         "activation_pipe": activation_name(get_profile()),
     }
 

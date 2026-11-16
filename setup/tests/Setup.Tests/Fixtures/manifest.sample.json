@@ -10,6 +10,10 @@
     "editors": {
       "title": "Chemistry and diagram editors",
       "default": true
+    },
+    "training": {
+      "title": "Highlight training",
+      "default": false
     }
   },
   "packs": [
@@ -20,7 +24,7 @@
       "size": 275,
       "sha256": "ef61b8b92e5cf5b7d1c49e5cf15d6088f28e37c5e27a091b1b0a9d9eec56cdb7",
       "installedSize": 7,
-      "inputsHash": "5a5f445d9e417a0048f242d42582380faf8d4195a571ec4ad9276716657767b7",
+      "inputsHash": "eba1e1a1b51ba86d91cfcedaded2d31d0c7cebd5a17ad467759eafea68f6eb00",
       "installTo": "app",
       "mode": "files",
       "required": true
@@ -125,6 +129,19 @@
       "group": "editors"
     },
     {
+      "id": "ml",
+      "title": "Highlight training libraries (numpy, onnxruntime, tokenizers)",
+      "file": "ml-42.zip",
+      "size": 230,
+      "sha256": "2c0ba9bebe11ebf202e4939670aca8cf9b0340c2f1d926cab038c4bd98ec9e14",
+      "installedSize": 4,
+      "inputsHash": "7c4f7422fea3895e075a14c897a8a2d2ad8506c599f13d0f59db89d735f03726",
+      "installTo": "resources/ml",
+      "mode": "folder",
+      "required": false,
+      "group": "training"
+    },
+    {
       "id": "updater",
       "title": "Quick Notes updater",
       "file": "updater-42.zip",
@@ -155,8 +172,9 @@
     "ratex": "b8bc4d4d128f0a70b760c18717a782bd5834534120f7d45a2095127a7efb0d52",
     "web": "3f13bfab92bb2234ecbe1cb617c47f19997becfd87b41ff787103cf99353a8b2",
     "host": "2a9ccceb4f42571db23796303d1f3bf4c7e7dde63be273b8cae50a5f21cf28ce",
-    "app": "9e3a249a1d27775e6d4d06c5404ed7d71d3b0c3383a357ee089fbf0e250e55a1",
+    "app": "72e4e84457573b32ea2a7a1649747289776d6529cace24f9b416f0138e9377b0",
+    "ml": "e0c397dd9d30d0515325b8c27653f2fe9ba7c083e9222357ede2c956e71e7bcb",
     "setup": "ec915441b07e7b1af423975784505ecb6c1cb44eecadb8ac56ac26677ae2288c",
-    "pytests": "bd84bc07279e462dbc6929bc163ae3b9d070c378d73ecbb26f923b1a8bf13b7c"
+    "pytests": "fd9b0e10602737eaf359504ec2fa9e07df99f392f7bac7283719bdc013d9b42a"
   }
 }

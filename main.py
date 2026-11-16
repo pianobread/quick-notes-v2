@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from app.application import QuickNotesApp
 from app.startup import StartupAborted
 from storage.database import StorageError
-from utils import build_info
+from utils import build_info, optional_python
 from utils.activation import ActivationServer, ask_running_instance
 from utils.diagnostics import log_startup_info
 from utils.instance_guard import InstanceGuard, InstanceGuardError
@@ -46,6 +46,7 @@ def main() -> int:
         return run_cli(sys.argv)
     configure_logging()
     install_exception_hook()
+    optional_python.activate()      # the optional ML libraries (resources/ml), when installed
     # Record exactly which files this process will use, before touching them.
     log_startup_info(logger)
 

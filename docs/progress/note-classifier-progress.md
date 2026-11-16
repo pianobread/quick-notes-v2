@@ -94,3 +94,14 @@ Settings, Editor, "Train highlights..." opens `ui/training_dialog.py`. Flow: cho
 ### Next
 
 Owner: review 100 to 200 snippets across several notes, train, read the comparison table. Then decide the margins (0.02 and 0.05) from a real run.
+
+## Phase 3c: the ML libraries as an optional pack (17 Nov 2026)
+
+The installed app crashed opening the training screen because numpy, onnxruntime and tokenizers are not in the freeze. They are now an optional download, the same way the chemistry editor is.
+
+- **Pack `ml`** (group `training`, not required, off by default, `installTo resources/ml`, mode `folder`). A new CI unit `ml` runs `pip install --no-deps --only-binary=:all: --target ml-site -r packaging/ml-requirements.txt` on Python 3.12.10 / Windows (the frozen app's interpreter), writes `ml.json` (`make_release.py ml-marker`: Python tag, platform, versions), imports the three from the folder in isolated mode as a smoke test, and uploads `ml-site`. Pins are in `packaging/ml-requirements.txt`; `pip download --platform win_amd64 --python-version 3.12` resolved them (numpy 2.5.5, onnxruntime 1.32.0, tokenizers 0.23.3, plus flatbuffers, protobuf, packaging). The unit's key is that file only, so the pack is rebuilt only when it changes.
+- **App side** (`utils/optional_python.py`, no Qt): `activate()` appends `resources/ml` (or `QUICKNOTES_ML_DIR`) to the END of `sys.path`, only when `ml.json` names this Python and platform; a pack built for another Python is ignored. Called at startup in `main.py` (so the span model works) and by `classify/training/environment.missing_packages()`. `--diagnose` reports `ml_pack`. `QuickNotes.spec` excludes the three so the freeze never contains them.
+- **Without the pack** nothing changes: highlights use the rules, and Train highlights says to tick "Highlight training" in the updater.
+- **Tests:** `tests/test_optional_python.py` (11), `test_make_release.py` updated (58 pass), the sample manifest regenerated, and `setup/tests/.../UnitTests.cs` expects the new pack.
+- **Not verified:** CI run of the new job; the `ml` pack installing through the C# installer/updater (no dotnet here; the engine treats `installTo` and `folder` mode generically); numpy/onnxruntime actually importing from `resources/ml` inside the frozen Windows exe (the CI smoke test covers the plain interpreter, not the frozen one; `--diagnose` shows what the exe found); the C# test edit was not compiled.
+- **Next:** after the next CI build, install with "Highlight training" ticked, run `QuickNotes.exe --diagnose out.json`, check `ml_pack`, then open Train highlights.

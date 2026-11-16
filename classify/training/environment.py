@@ -8,11 +8,14 @@ from __future__ import annotations
 import importlib.util
 from typing import List
 
+from utils import optional_python
+
 #: pip name -> module name
 REQUIRED = (("numpy", "numpy"), ("onnxruntime", "onnxruntime"), ("tokenizers", "tokenizers"))
 
 
 def missing_packages() -> List[str]:
+    optional_python.activate()      # the optional "Highlight training" component, when it is installed
     out = []
     for pip_name, module in REQUIRED:
         try:
@@ -26,6 +29,6 @@ def missing_packages() -> List[str]:
 
 def explain(missing: List[str]) -> str:
     names = ", ".join(missing)
-    return (f"Training needs {names}, which this copy of Quick Notes does not include. "
-            f"Running from source: pip install {' '.join(missing)}. "
-            "The installed app needs them added to its build before this screen can open.")
+    return (f"Training needs {names}, which are part of the optional \"Highlight training\" component and are not "
+            "installed. Open the Quick Notes updater and tick Highlight training, then try again. "
+            f"Running from source: pip install {' '.join(missing)}.")

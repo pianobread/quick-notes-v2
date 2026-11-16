@@ -60,6 +60,7 @@ jobs:
       build_web: ${{ steps.plan.outputs.build_web }}
       build_host: ${{ steps.plan.outputs.build_host }}
       build_app: ${{ steps.plan.outputs.build_app }}
+      build_ml: ${{ steps.plan.outputs.build_ml }}
       build_setup: ${{ steps.plan.outputs.build_setup }}
       build_pytests: ${{ steps.plan.outputs.build_pytests }}
       publish: ${{ steps.plan.outputs.publish }}
@@ -190,7 +191,7 @@ jobs:
       - name: Run the tests
         run: >
           python -m pytest -q
-          tests/test_resources.py tests/test_build_info.py tests/test_activation.py
+          tests/test_resources.py tests/test_optional_python.py tests/test_build_info.py tests/test_activation.py
           tests/test_diagnose.py tests/test_make_release.py tests/test_fetch_prebuilt.py
 
   app:
@@ -224,6 +225,35 @@ jobs:
         with:
           name: app
           path: dist/QuickNotes
+          if-no-files-found: error
+
+  ml:
+    name: Highlight training libraries (optional pack)
+    needs: plan
+    if: needs.plan.outputs.build_ml == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The same interpreter the frozen app runs on: the compiled libraries only load into that ABI.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      # A plain folder of packages. --no-deps because packaging/ml-requirements.txt lists everything needed.
+      - name: Install into a folder
+        shell: bash
+        run: |
+          pip install --no-deps --only-binary=:all: --target ml-site -r packaging/ml-requirements.txt
+          python dev_tools/make_release.py ml-marker --dir ml-site --python cp312
+          cat ml-site/ml.json
+      # Import them the way the app will: from the folder only, in isolated mode.
+      - name: Smoke test
+        shell: bash
+        run: |
+          python -I -c "import sys; sys.path.append('ml-site'); import numpy, onnxruntime, tokenizers; print(numpy.__version__, onnxruntime.__version__, tokenizers.__version__); print(numpy.arange(3).sum())"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ml-site
+          path: ml-site
           if-no-files-found: error
 
   setup:
@@ -265,7 +295,7 @@ jobs:
 
   release:
     name: Publish build release
-    needs: [plan, python-tests, ratex-dll, webui, webhost, app, setup]
+    needs: [plan, python-tests, ratex-dll, webui, webhost, app, ml, setup]
     # Units that were not rebuilt are skipped, which is fine; a unit that failed is not.
     if: >-
       always() && github.event_name != 'pull_request' && needs.plan.result == 'success'

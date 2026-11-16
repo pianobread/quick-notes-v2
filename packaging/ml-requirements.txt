@@ -1,0 +1,12 @@
+# The optional "ml" pack (Highlight training): numpy, onnxruntime and tokenizers, installed by CI into a folder with
+# `pip install --target` and shipped as resources/ml. The app does not need them; see utils/optional_python.py.
+# Exact versions on purpose: the pack's content changes (and users re-download it) only when this file is edited.
+# Resolved for win_amd64 / CPython 3.12, the interpreter the frozen app runs on (packaging/constraints.txt).
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.23.3
+# Installed with --no-deps, so everything the three need at import time is listed (tokenizers' other dependency,
+# huggingface_hub, is used only to download models and is not needed).
+flatbuffers==25.12.19
+protobuf==7.36.2
+packaging==26.3

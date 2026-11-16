@@ -37,7 +37,9 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter'],
+    # numpy, onnxruntime and tokenizers are the optional "ml" pack (resources/ml), never part of the freeze,
+    # even when the build machine happens to have them installed.
+    excludes=['tkinter', 'numpy', 'onnxruntime', 'tokenizers'],
     noarchive=False,
     optimize=0,
 )
