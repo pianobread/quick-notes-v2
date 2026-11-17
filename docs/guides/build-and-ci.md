@@ -39,6 +39,14 @@ Units:
 * **Python tests** (Linux): resource resolver, build info, activation, diagnose, release tooling, prebuilt fetcher.
 * **Quick Notes app** (Windows): Python 3.12.10 with every package pinned in `packaging/constraints.txt`, PyInstaller
   (`packaging/QuickNotes.spec`), smoke test with `--diagnose`. The build number is *not* baked in here.
+* **Highlight libraries** (Windows, optional pack `ml`): numpy, onnxruntime and tokenizers from `packaging/ml-requirements.txt`
+  installed with `pip install --target` on the frozen app's Python 3.12.10, imported from the folder as a smoke test.
+* **Highlight model** (Linux, optional pack `model`): `dev_tools/classifier/build_model_pack.py` downloads the encoder named in
+  `dev_tools/classifier/model-sources.json`, trains the word head on `classifier_bench/data`, and refuses to write the folder
+  unless it loads and classifies a sentence; a second step re-checks the folder from disk. The build **warns until the two
+  encoder files are pinned**: copy the `sha256` values it prints into `model-sources.json` (a pinned file that later differs
+  fails the build). Its inputs are that file, `ml-requirements.txt`, `classify/`, `dev_tools/classifier/` and the labelled
+  data, so it is rebuilt only when one of them changes. `classify/` is also an input of the app unit and of the Python tests.
 * **Installer and updater** (Windows): the `setup/` tests, then both programs as self-contained single files.
 * **Publish build release**: `make_release.py assemble` makes the per-pack zips and `manifest.json` (rebuilt units
   freshly, the others copied), adds the `stamp` pack with the build number, signs if `RELEASE_SIGNING_KEY` is set,

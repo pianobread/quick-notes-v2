@@ -78,6 +78,20 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def train_folder(model: str, tokenizer: str, out: str, threshold: float = 0.3) -> None:
+    """Train the word head on the labelled blocks in ``classifier_bench/data`` and write the model folder to ``out``
+    (``train_span_head.py``'s layout). Shared with ``build_model_pack.py``, which builds the same folder in CI."""
+    import train_span_head
+    argv = ["train_span_head.py", "--model", model, "--vocab", tokenizer, "--out", out,
+            "--labelled", os.path.join(DATA, "notes.txt"),
+            "--spans", os.path.join(DATA, "spans.txt"), "--threshold", str(threshold)]
+    saved, sys.argv = sys.argv, argv
+    try:
+        train_span_head.main()
+    finally:
+        sys.argv = saved
+
+
 def register(folder: str, classifier_dir: str, model_id: str | None = None, install: bool = True,
              source: dict | None = None) -> str:
     """Turn a folder written by ``train_span_head.py`` into ``<classifier_dir>/models/<id>`` (manifest gets ``id`` and
@@ -154,15 +168,7 @@ def main(argv=None) -> int:
     built = args.out or tempfile.mkdtemp(prefix="qn-starter-")
     if os.path.exists(built):
         shutil.rmtree(built)
-    import train_span_head
-    train_span_head_argv = ["train_span_head.py", "--model", model, "--vocab", tok, "--out", built,
-                            "--labelled", os.path.join(DATA, "notes.txt"),
-                            "--spans", os.path.join(DATA, "spans.txt"), "--threshold", str(args.threshold)]
-    saved, sys.argv = sys.argv, train_span_head_argv
-    try:
-        train_span_head.main()
-    finally:
-        sys.argv = saved
+    train_folder(model, tok, built, args.threshold)
 
     if args.classifier_dir:
         classifier_dir = args.classifier_dir

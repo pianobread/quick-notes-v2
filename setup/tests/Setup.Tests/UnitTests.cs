@@ -102,7 +102,7 @@ public sealed class MarkerAndManifestTests
         var m = Manifest.Parse(File.ReadAllText(path));
         Check.Equal(42, m.Build);
         Check.Equal("main", m.Branch);
-        Check.Sequence(new[] { "app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "ml", "updater" }, m.Packs.Select(p => p.Id));
+        Check.Sequence(new[] { "app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "ml", "model", "updater" }, m.Packs.Select(p => p.Id));
         var host = m.Packs.Single(p => p.Id == "host");
         Check.True(!host.Required && host.Group == "editors" && host.Mode == "files" && host.InstallTo == "resources/native/webhost");
         Check.True(m.Packs.Single(p => p.Id == "host-runtime").Group == "editors");
@@ -110,6 +110,9 @@ public sealed class MarkerAndManifestTests
         Check.True(m.Groups["editors"].Default);
         var ml = m.Packs.Single(p => p.Id == "ml");
         Check.True(!ml.Required && ml.Group == "training" && ml.Mode == "folder" && ml.InstallTo == "resources/ml");
+        var model = m.Packs.Single(p => p.Id == "model");
+        Check.True(!model.Required && model.Group == "training" && model.Mode == "folder"
+                   && model.InstallTo == "resources/models/note-classifier");
         Check.True(!m.Groups["training"].Default);
         Check.Equal(64, m.Packs[0].Sha256.Length);
         Check.Equal(64, m.Packs[0].InputsHash.Length);
@@ -257,6 +260,29 @@ public sealed class CatalogAndPlannerTests
         var plan = UpdatePlanner.Plan(m, state, UpdatePlanner.Selection(m, state, new[] { "host", "web" }), _ => true);
         Check.Sequence(new[] { "host", "web" }, plan.Work.Select(i => i.Pack.Id));
         Check.True(plan.Work.All(i => i.Action == PlanAction.Install));
+    }
+
+    [Test]
+    public void An_installed_training_library_pack_brings_the_model_with_it_and_nobody_else_gets_either()
+    {
+        var m = Manifest.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "manifest.sample.json")));
+        InstallState Have(params string[] ids)
+        {
+            var s = new InstallState();
+            foreach (var id in ids)
+                s.Packs[id] = new InstalledPack { InputsHash = m.Packs.Single(p => p.Id == id).InputsHash, Files = new List<string> { "x" } };
+            return s;
+        }
+        // an install made before the model existed has the libraries: the update adds the model
+        var withLibraries = Have("app", "ml");
+        Check.True(UpdatePlanner.Selection(m, withLibraries).Contains("model"), "the model comes with the libraries");
+        var plan = UpdatePlanner.Plan(m, withLibraries, UpdatePlanner.Selection(m, withLibraries), _ => true);
+        Check.Equal(PlanAction.Install, plan.Items.Single(i => i.Pack.Id == "model").Action);
+        // ticking the model alone brings the libraries it needs
+        Check.True(UpdatePlanner.Selection(m, Have("app"), new[] { "model" }).Contains("ml"));
+        // and a user who never ticked Highlight training is not given either
+        var plain = UpdatePlanner.Selection(m, Have("app"));
+        Check.True(!plain.Contains("ml") && !plain.Contains("model"));
     }
 }
 

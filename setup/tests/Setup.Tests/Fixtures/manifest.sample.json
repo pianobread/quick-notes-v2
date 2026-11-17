@@ -24,7 +24,7 @@
       "size": 275,
       "sha256": "ef61b8b92e5cf5b7d1c49e5cf15d6088f28e37c5e27a091b1b0a9d9eec56cdb7",
       "installedSize": 7,
-      "inputsHash": "eba1e1a1b51ba86d91cfcedaded2d31d0c7cebd5a17ad467759eafea68f6eb00",
+      "inputsHash": "cc9e8710d0d473a12e9b1a56cfc1d3df63210ef033a15f4531045a18d95047fd",
       "installTo": "app",
       "mode": "files",
       "required": true
@@ -142,6 +142,19 @@
       "group": "training"
     },
     {
+      "id": "model",
+      "title": "Highlight model (starter encoder and word head)",
+      "file": "model-42.zip",
+      "size": 467,
+      "sha256": "77d6ff145ec2adcfddea0ad7e332d6ea1d6543de54d5aa02db304f6eafdec1e0",
+      "installedSize": 13,
+      "inputsHash": "5bc0d802d8c75b18b9e0503298435b6d0adb6d82111c553c91b181aec3ec2482",
+      "installTo": "resources/models/note-classifier",
+      "mode": "folder",
+      "required": false,
+      "group": "training"
+    },
+    {
       "id": "updater",
       "title": "Quick Notes updater",
       "file": "updater-42.zip",
@@ -172,9 +185,10 @@
     "ratex": "b8bc4d4d128f0a70b760c18717a782bd5834534120f7d45a2095127a7efb0d52",
     "web": "3f13bfab92bb2234ecbe1cb617c47f19997becfd87b41ff787103cf99353a8b2",
     "host": "2a9ccceb4f42571db23796303d1f3bf4c7e7dde63be273b8cae50a5f21cf28ce",
-    "app": "72e4e84457573b32ea2a7a1649747289776d6529cace24f9b416f0138e9377b0",
+    "app": "46914caebcb79bf34b536e69c31192f80c292d7a3dc3b01409c3a5be56d32d71",
     "ml": "e0c397dd9d30d0515325b8c27653f2fe9ba7c083e9222357ede2c956e71e7bcb",
+    "model": "6cb1d0285fe9fd49c11fba497a64c4c1c7d1c252b1eb23e1d7bef5f8d1122a11",
     "setup": "ec915441b07e7b1af423975784505ecb6c1cb44eecadb8ac56ac26677ae2288c",
-    "pytests": "fd9b0e10602737eaf359504ec2fa9e07df99f392f7bac7283719bdc013d9b42a"
+    "pytests": "da620166b3327825408ebe3ef0045f1a73e9d93cedd71b8d4608de8a85c405f9"
   }
 }

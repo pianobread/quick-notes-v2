@@ -10,6 +10,8 @@
 #   resources/native/webhost/                       the web host (C# / WebView2), a folder of files
 #   resources/web/                                  the Ketcher chemistry editor (Vite bundle)
 #   dist/QuickNotes/                                the app itself (PyInstaller, one folder)
+#   resources/ml/                                   numpy, onnxruntime, tokenizers for the highlight model (optional)
+#   resources/models/note-classifier/               the highlight model: an encoder and a trained word head (optional)
 #   QuickNotesSetup.exe, QuickNotesUpdater.exe      the installer and the updater (C# / WPF, setup/)
 #
 # When something on the branch differs from its newest build, it publishes
@@ -61,6 +63,7 @@ jobs:
       build_host: ${{ steps.plan.outputs.build_host }}
       build_app: ${{ steps.plan.outputs.build_app }}
       build_ml: ${{ steps.plan.outputs.build_ml }}
+      build_model: ${{ steps.plan.outputs.build_model }}
       build_setup: ${{ steps.plan.outputs.build_setup }}
       build_pytests: ${{ steps.plan.outputs.build_pytests }}
       publish: ${{ steps.plan.outputs.publish }}
@@ -256,6 +259,33 @@ jobs:
           path: ml-site
           if-no-files-found: error
 
+  model:
+    name: Highlight model (optional pack)
+    needs: plan
+    if: needs.plan.outputs.build_model == 'true'
+    # The folder is data (an ONNX file, a tokenizer and numpy arrays), the same on any system, so Linux is enough.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The versions the app's own "ml" pack ships, so the head is trained and checked with the code that will load it.
+      - name: Install the libraries
+        run: |
+          pip install --only-binary=:all: -r packaging/ml-requirements.txt
+      # Downloads the encoder (dev_tools/classifier/model-sources.json), trains the word head on classifier_bench/data, and
+      # refuses to write the folder unless it loads and classifies a sentence.
+      - name: Build the model folder
+        run: python dev_tools/classifier/build_model_pack.py --out model-folder
+      - name: Check the folder again from disk
+        run: python dev_tools/classifier/build_model_pack.py --verify model-folder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-folder
+          path: model-folder
+          if-no-files-found: error
+
   setup:
     name: Installer and updater
     needs: plan
@@ -295,7 +325,7 @@ jobs:
 
   release:
     name: Publish build release
-    needs: [plan, python-tests, ratex-dll, webui, webhost, app, ml, setup]
+    needs: [plan, python-tests, ratex-dll, webui, webhost, app, ml, model, setup]
     # Units that were not rebuilt are skipped, which is fine; a unit that failed is not.
     if: >-
       always() && github.event_name != 'pull_request' && needs.plan.result == 'success'

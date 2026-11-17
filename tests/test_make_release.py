@@ -48,7 +48,8 @@ def _git(repo, *args):
 
 REPO_FILES = ("main.py", "app/a.py", "ui/u.py", "storage/s.py", "equations/e.py", "models/m.py",
               "pdfexport/p.py", "shortcuts/s.py", "utils/u.py", "webhost/w.py", "requirements.txt",
-              "packaging/QuickNotes.spec", "packaging/ml-requirements.txt", "resources/icons/i.svg", "native/ratex_bridge/lib.rs",
+              "packaging/QuickNotes.spec", "packaging/ml-requirements.txt", "classify/c.py",
+              "dev_tools/classifier/model-sources.json", "dev_tools/classifier/b.py", "dev_tools/classifier_bench/data/notes.txt", "resources/icons/i.svg", "native/ratex_bridge/lib.rs",
               "native/ratex_bridge/tests/t.rs", "native/webhost/p.cs", "native/webhost/tests/t.cs",
               "webui/index.html", "webui/test/t.js", "setup/src/Updater/u.cs", "setup/src/Setup.Core/c.cs",
               "setup/src/Shared/s.cs", "setup/Directory.Build.props", "setup/tests/Setup.Tests/Fixtures/x.json",
@@ -88,11 +89,15 @@ BUILT_FILES = {
     "app/_internal/build_info.json": b"{\"number\": 0}",
     "ml-site/ml.json": b"{}",
     "ml-site/numpy/__init__.py": b"np",
+    "model-folder/manifest.json": b"{}",
+    "model-folder/span_head.npz": b"head",
+    "model-folder/model_quantized.onnx": b"onnx",
+    "model-folder/tokenizer.json": b"tok",
     "updater/QuickNotesUpdater.exe": b"upd",
     "installer/QuickNotesSetup.exe": b"setup",
     "installer/installer.config.json": b'{"repository": "o/r"}',
 }
-PACK_IDS = ["app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "ml", "updater"]
+PACK_IDS = ["app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "ml", "model", "updater"]
 
 
 def _write_built(b, files):
@@ -136,9 +141,12 @@ def test_manifest_shape_and_values(built, repo, tmp_path):
     by = {c["id"]: c for c in on_disk["packs"]}
     assert "group" not in by["app"] and by["host"]["group"] == "editors" and by["host-runtime"]["group"] == "editors"
     assert by["host"]["required"] is False and by["app"]["required"] is True
-    assert {by[p]["mode"] for p in by if p not in ("web", "ml")} == {"files"} and by["web"]["mode"] == "folder"
+    assert {by[p]["mode"] for p in by if p not in ("web", "ml", "model")} == {"files"} and by["web"]["mode"] == "folder"
     assert by["ml"]["mode"] == "folder" and by["ml"]["installTo"] == "resources/ml"
     assert by["ml"]["required"] is False and by["ml"]["group"] == "training"
+    # the model replaces the app's bundled model folder as a whole, and travels with the libraries it needs
+    assert by["model"]["mode"] == "folder" and by["model"]["installTo"] == "resources/models/note-classifier"
+    assert by["model"]["required"] is False and by["model"]["group"] == "training"
     assert on_disk["groups"]["training"]["default"] is False
     assert (out / "tag.txt").read_text() == "build-main-42"
     assert (out / "QuickNotesSetup.exe").read_bytes() == b"setup"
@@ -252,6 +260,19 @@ def test_inputs_hash_stable_and_scoped(built, repo, tmp_path):
     assert {k: v for k, v in after.items() if k != "web"} == {k: v for k, v in before.items() if k != "web"}
 
 
+def test_the_model_pack_hash_follows_its_own_inputs_only(built, repo, tmp_path):
+    before = _hashes(built, repo, tmp_path, "o1")
+    (repo / "dev_tools/classifier/model-sources.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "pin")
+    after = _hashes(built, repo, tmp_path, "o2")
+    assert {k for k in before if before[k] != after[k]} == {"model"}
+    # a change to the classifier changes what the head was trained for, and the app that loads it
+    (repo / "classify/c.py").write_text("changed\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "classify")
+    third = _hashes(built, repo, tmp_path, "o3")
+    assert {k for k in after if after[k] != third[k]} == {"app", "model"}
+
+
 def test_inputs_hash_ignores_working_tree_line_endings(built, repo, tmp_path):
     before = _hashes(built, repo, tmp_path, "o1")
     f = repo / "native" / "webhost" / "p.cs"
@@ -362,6 +383,30 @@ def test_plan_rebuilds_only_the_units_whose_inputs_changed(repo):
     p = mr.plan([old], "main", repo)
     assert [u for u, v in p["units"].items() if v["build"]] == ["web"]
     assert p["publish"] is True
+
+
+def test_a_classify_change_rebuilds_the_app_the_model_and_the_tests(repo):
+    """classify/ is imported by the app and decides what the model's head is built for: leaving it out of the inputs
+    meant a classifier-only push built nothing and ran no tests."""
+    old = _manifest(repo)
+    (repo / "classify/c.py").write_text("changed\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "classify")
+    p = mr.plan([old], "main", repo)
+    assert {u for u, v in p["units"].items() if v["build"]} == {"app", "model", "pytests"}
+
+
+def test_changing_a_model_pin_rebuilds_only_the_model_and_the_tests(repo):
+    old = _manifest(repo)
+    (repo / "dev_tools/classifier/model-sources.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "pin")
+    p = mr.plan([old], "main", repo)
+    assert {u for u, v in p["units"].items() if v["build"]} == {"model", "pytests"}
+    assert p["units"]["model"]["files"] == [] and p["units"]["app"]["reuse"] == "build-main-10"
+
+
+def test_a_model_pack_that_was_not_rebuilt_is_reused_from_the_release_that_has_it(repo):
+    p = mr.plan([_manifest(repo)], "main", repo)
+    assert p["units"]["model"] == {"build": False, "reuse": "build-main-10", "files": ["model-10.zip"]}
 
 
 def test_a_markdown_only_change_builds_and_publishes_nothing(repo):

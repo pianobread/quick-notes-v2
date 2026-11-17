@@ -52,7 +52,12 @@ GROUPS = {"editors": {"title": "Chemistry and diagram editors", "default": True}
 # -- units: what CI builds -------------------------------------------------------------------------------
 
 APP_SOURCES = ["main.py", "app", "ui", "storage", "equations", "models", "pdfexport", "shortcuts", "utils",
-               "webhost", "requirements.txt", "packaging", "resources/icons"]
+               "webhost", "classify", "requirements.txt", "packaging", "resources/icons"]
+
+#: What the highlight model pack is built from: the encoder it starts from, the code that trains and checks the head,
+#: the labelled blocks it learns from, and the classifier package whose features the head is built for.
+MODEL_SOURCES = ["dev_tools/classifier/model-sources.json", "packaging/ml-requirements.txt", "classify", "dev_tools/classifier",
+                 "dev_tools/classifier_bench/data"]
 
 #: Files whose change must rebuild every unit: how the outputs are built and split.
 TOOLING = ["dev_tools/make_release.py", ".github/workflows/build.yml"]
@@ -65,6 +70,7 @@ UNITS: Dict[str, Dict[str, Any]] = {
     "app": {"paths": APP_SOURCES, "toolchain": "python-3.12.10 windows-x64 pyinstaller"},
     "ml": {"paths": ["packaging/ml-requirements.txt"],
            "toolchain": "python-3.12.10 windows-x64 pip-target"},
+    "model": {"paths": MODEL_SOURCES, "toolchain": "python-3.12 linux-x64 onnxruntime-head"},
     "setup": {"paths": ["setup"], "toolchain": "dotnet-8.0 win-x64 self-contained"},
     # Tests only: nothing is built, but a passing run is recorded so the same inputs are not tested twice.
     "pytests": {"paths": APP_SOURCES + ["tests", "dev_tools", "setup/tests/Setup.Tests/Fixtures"],
@@ -73,7 +79,7 @@ UNITS: Dict[str, Dict[str, Any]] = {
 
 #: CI artifact folders (under ``--built``) each unit uploads. A unit with none of them present was not built this time.
 ARTIFACTS = {"ratex": ["ratex-dll"], "web": ["webui-dist"], "host": ["webhost"], "app": ["app"],
-             "ml": ["ml-site"], "setup": ["updater", "installer"]}
+             "ml": ["ml-site"], "model": ["model-folder"], "setup": ["updater", "installer"]}
 
 # -- packs: what users download ---------------------------------------------------------------------------
 #
@@ -102,6 +108,9 @@ PACKS: List[Dict[str, Any]] = [
     {"id": "ml", "title": "Highlight training libraries (numpy, onnxruntime, tokenizers)", "unit": "ml",
      "installTo": "resources/ml", "mode": "folder", "required": False, "group": "training",
      "must_contain": "ml.json", "hash": "content", "deps": []},
+    {"id": "model", "title": "Highlight model (starter encoder and word head)", "unit": "model",
+     "installTo": "resources/models/note-classifier", "mode": "folder", "required": False, "group": "training",
+     "must_contain": "manifest.json", "hash": "source", "deps": []},
     {"id": "updater", "title": "Quick Notes updater", "unit": "setup", "installTo": "updater", "mode": "files",
      "required": True, "group": None, "must_contain": "QuickNotesUpdater.exe", "hash": "source", "deps": []},
 ]
@@ -118,6 +127,7 @@ PACK_INPUTS: Dict[str, Dict[str, List[str]]] = {
     "equations": {"paths": ["native/ratex_bridge"],
                   "ignore": ["native/ratex_bridge/tests/", "native/ratex_bridge/tools/"]},
     "host": {"paths": ["native/webhost"], "ignore": ["native/webhost/tests/"]},
+    "model": {"paths": MODEL_SOURCES, "ignore": []},
     "web": {"paths": ["webui"], "ignore": ["webui/test/"]},
     "updater": {"paths": ["setup/src/Updater", "setup/src/Setup.Core", "setup/src/Shared", "setup/Directory.Build.props"],
                 "ignore": []},
@@ -316,6 +326,8 @@ def collect(unit: str, built: Path) -> Dict[str, List[Entry]]:
         return split(list_entries(d["app"]), app_pack_of)
     if unit == "ml":
         return {"ml": list_entries(d["ml-site"])}
+    if unit == "model":
+        return {"model": list_entries(d["model-folder"])}
     if unit == "setup":
         return {"updater": list_entries(d["updater"])}
     raise ReleaseError(f"unknown unit '{unit}'")

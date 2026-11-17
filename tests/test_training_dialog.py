@@ -106,6 +106,19 @@ def test_setup_lists_the_notes_and_starts_from_the_recent_ones(dialog):
     assert "bundled" in dialog._installed.text()
 
 
+def test_without_any_model_the_setup_page_points_at_the_updater(tmp_path, quiet):
+    """The starting model arrives through the updater (the "Highlight training" component); a user who lacks it must
+    be told where to get it, not sent to a developer script."""
+    QApplication.instance() or QApplication([])
+    d = TrainingDialog(FakeRepo(), None, classifier_dir=str(tmp_path / "cls"), bundled_dir=str(tmp_path / "no-model"))
+    try:
+        text = d._installed.text()
+        assert "No model yet" in text and "updater" in text and "Highlight training" in text
+    finally:
+        d.close()
+        d.deleteLater()
+
+
 def test_only_the_options_of_the_chosen_teacher_are_shown(dialog):
     for key, visible in (("rules", set()), ("folder", {"folder"}), ("llm", {"llm"})):
         dialog._teacher.setCurrentIndex(dialog._teacher.findData(key))
