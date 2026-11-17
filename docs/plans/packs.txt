@@ -1,0 +1,420 @@
+# Build, optional packs and updates: design
+ 
+Status: proposal, nothing implemented. Written 5 Nov 2026 against build 6 (the zip supplied with the request) and the storage redesign progress log of 28 Oct.
+Scope: how the program's built parts (native engine, web host, editors, PDF compiler) are versioned, built, chosen by the user, downloaded, installed and updated. The notes database, assets and backups are covered by `storage-asset-redesign.md` and are touched here only where the two meet (section 7.6).
+ 
+Labels, as in the storage plan: **[E]** verified (read in the code, measured or run here). **[A]** assumption or general knowledge, not verified. **[?]** unknown, needs an answer.
+ 
+**Vocabulary.** The project already uses "component" for things *inside a note* (a chemistry diagram is a component manifest). The downloadable parts of the program are called **packs** in this document so the two never collide.
+ 
+---
+ 
+## 0. Decisions I made for you (change any)
+ 
+1. **Packs are independent, versioned, immutable downloads**; the app chooses the newest *compatible* version of each. Compatibility is expressed as small interface numbers (protocol, ABI), not version ranges (section 4).
+2. **Each editor is its own self-contained web page** (one Vite build per editor), not slices of one shared build. I found that slices cannot work (3.3) and tested that separate builds do (5.2).
+3. **Choice happens at the moment of use, plus one Settings page.** There is no install-time component picker. Clicking "insert chemistry diagram" without the pack offers the download and then carries on (section 8).
+4. **Packs live under the data root, not in a profile**, because they are program files, not user data. This creates one new hazard, several profiles sharing one folder, handled with a lock (7.1).
+5. **Nothing is downloaded or installed without a click**, except an optional setting for small pack updates. The update *check* is automatic, throttled, silent on failure, and sends no identifier.
+6. **The catalog is signed from the first build that can update itself.** The public key cannot be added later without an unauthenticated update (section 9).
+7. **The notes window never depends on any pack.** With every pack missing, all notes still open, edit and save (7.6).
+8. **Self-update of the app itself (Python, Qt) is a separate, later phase** because it depends on how you distribute the app today, which I could not determine (question 1).
+---
+ 
+## 1. Recommendation in one page
+ 
+1. **Stop publishing one rolling zip.** Publish each pack as its own immutable, versioned zip, plus a small `catalog.json` that says which versions exist, how big they are, their SHA-256, and what they need. Old versions stay, so rollback and pinning are possible.
+2. **Six packs** (section 3): `equations`, `host`, `editor-chemistry`, `editor-diagram`, `pdf-export` and later `core`. Measured downloads: equations 2.5 MB, chemistry editor 9.0 MB, diagram editor 3.0 MB, PDF compiler about 28 MB. The web host was not measurable here.
+3. **Versions come from the build, not from memory.** CI hashes each pack's inputs; unchanged packs are carried forward untouched, changed ones get the next patch number. The manual `BUILD_NUMBER` bump that three places in the project warn about becomes a CI stamp.
+4. **A Qt-free `packs/` package** (same discipline as `storage/`) installs a pack in this order: download to `.part`, verify size and SHA-256, extract to staging, verify every file, rename into `store/<id>/<version>/`, and only then record it in `installed.json`. A crash at any step leaves a stray folder, never a half-installed pack.
+5. **Where the app already says "not available" it should say "Download (9 MB)"**: PDF export (`pip install typst`), the web host (`host_missing`), the equation engine. A **Features & updates** page lists every pack with size, version and a button.
+6. **Updates**: a throttled background check of the signed catalog, one quiet notification, one dialog that lists what changes and how much it costs, per-pack progress, and "applies after restart" only for the two packs that stay loaded.
+7. **Fix the dead ends first (phase 0)**: versioned release assets and a catalog already fix "no version, all or nothing" for the build, before any app code changes.
+---
+ 
+## 2. What exists today [E unless marked]
+ 
+| # | Finding | Evidence |
+|---|---|---|
+| 1 | **One rolling release** `prebuilt-<branch>`, deleted and recreated on every push. No history, no rollback, no pin. Its only metadata is commit, branch, time. | `build.yml` "Rolling release prebuilt-<branch>" step; `manifest.json` heredoc |
+| 2 | **All-or-nothing.** One zip carries the DLL, the host exe and the whole web bundle (37.4 MB built here). | `build.yml` "Lay out resources/" |
+| 3 | **The fetch script cannot update.** It skips the download if two files exist (`--force` to override), compares no version, verifies no checksum (only `..` and absolute paths are refused), and unpacks straight into `resources/` after deleting `resources/web` first, so a crash mid-install leaves a broken editor folder. | `dev_tools/fetch_prebuilt.py` `main`, `install` |
+| 4 | **Versions are scattered and manual.** `BUILD_NUMBER = 6` (hand-raised int), WebHost `<Version>0.1.0</Version>`, crate `0.2.0` with **no runtime version export**, `webui` `0.1.0`, Ketcher 3.18.0 and Excalidraw 0.18.1 only as strings in adapters. Nothing compares them. | `utils/build_info.py`, csproj, `Cargo.toml`, `grep` found no `abi_version` anywhere |
+| 5 | **Some version facts already exist at run time** and can be reused: the host reports `protocol` and `host_version` (`hello`/`ready`), the client refuses a mismatch (`protocol_mismatch`), the page's `ready` message carries `protocol` and `editor_version`. | `docs/briefs/webhost.md`, `webhost/client.py` line 141 |
+| 6 | **Everything is bundled.** The PyInstaller spec copies all of `resources/` and `collect_all('typst')` (the current wheel's `.pyd` is 59.6 MB). The spec is a test build with a hard-coded `D:/…` path and `console=True`. `requirements.txt` says `install.ps1` installs the venv, but `install.ps1` is not in the zip. | `QuickNotes-Test.spec`, `requirements.txt`, directory listing |
+| 7 | **Missing pieces are dead ends.** PDF export tells the user to run `pip install typst`; a missing host gives `host_missing`; a missing DLL makes the equation engine report itself unavailable. Each is a natural place to offer a download. | `app/application.py` line 634, `webhost/client.py` line 132, `equations/renderer.py` `is_available` |
+| 8 | **A Windows rebuild is never byte-identical** (the project's own note), so "rebuild and replace" always looks like a change. | `docs/guides/build-and-ci.md` |
+| 9 | **The only network code is Google Drive backup** (`urllib`, `http.server`); there is no update or download code. | `storage/gdrive.py` imports |
+| 10 | **The DLL is committed to git by a bot** whenever the Rust sources change (6.6 MB per change in history). | `build.yml` "Commit the rebuilt DLL" |
+ 
+---
+ 
+## 3. Packs
+ 
+### 3.1 Catalogue
+ 
+Sizes are **measured here** unless marked. "Zipped" is what the user downloads (deflate level 9).
+ 
+| Pack id | Contents | Needed for | Installed | Zipped | Ships with the app? |
+|---|---|---|---|---|---|
+| `core` | Python, PySide6-Essentials, app code | everything | n/a | n/a | always; own phase (section 8.6) |
+| `equations` | `quick_notes_ratex_bridge.dll` | equations (typed, visual, PDF) | 6.6 MB [E] | 2.5 MB [E] | yes (baseline), updatable |
+| `host` | `QuickNotes.WebHost.exe` (self-contained .NET 8) | any web editor | **not measured** [?]; docs say "a few tens of MB" | not measured | no; pulled in automatically by an editor |
+| `editor-chemistry` | Ketcher 3.18.0, one self-contained page | chemistry diagrams | 29.9 MB [E] | **9.0 MB** [E] | no |
+| `editor-diagram` | Excalidraw 0.18.1 plus 0.4 MB fonts, one self-contained page | flowcharts, mind maps | 8.1 MB [E] | **3.0 MB** [E] | no |
+| `pdf-export` | the `typst` Python package (abi3 wheel `cp39-abi3-win_amd64`) | PDF export | 59.6 MB `.pyd` [E] | 28.3 MB wheel [E] | no (your choice, question 4) |
+ 
+Everything but the host: about 43 MB downloaded if a user wants it all; the minimum useful install is the app plus the 2.5 MB equation engine.
+ 
+### 3.2 Dependencies and what a pack declares
+ 
+A pack declares `requires` and `provides` as **interface numbers**:
+ 
+| Interface | Today | Who provides | Who requires |
+|---|---|---|---|
+| `pack-format` | 1 | app | every pack |
+| `ratex-abi` | 1 (the five exports; an unversioned DLL counts as 1) | `equations` | app |
+| `host-protocol` | 1 [E] | `host` | app, editors |
+| `page-protocol` | 1 [E] | each editor | `host` |
+ 
+Editors also declare `component_types` (`chemistry`, `diagram`) so a note holding such a manifest can name the pack that opens it (8.4). Typst is not versioned by interface: the app needs `typst >= 0.14` [E, requirements] and `compile` has been stable; the pack records `upstream: "typst 0.15.2"` for display.
+ 
+### 3.3 Why the web editors cannot be slices of one build  [E]
+ 
+Measured on a real build of `webui/` (Vite 5.4.11; it needs `NODE_OPTIONS=--max-old-space-size=6000`, the default heap ran out of memory on the final step here). Classifying the 140 output files by following their imports gives a clean split by size (shell 0.6 MB, chemistry 29.3 MB, diagram 7.4 MB, nothing shared between the two editors) **but the files are coupled by hashed names**:
+ 
+- the shell entry `index-<hash>.js` names the chemistry and diagram chunks;
+- both editor chunks, and in total **101 of the other 133 JS chunks** (mostly Mermaid and locale files inside the diagram editor), import the shell entry by its hashed name.
+So a change to *any* editor changes the entry, which changes every chunk that imports it. Cutting the current output into three zips gives packs that only work together, which defeats choosing and updating them separately. The fix is structural, in 5.2.
+ 
+---
+ 
+## 4. Versioning and compatibility
+ 
+**Pack version `MAJOR.MINOR.PATCH`.** `series = "MAJOR.MINOR"` is written by hand in `packs/<id>/pack.toml` and changes when behaviour or interface does. **PATCH is assigned by CI**: the highest published patch in that series plus one, only when the pack's inputs changed (5.3). Nobody has to remember to bump anything for an ordinary change.
+ 
+**App version.** `utils/build_info.py` keeps `BUILD_NUMBER` (the second-launch check compares it) but CI stamps it from the run number into a generated `build_info.json`; a source checkout reports `dev`. This removes the manual step that the `build_info.py` docstring, `docs/detailed/app-shell.md` and `open-issues.md` all flag as an error source.
+ 
+**One new export.** Add `ratex_abi_version()` and `ratex_build_info()` to the Rust bridge. The Python side reads them when present and treats a DLL without them as ABI 1. This is the same feature-detection the code already uses for `ratex_layout_json` (`supports_layout_json`). `dev_tools/check_dll_exports.py` gains the two names.
+ 
+**Selection rule.** For each pack, take the newest catalog entry whose `requires` are all met by the app's interfaces plus the interfaces provided by the versions chosen for the other packs. If the newest entry needs a newer app, the UI says so ("needs Quick Notes 0.8; update the app first") rather than installing something that will not load. `min_app_build` is a second safety net on each entry.
+ 
+**Why interfaces, not version ranges.** A range such as `host >= 0.2, < 0.4` has to be edited by hand on every release and is wrong in the dangerous direction when forgotten. An interface number changes only when the wire format changes, which is already true of the host protocol and the C ABI.
+ 
+---
+ 
+## 5. Build and release pipeline
+ 
+### 5.1 Jobs
+ 
+The three existing jobs (RaTeX DLL, web bundle, web host) stay; the web job builds two pages instead of one, and a new **pack** step turns each output into a pack zip. Hard checks before anything is published:
+ 
+1. every zip contains `pack.json` whose per-file SHA-256 and sizes match the files;
+2. `check_dll_exports.py` (existing) plus the new version exports;
+3. the Playwright browser test (existing) against the **split** output, and a check that no file in an editor pack references anything outside its own folder;
+4. catalog schema validation and `sequence` greater than the previous catalog's;
+5. a **client dry run**: the same install code the app uses installs each new pack into a temporary store and verifies it.
+### 5.2 Web: one self-contained page per editor  [E, built and tested here]
+ 
+Build `webui/` once per editor with an environment switch that registers only that editor's adapter (`adapters/index.ts` reads a `define`d constant) and writes to its own folder (`out/chemistry`, `out/diagram`). The shell code (0.6 MB) is simply duplicated into each page.
+ 
+| | Files in `assets/` | Unzipped | Zipped |
+|---|---|---|---|
+| `editor-chemistry` | 5 | 29.9 MB | 9.0 MB |
+| `editor-diagram` (plus `fonts/`) | 132 | 8.1 MB | 3.0 MB |
+ 
+Checks run: every relative reference in each page resolves inside its own folder; neither page contains the other editor's library; and **the project's own `adapter.test.mjs` run unchanged against the split output (with a ten-line router standing in for the host's `index.html`) passed 24 of 25 tests** (10 of the 11 chemistry tests and all 14 diagram tests, including "fonts come from the local folder"). The one failure is "unknown component is a fatal error": my stand-in router did not post the error the real page posts. The real router must send `{type:"error", fatal:true}` through `window.chrome.webview` for an unknown or not-installed component.
+ 
+**Serving it without touching the C# host.** The host builds its URL in one place, `EditorForm.cs` line 93 (`https://qn-webui.local/index.html?component=…`), in the part of the project the docs list as never run on Windows. Leave it alone: the web root contains a small **router** `index.html` that redirects to `./<component>/<version>/index.html` using a `registry.json` next to it. For web packs the store layout *is* the served layout, so installing a version means adding a folder; switching versions means atomically replacing `registry.json`. Both files are derived and rebuildable from the folders (the same "derived index, files are the truth" rule as `asset_refs`). An open editor window keeps its old version's files; the next window gets the new one. [A: WebView2 will follow a redirect between two pages on the same virtual host, and its cache will not serve a stale file for a different version directory. Both are untested; the second is why the version is part of the URL.]
+ 
+If a later change to `EditorForm.cs` is acceptable, passing the version in the URL removes the router; it is an optimisation, not a requirement.
+ 
+### 5.3 Versions, change detection, carry-forward
+ 
+For each pack CI computes an **inputs hash**: SHA-256 over its source files, its lockfile (`package-lock.json`, `Cargo.lock`) and its pinned toolchain strings (rustc 1.97.0, .NET 8, Node 20). If the hash equals the one in the current catalog entry, CI **does not rebuild or re-upload**: that entry is carried forward as it is. If it differs, the pack is built and gets the next patch number. This solves finding 8 (a non-reproducible Windows rebuild no longer looks like a change to users, because unchanged inputs never rebuild) and means a change to the diagram adapter does not give anyone a new equation engine.
+ 
+Existing path filters already skip the workflow for unrelated commits; the inputs hash adds the per-pack decision inside it.
+ 
+### 5.4 Release layout and publish order
+ 
+- **One long-lived release `packs`** holds every pack asset, named `<id>-<version>-win-x64.zip`, plus `catalog.json` and `catalog.json.sig`. Assets are never replaced, only added; the last 5 versions per pack are kept (rollback), older ones pruned. This replaces the rolling `prebuilt-<branch>` release.
+- **Publish order is the same rule as backups: payload first, pointer last.** Upload the pack zips, download them back and verify their hashes, then upload the signed catalog. A client can never see a catalog that names an asset which is not there yet.
+- **Channels.** `stable` is `catalog.json`. Branch builds publish `catalog-<branch>.json` (for you only); the old `prebuilt-<branch>` convention maps onto this. The app reads a channel name from settings (default `stable`).
+- **Stop committing the DLL** (finding 10). Linux tests use `dev_tools/lib/libquick_notes_ratex_bridge.so` [E: present]; a fresh clone fetches packs as it already must for the web host (question 8).
+---
+ 
+## 6. Formats
+ 
+`catalog.json` (signed; newest entry first per pack):
+ 
+```json
+{
+  "format": 1, "channel": "stable", "sequence": 42,
+  "issued": "2026-11-05T19:00:00Z", "expires": "2027-02-05T00:00:00Z",
+  "app": { "latest_build": 7, "label": "update 7", "notes": "…", "download": null },
+  "packs": {
+    "editor-chemistry": [
+      { "version": "0.1.4", "platform": "win-x64", "released": "2026-11-05",
+        "url": "https://github.com/<repo>/releases/download/packs/editor-chemistry-0.1.4-win-x64.zip",
+        "size": 9470000, "sha256": "…", "installed_size": 31340000,
+        "requires": { "pack-format": 1, "host-protocol": 1 },
+        "provides": { "page-protocol": 1 }, "component_types": ["chemistry"],
+        "upstream": "ketcher 3.18.0", "min_app_build": 6, "notes": "…" }
+    ]
+  }
+}
+```
+ 
+`pack.json` (inside every zip; the install is verified against this):
+ 
+```json
+{ "format": 1, "id": "editor-chemistry", "version": "0.1.4", "platform": "win-x64",
+  "built_from": "<commit>", "inputs_hash": "…",
+  "requires": {…}, "provides": {…}, "component_types": ["chemistry"],
+  "files": [ {"path": "index.html", "size": 1234, "sha256": "…"}, … ] }
+```
+ 
+`installed.json` (written by the main thread only; temp file, fsync, `os.replace`, **opened with explicit newline** per the Windows lesson in the progress log):
+ 
+```json
+{ "format": 1,
+  "packs": { "equations": {"current": "0.2.3", "previous": "0.2.2", "state": "ok"},
+             "editor-chemistry": {"current": "0.1.4", "previous": null, "state": "pending", "activated_utc": "…"} },
+  "seen_catalog_sequence": 42, "last_check_utc": "…" }
+```
+ 
+It is a **cache of what the store folders say** (each folder holds a verified `pack.json`); `rebuild_registry()` recreates it, choosing the newest compatible version, so a lost or damaged file is recoverable and never a reason to refuse to start.
+ 
+---
+ 
+## 7. On the user's machine
+ 
+### 7.1 Layout
+ 
+```
+%USERPROFILE%\QuickNotes\packs\          follows root.json, like profiles\ does
+  packs.lock                             one installer at a time, across profiles
+  installed.json
+  store\<id>\<version>\…                 immutable, one folder per installed version
+  web\index.html  web\registry.json      router + derived index; web packs live at web\<component>\<version>\
+  downloads\*.part, *.zip                resumable, swept at start
+  staging\<id>-<version>-<rand>\         extract and verify here, then rename
+  quarantine\                            damaged versions, moved, never deleted
+```
+ 
+**Why not in a profile.** Packs are program files, identical for `prod`, `dev` and `test`; duplicating 40 MB per profile is waste. **The consequence** is that several profile processes can share this folder. The instance guard (one app per profile) does not stop `prod` and `dev` installing at once, so installation takes `packs.lock` (the same lock mechanism as `instance_guard`); a process that cannot get it uses what is installed and says "another Quick Notes is updating". New `utils/paths.get_packs_dir()` is root-relative, not `_sub()`. Data stays out of AppData for the reason `utils/paths.py` already documents.
+ 
+### 7.2 Which copy is used
+ 
+For each pack, in order: (1) an environment override for development (`QUICKNOTES_PACK_<ID>_DIR`); (2) the newest compatible version in `store\`; (3) the app's own baseline (`resources\`, the legacy layout today). Step 2 beats step 3 only when newer, so an installer's baseline is a floor, not a trap. Three call sites change, each by a few lines: `equations/ratex_bridge.default_dll_path`, `webhost/client.default_command`, and `pdfexport/compiler._import_typst` (which adds the pack folder to `sys.path` before `import typst`) [A: importing an abi3 `.pyd` from a runtime `sys.path` entry works in a PyInstaller build; untested].
+ 
+### 7.3 Install protocol
+ 
+Same discipline as the asset store: **a worker thread touches only files; the main thread is the only writer of `installed.json`.** The progress log's rules carry over unchanged: bytes you hash are the bytes you write, fsync through a writable handle (Windows), every directory the code creates gets its parent fsynced.
+ 
+1. **Precheck** (main): free space for zip plus extracted size; catalog entry compatible; `packs.lock` taken.
+2. **Download** (worker) to `downloads\<id>-<ver>.zip.part`, HTTP `Range` to resume, timeout per read, size cap = declared size. **HTTPS only.** Rename to `.zip` only when size and SHA-256 equal the catalog's.
+3. **Extract** (worker) into `staging\…`: refuse absolute paths, `..`, drive letters, symlinks, duplicate names after case folding, Windows reserved names (`CON`, `NUL`, trailing dot or space), alternate-stream names (`:`), and any member whose uncompressed total exceeds the declared `installed_size`. Then **rehash every extracted file** against `pack.json`, and check `pack.json` itself equals the catalog entry (id, version, requires, provides). Never run anything from the pack.
+4. **Publish** (worker): fsync files, rename `staging\…` to `store\<id>\<version>\`. If that folder already exists and verifies, discard staging (idempotent, a second install of the same version is a no-op).
+5. **Record** (main): set `current`, move the old one to `previous`, write `installed.json`, refresh `web\registry.json`. This is the commit point.
+6. **Clean up**: delete `downloads\` and `staging\` leftovers older than this process. Versions older than `previous` go to a delete list handled at next start (a loaded DLL cannot be deleted on Windows).
+A crash before step 5 leaves an unreferenced folder that the next start recognises and either adopts (it verifies) or sweeps. Nothing the user sees changes until step 5.
+ 
+### 7.4 Activation, restart and rollback
+ 
+| Pack | Stays loaded? | New version takes effect |
+|---|---|---|
+| `equations` | yes, resident for the whole process [E, `resources/native/README.md`] | after restart ("Restart to finish") |
+| `pdf-export` | once `import typst` has run | immediately if not yet imported this session, else after restart |
+| `host` | until it idles out (`idle_exit_seconds`) | next time the client starts it; the new exe is in a new folder, so no file lock |
+| editors | per window | next editor window; open windows keep their files |
+ 
+**Automatic rollback.** A newly activated version is `state: "pending"` until the app exits cleanly. If the next start finds an unclean exit (`last_clean_shutdown_utc`, already recorded [E]) while a pack is pending, that pack reverts to `previous`, the user is told once, and the version is marked bad so it is not offered again until a newer one appears. There is also a manual **Roll back** button per pack. [A: this heuristic also fires when the crash was unrelated; reverting a pack is cheap and harmless, so I accept the false positives.]
+ 
+### 7.5 Verification and repair
+ 
+- **Per session, on first use of a pack:** every file listed in `pack.json` exists with the right size (fast).
+- **Deep (rehash):** on **Repair**, after an unclean exit, and on a schedule if you want one.
+- A pack that fails is marked `damaged`, **moved to `quarantine\`, not deleted**, and not used; the app falls back to `previous` or the baseline and offers **Repair** (a normal re-download). This mirrors `asset_health`: never delete in response to a verification failure, never block the app.
+### 7.6 Where this meets the notes
+ 
+- **Notes always open.** No code path in start-up, note list, editor or autosave imports or waits for a pack. Equations without the engine already render a placeholder with the source kept [E, `equations/renderer.py` docstring]; chemistry and diagrams show their cached preview.
+- **Removing a pack loses nothing.** Previews live in `assets/cache/` and the diagram data in the asset store; neither is in a pack. Removing the chemistry editor leaves every diagram visible.
+- **Missing previews need packs.** The storage plan regenerates missing previews lazily through the host. After a restore onto a clean machine that needs `host` plus an editor; the recovery flow should offer the download ("14 diagrams need the chemistry editor to be drawn again") instead of leaving placeholders.
+- **Export.** A `.qnotes` bundle carries manifests and blobs but no code; opening it on a machine without the editor pack shows placeholders and the offer. PDF export of a note with a diagram that has no preview needs the pack (the existing `[picture]` fallback stays for the declined case).
+- **Backups do not include packs.** They are re-downloadable and are excluded from snapshots and off-site copies, like previews.
+- **Unknown component types** (a manifest whose editor pack does not exist in the catalog, for instance from a newer app) keep the existing rule: kept intact, shown as unsupported, never rewritten.
+---
+ 
+## 8. Update experience
+ 
+### 8.1 Check
+ 
+At most once per 24 h, 30 s after start, on a worker thread: `GET catalog.json` with `If-None-Match` (ETag), 10 s timeout. Failure, offline, a bad signature or an expired catalog are logged and **invisible**; the app never waits for it and never shows an error for a background check. **Check now** in the page runs it on demand and reports the outcome in words. The request carries no identifier, no installed-pack list and no version (the catalog is the same for everyone).
+ 
+### 8.2 Notification
+ 
+When a catalog with a new `sequence` offers an update for something *installed*, show **one** tray notification ("Quick Notes: 2 updates available"), a dot on the tray menu entry "Features & updates…", and a badge on the Settings page. Never for packs that are not installed. Never a modal at start-up. Clicking opens the page.
+ 
+### 8.3 The page (Settings → Features & updates)
+ 
+```
+Features & updates                                   Last checked 21:02     [Check now]
+ 
+Quick Notes  build 6                                  Build 7 available     [Details]
+ 
+Included
+  Equations engine         0.2.3     6.6 MB     0.3.0 available (2.6 MB)    [Update]
+ 
+Optional
+  Chemistry diagrams       0.1.4    29.9 MB     Up to date                  [Remove]
+  Flowcharts & mind maps   —         8.1 MB     Not installed               [Download 3.0 MB]
+  PDF export               0.15.2   59.6 MB     Up to date                  [Remove]
+  Web editor host          0.1.2    shared      Needed by the two editors above
+ 
+Requirements
+  WebView2 runtime         130.0.2849.39   OK                               
+ 
+Disk used by features 96 MB                          [Download everything]  [Repair]
+```
+ 
+(Layout and example numbers are illustrative; the pack sizes are the measured ones from 3.1, the host line is a placeholder until it is measured.)
+ 
+Selecting an editor automatically selects `host`; the button shows the **total**, not the pack, size. **Remove** says what it keeps ("your diagrams stay visible; drawing new ones needs the editor again"). "Update" on several items is one operation with one combined size, one progress bar per pack, a Cancel that keeps finished packs, and resume after a dropped connection. The page is built like the Data section (`_build_data_section`): a special widget, not rows from `settings_schema`. New settings: `check_updates` (default question 3), `auto_install_pack_updates` (off), `update_channel` (`stable`).
+ 
+**WebView2 runtime** is a Windows prerequisite, not a pack. The page shows whether it is present (the host already reports `webview2_missing` and the runtime string [E]) and links to Microsoft's installer when it is not. [A: current Windows 11 includes it, Windows 10 commonly has it through Edge; not checked.]
+ 
+### 8.4 Download on demand (the main intuitive part)
+ 
+| Where the user hits it | Today | New |
+|---|---|---|
+| Insert chemistry diagram / flowchart without the pack | host error | "The chemistry editor is not installed. Download it now? 9.0 MB, plus the shared web host if it is missing (size shown). [Download] [Not now]"; on success the editor opens, no second click |
+| Export to PDF without the pack | "pip install typst, then restart" | "PDF export needs the PDF compiler (28 MB). [Download]"; on success the export continues |
+| Open a note holding a diagram with no pack and no cached preview | placeholder | placeholder with the caption "Download the chemistry editor to draw this diagram"; click starts the same dialog. A cached preview shows normally |
+| First equation with a missing or damaged engine | placeholder | same offer, naming the cause ("damaged: Repair") |
+| Restore from backup that needs regenerated previews | placeholders | one dialog for all packs needed |
+ 
+The dialog is one small shared widget (`ui/pack_prompt.py`); the three existing error sites each become a call to `packs.ensure("editor-chemistry", reason=…)` that returns when the pack is usable or the user declined.
+ 
+### 8.5 Update dialog contents
+ 
+Per changed pack: name, old to new version, download size, one line of release notes from the catalog. Total at the bottom. Buttons: **Update now**, **Later** (hides the badge until the next catalog `sequence`). After applying: if an item is "applies after restart", the dialog says exactly which and offers **Restart now** (the app already has a second-launch and tray-quit flow to build on, `utils/activation.py`).
+ 
+### 8.6 The app itself (phase 4, depends on question 1)
+ 
+| Option | How | For | Against |
+|---|---|---|---|
+| A. Notify only | Page says "Build 7 is available" and opens the download | trivial, safe; the right first step | manual |
+| B. Helper swap | App downloads the new one-folder build to staging; a tiny `QuickNotesUpdater.exe` waits for exit, renames `app` to `app.old`, new to `app`, relaunches, restores on failure | full control, no new tooling | you own the swap and rollback code |
+| C. Packaging tool (Velopack or similar) | tool builds installer and delta updates, reads GitHub Releases | swap, rollback, deltas solved [A: from general knowledge of the tool] | new build dependency, installer identity |
+| D. MSIX | | | **Reject**: package identity redirects AppData, the exact class of problem `utils/paths.py` and `diagnostics.py` were written around [E] |
+ 
+Recommend A with phase 2, then B or C once question 1 is answered.
+ 
+---
+ 
+## 9. Security
+ 
+The packs contain code the app executes (a DLL loaded by `ctypes`, an exe, a `.pyd`). Integrity is the whole design.
+ 
+| Threat | Defence |
+|---|---|
+| Network attacker, corrupt download | HTTPS only; SHA-256 per pack from the catalog; size cap; resume only appends to a `.part` that is rehashed in full at the end |
+| Tampered or swapped release asset, mirror or CDN compromise | **ed25519 signature on the catalog**; the app embeds **two** public keys so one can be rotated without bricking old builds; a pack is trusted only through a verified catalog entry |
+| Replay of an old catalog to hold a user on a vulnerable pack | monotonic `sequence` (refuse lower than `seen_catalog_sequence`) and `expires` |
+| Malicious zip | rules in 7.3 step 3 (zip-slip, symlinks, case and reserved-name collisions, bombs, streams) plus whole-tree rehash against `pack.json` |
+| Pack runs code at install time | never; install only copies and hashes |
+| Compromised GitHub account | partly mitigated only if the signing key is **not** in the same account's secrets. With the key as a CI secret (option a) a stolen token that can edit workflows can read it. An offline key (option b: maintainer runs `sign_catalog.py` after CI builds) protects against that at the cost of one manual step. I recommend (a) now, with (b) available later because the verification code is identical |
+| Unsigned exe and DLL flagged by Windows | Defender cloud reputation or SmartScreen may flag a new unsigned exe; files fetched by Python `urllib` do not get the browser's download mark [A], so SmartScreen is less likely than Defender. An Authenticode certificate would help (question 5) |
+| Local tampering of `packs\` | out of scope: the folder is as trusted as the app folder |
+| Privacy | the check sends only what any HTTPS request sends (IP, TLS); nothing about the user or installed packs |
+ 
+**The retrofit trap.** The verification key must be inside the first build that can self-update. If signing is added later, early builds have no key and the only way to give them one is an unauthenticated update. So the key pair is created in phase 0 and its public half is embedded before any build with the catalog client ships.
+ 
+**Library.** Python's standard library has no ed25519. PyNaCl's Windows abi3 wheel is **0.2 MB** and `cryptography`'s is **3.6 MB** [E, both downloaded]; `requirements.txt` already shows concern for venv size, so I recommend PyNaCl [A: confirm it freezes cleanly with PyInstaller].
+ 
+---
+ 
+## 10. Failure modes
+ 
+| Failure | Cause | Outcome | Mitigation |
+|---|---|---|---|
+| Connection drops mid-download | network | `.part` stays | Range resume; hash checked only when complete |
+| Disk full | install | install refused or fails at write | free-space precheck; `ENOSPC` handled as failure; nothing activated |
+| Crash during install | kill, power | orphan staging or store folder | publish by rename; registry written last; startup adopts a verified folder or sweeps debris |
+| Catalog lists a missing asset | publisher bug | download 404 | pointer-last publish order (5.4), dry-run check in CI |
+| Wrong bytes | corruption, tamper | hash mismatch | refuse, delete the `.part`, report; never extract |
+| New version will not load | bad build | crash or unavailable feature | `pending` state, automatic revert on unclean exit (7.4), manual Roll back |
+| Loaded DLL or `.pyd` replaced | Windows file lock | install fails or old version stuck | versioned folders; new version used after restart; old folder deleted next start |
+| Two profiles install at once | shared `packs\` | corrupted store | `packs.lock` (7.1) |
+| `installed.json` lost or damaged | disk fault | none; derived | `rebuild_registry()` from store folders |
+| Pack folder damaged later | AV, bit rot | feature unavailable | fast check at first use, quarantine, fall back, Repair |
+| Editor newer than app understands | catalog ahead of app | would not load | interface and `min_app_build` checks; UI says "update the app first" |
+| Catalog expired or bad signature | stale or attacked | ignored silently; last good state kept | log line; Check now explains |
+| Router cannot find a version | `registry.json` missing | editor reports a fatal error through the page protocol | Python checks the pack before opening; router posts the same fatal error as the page (5.2) |
+| User on a metered or slow link | size | big surprise | sizes shown before every download; nothing automatic except an optional setting |
+ 
+---
+ 
+## 11. Alternatives considered
+ 
+| Option | Verdict |
+|---|---|
+| Keep one zip, just version it | Fixes "no version" only. Still all-or-nothing, still no per-part update. Reject as the end state, but it is the cheapest first step |
+| Installer with component checkboxes (Inno Setup style) | Choice only at install time, no later add or remove, updates still whole. Reject |
+| One shared web build cut into three zips | Does not work (3.3) |
+| `pip` extras per pack | Fine for a developer's venv, not for people who do not run Python. Keep as a dev path only |
+| Delta updates (bsdiff) for packs | The largest pack is 9 MB; savings are small and the code is not. Reject for packs, revisit for `core` |
+| Own update server | Needs hosting and uptime; GitHub Releases already carries these files. Asset URLs are plain downloads, not API calls [A: so no API rate limit concern] |
+| Make every pack mandatory but updatable | Equations are treated this way (bundled baseline). Others are optional by your request |
+ 
+---
+ 
+## 12. Phases
+ 
+| Phase | Delivers | Needs app code? | Done when |
+|---|---|---|---|
+| **0. Build** | `packs/<id>/pack.toml`, per-pack CI jobs, inputs-hash carry-forward, per-editor web builds, `pack.json`, signed catalog, one `packs` release, `ratex_abi_version`, `fetch_prebuilt.py` v2 reading the catalog and verifying hashes. Signing key pair created | no | a fresh clone installs any chosen pack set, and CI refuses a changed pack with an unchanged version |
+| **1. Pack manager** | Qt-free `packs/` package (model, registry, store, install, catalog parse and verify, web root), `get_packs_dir`, `packs.lock`, resolver wired into the 3 call sites, side-load from a local zip | yes, small | install, rollback, repair and crash tests pass; the app runs identically with nothing installed |
+| **2. Features & updates** | catalog client with signature, throttled check, tray notice, Settings page, prompts at the dead ends, notification, restore-needs-packs dialog, "app update available" notice (8.6 A) | yes, UI | every row of the table in 8.4 works on Windows, and a pack update installs, applies and rolls back |
+| **3. Optional bundling** | installer or zip variant that ships only `core` + `equations`; spec fixed (no `D:/` path) | build only | a minimal build starts and offers each download |
+| **4. App self-update** | per 8.6, after question 1 | yes | an update replaces the app and rolls back on failure |
+ 
+---
+ 
+## 13. Tests
+ 
+In the style the storage work set (fault injection, hostile input, mutation checks):
+ 
+- **Crash at every install step** (after `.part`, after hash, mid-extract, after publish rename, before and after the registry write), plus **real `kill -9`** of an installing process run repeatedly: always consistent, always resumes, the pack either fully usable or absent.
+- **Hostile zips**: zip-slip, absolute and drive paths, symlinks, case collisions, `CON`/`NUL`, trailing dots, `:` streams, a declared size smaller than the content, duplicated names, a bomb.
+- **Catalog**: bad signature, wrong key, truncated, lower `sequence`, expired, entry for another platform, requires an interface the app lacks, hash mismatch, size mismatch.
+- **Resolver and selection**: newest compatible wins; baseline is a floor; pending revert; `rebuild_registry` from folders only.
+- **Concurrency**: two processes with different profiles installing at once (the lock), reader during install.
+- **Notes independence**: start the app with every pack missing, with every pack damaged, and with a hanging catalog server; notes open and save in all three.
+- **Windows-only checks** (the progress log's lesson: Linux accepts what Windows rejects): fsync on a writable handle, `newline` on any file whose bytes are hashed, read-only attribute on delete, a loaded DLL and a loaded `.pyd` being replaced by a newer version, Defender behaviour on a freshly written unsigned exe.
+- **Mutation checks**: removing each of the hash check, the signature check, the `sequence` check, the size cap, the zip path checks, the registry-last ordering and the lock must each fail a test.
+- **Web**: the existing `adapter.test.mjs` against the split output in CI, a "no reference leaves its folder" check, and a router test including the not-installed error.
+---
+ 
+## 14. Open questions
+ 
+1. **How is the app distributed to its users today?** `requirements.txt` says `install.ps1` creates the venv, but `install.ps1` is not in the zip, and the only packaging file is a test PyInstaller spec with a hard-coded `D:/…` path. This only decides phases 3 and 4.
+2. **Who are the users?** The storage plan says single device. If only you, phases 0 to 2 can be simpler (no signature, no channels), but the signing key costs little now and a lot later (section 9).
+3. **Update check default:** on (recommended, no identifiers) or off until the user opts in? Automatic install of pack updates: off by default, agree?
+4. **Which packs ship in the minimal build?** I assumed `core` + `equations`. Is PDF export important enough to bundle (28 MB)?
+5. **Code-signing certificate:** do you have or want one? It would change the Defender and SmartScreen risk for the unsigned exe and DLL.
+6. **Channels:** is `stable` plus per-branch channels for you enough?
+7. **Host exe size:** please send the CI artifact size. If it is large, `EnableCompressionInSingleFile` or trimming could cut it [A], at some start-up cost that would need measuring.
+8. **Stop committing the DLL to git?** Recommended (finding 10). It means a fresh clone needs `fetch_prebuilt.py` for equations too, as it already does for the editors.
+9. **Windows x64 only** assumed (the catalog has a `platform` field so this can change).
+10. **Release notes:** are one line per pack in the catalog enough, or should the update dialog link to a longer page?
+---
+ 
+## 15. Not verified
+ 
+- Nothing was run on Windows: WebView2 following the router redirect, its cache with versioned folders, `.pyd` import from a runtime path in a frozen build, Defender and SmartScreen, file locks on loaded binaries.
+- The host exe was not built (no .NET SDK here), so its size and `EnableCompression` effect are unknown.
+- The split web build and its test run are on a scratch copy of `webui/` (not your source tree), under headless Chromium on Linux with a stand-in router, not in WebView2 and not with the real host.
+- Compressed sizes are deflate level 9 zips made here; the real pack zips will add `pack.json`.
+- No existing project file was modified. The measurements and the scratch build are in the session scratchpad.
