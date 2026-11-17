@@ -35,8 +35,20 @@ _MODIFIED_ROLE = 1001
 USE_12_HOUR_CLOCK = True
 
 
+def _local_datetime(when: datetime) -> datetime:
+    """Convert an aware timestamp to the system's local timezone for display.
+
+    Naive datetimes are already treated as local wall time, matching Python's
+    datetime.astimezone() convention without changing legacy values.
+    """
+    if when.tzinfo is not None and when.utcoffset() is not None:
+        return when.astimezone()
+    return when
+
+
 def clock_text(when: datetime) -> str:
     """The time of day of ``when`` in the style chosen by ``USE_12_HOUR_CLOCK``."""
+    when = _local_datetime(when)
     if not USE_12_HOUR_CLOCK:
         return when.strftime("%H:%M")
     hour = when.hour % 12 or 12
@@ -47,7 +59,8 @@ def friendly_date(when: Optional[datetime], now: Optional[datetime] = None) -> s
     """A short, human date for a note row: ``14:05`` (or ``2:05 PM``), ``Yesterday``, ``Mon``, ``12 Oct``, ``12 Oct 2024``."""
     if when is None:
         return ""
-    now = now or datetime.now()
+    when = _local_datetime(when)
+    now = _local_datetime(now or datetime.now())
     days = (now.date() - when.date()).days
     if days <= 0:
         return clock_text(when)
@@ -113,6 +126,7 @@ class _NoteListWidget(QListWidget):
             item = self.itemAt(event.pos())
             modified = item.data(_MODIFIED_ROLE) if item is not None else None
             if modified is not None:
+                modified = _local_datetime(modified)
                 QToolTip.showText(event.globalPos(), f"{modified:%Y-%m-%d} {clock_text(modified)}", self)
             else:
                 QToolTip.hideText()
@@ -171,7 +185,7 @@ class NoteListPanel(QWidget):
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._show_context_menu)
-        self._list.itemClicked.connect(self._on_item_activated)
+        self._list.itemClicked.connect(self._on_item_clicked)
         self._list.itemActivated.connect(self._on_item_activated)
         layout.addWidget(self._list, 1)
 
@@ -198,9 +212,9 @@ class NoteListPanel(QWidget):
             self._icon_buttons.append((self._delete_button, "trash"))
 
         self._export_button = QPushButton("Export")
-        self._export_button.setToolTip("Export selected note(s) as JSON or PDF")
+        self._export_button.setToolTip("Export selected note(s) as QNotes or PDF")
         export_menu = QMenu(self._export_button)
-        export_menu.addAction("As JSON backup\u2026", self._on_export_clicked)
+        export_menu.addAction("As QNotes\u2026", self._on_export_clicked)
         export_menu.addAction("As PDF\u2026", lambda: self._on_export_pdf_clicked(False))
         export_menu.addAction("As separate PDFs\u2026", lambda: self._on_export_pdf_clicked(True))
         self._export_button.setMenu(export_menu)
@@ -209,7 +223,7 @@ class NoteListPanel(QWidget):
             self._icon_buttons.append((self._export_button, "export"))
 
         self._import_button = QPushButton("Import")
-        self._import_button.setToolTip("Import notes from JSON file")
+        self._import_button.setToolTip("Import notes from a QNotes file")
         self._import_button.clicked.connect(self.import_requested)
         bottom_row.addWidget(self._import_button)
         if self.SHOW_BUTTON_ICONS:
@@ -280,7 +294,9 @@ class NoteListPanel(QWidget):
             else:
                 item = self._make_item(note)
                 self._list.insertItem(0, item)
-            if selected_id is not None and note.id == selected_id:
+            # Don't disturb a selection the user is building (Ctrl/Shift-click) just because
+            # the open note autosaved.
+            if selected_id is not None and note.id == selected_id and not self._list.selectedItems():
                 item.setSelected(True)
                 self._list.setCurrentItem(item)
         finally:
@@ -406,6 +422,18 @@ class NoteListPanel(QWidget):
                 if nid is not None:
                     ids.append(nid)
         return ids
+
+    def search_text(self) -> str:
+        """What is currently typed in the search box (empty when no search is active)."""
+        return self._search_box.text()
+
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        """A click opens the note, except Ctrl/Shift-clicks, which only change the selection
+        (like a file manager) -- opening would rebuild the list and throw the selection away."""
+        mods = QApplication.keyboardModifiers()
+        if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return
+        self._on_item_activated(item)
 
     def _on_item_activated(self, item: QListWidgetItem) -> None:
         selected_ids = self._selected_note_ids()
