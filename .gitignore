@@ -46,3 +46,4 @@ dev_tools/classifier_bench/data/feedback*.jsonl
 **/classifier/feedback.jsonl
 dev_tools/classifier_bench/results/
 dev_tools/classifier_bench/.cache/
+dev_tools/classifier/.cache/

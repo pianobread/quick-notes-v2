@@ -326,7 +326,7 @@ def test_too_few_reviewed_notes_trains_but_cannot_be_installed(tmp_path):
 
 
 def test_without_an_encoder_to_build_on_it_says_so(tmp_path):
-    with pytest.raises(FitError, match="no small model"):
+    with pytest.raises(FitError, match="make_starter_model"):
         pipeline.train_and_compare(make_decisions(5), str(tmp_path / "cls"), str(tmp_path / "nothing"),
                                    encoder_factory=lambda f: FakeTokenEncoder())
 

@@ -75,8 +75,9 @@ def train_and_compare(decisions: Dict[str, Decision], classifier_dir: str, bundl
                       config: Optional[FitConfig] = None) -> Outcome:
     base = choose_base_dir(classifier_dir, bundled)
     if base is None:
-        raise FitError("there is no small model to build on: put the exported encoder folder in "
-                       "resources/models/note-classifier (see dev_tools/classifier)")
+        raise FitError("there is no highlight model to build on yet. Run "
+                       "python dev_tools/classifier/make_starter_model.py once (it downloads a small encoder and "
+                       "installs a starting model), or put an exported model folder in resources/models/note-classifier")
     examples = examples_from(decisions.values())
     train, test = split_examples(examples)
     if not train:

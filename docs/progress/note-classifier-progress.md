@@ -105,3 +105,12 @@ The installed app crashed opening the training screen because numpy, onnxruntime
 - **Tests:** `tests/test_optional_python.py` (11), `test_make_release.py` updated (58 pass), the sample manifest regenerated, and `setup/tests/.../UnitTests.cs` expects the new pack.
 - **Not verified:** CI run of the new job; the `ml` pack installing through the C# installer/updater (no dotnet here; the engine treats `installTo` and `folder` mode generically); numpy/onnxruntime actually importing from `resources/ml` inside the frozen Windows exe (the CI smoke test covers the plain interpreter, not the frozen one; `--diagnose` shows what the exe found); the C# test edit was not compiled.
 - **Next:** after the next CI build, install with "Highlight training" ticked, run `QuickNotes.exe --diagnose out.json`, check `ml_pack`, then open Train highlights.
+
+## Phase 3d: a way to get a first model (17 Nov 2026)
+
+The repo has no encoder model (`resources/models/` is gitignored and was never filled), so the training screen had nothing to build on and the highlights had only the rules.
+
+- **`dev_tools/classifier/make_starter_model.py`**: downloads `Xenova/all-MiniLM-L6-v2` (int8 ONNX `onnx/model_quantized.onnx` and `tokenizer.json`, about 23 MB) from Hugging Face into `dev_tools/classifier/.cache`, trains the word head on `classifier_bench/data/notes.txt` and `spans.txt` with `train_span_head.py`, registers it as `<profile>/classifier/models/starter-<id>/` (manifest with file sizes) and makes it active. Options: `--model/--tokenizer` for your own files, `--no-install`, `--out`, `--classifier-dir`. It records the SHA-256 of the downloaded files in the manifest (`source`) but does not check them against a pinned value, because I could not reach Hugging Face from here to read them.
+- The Train highlights screen now says "No model yet ... run make_starter_model.py" when there is neither an installed nor a bundled model, and the training error names the script.
+- **Tests:** `tests/test_starter_model.py` (4) builds a real toy ONNX encoder and a vocab, runs the whole script, then loads the result with `load_span_engine`, checks `resolve_model_dir` and that the training pipeline's encoder loader accepts it.
+- **Not verified:** the download itself (file names in that repository are from memory), the real MiniLM output with the head trained on 180 blocks (quality unknown), anything on Windows.

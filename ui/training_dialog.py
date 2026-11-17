@@ -263,7 +263,11 @@ class TrainingDialog(ThemedDialog):
             self._installed.setText(f"Installed: your model {pointer.get('id')} "
                                     f"(trained on {trained.get('examples', '?')} examples).")
         else:
-            self._installed.setText("Installed: the bundled model (or the rules if it is missing).")
+            if os.path.isfile(os.path.join(self._bundled, registry.MANIFEST_FILE)):
+                self._installed.setText("Installed: the bundled model.")
+            else:
+                self._installed.setText("No model yet (only the built-in rules). Run dev_tools/classifier/"
+                                        "make_starter_model.py once to get a starting model to train from.")
         self._rollback.setEnabled(bool(pointer.get("previous")))
         self._reset.setEnabled(bool(active))
         self._teacher_changed()
