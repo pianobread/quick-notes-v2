@@ -5,10 +5,18 @@
     pip install -r requirements.txt pyinstaller
     pyinstaller packaging/QuickNotes.spec --noconfirm
 
-The result is `dist/QuickNotes/QuickNotes.exe` plus `_internal/`. CI (`.github/workflows/build.yml`) does
-exactly this, and ships the folder split into the `app`, `runtime`, `qt` and `typst` components; the build number is not baked
-in but added as the tiny `stamp` component (`build_info.json`). Python and package versions are pinned in
-`packaging/constraints.txt` so unchanged libraries are byte-identical between builds; raise a pin deliberately.
+The freeze is **not shipped**. CI runs it only to see which files of Qt (PySide6) and typst the program really uses;
+`dev_tools/deps_lock.py` maps them onto the pinned PyPI wheels and writes `deps.lock.json` (address, SHA-256, size and file list per
+download). A release holds our own source (`app` pack) and a small launcher (`launcher/launcher.c`, built with gcc in CI);
+the installer downloads Python (the embeddable zip, `upstream.json`), Qt and typst itself and unpacks only the listed files.
+See `docs/guides/installer-and-updater.md`, "Upstream packs".
+
+* `constraints.txt`: exact versions of every package (and of Python in CI). Raising a pin changes what the lock downloads.
+* `upstream.json`: the Python embeddable zip address and which PyPI projects become packs.
+* `launcher/launcher.c`: `QuickNotes.exe`, which loads the Python beside it and runs `src\main.py`.
+
+Try the installed layout locally (after the freeze and `deps_lock.py`): `python dev_tools/build_layout.py --lock deps.lock.json
+--launcher <QuickNotes.exe> --out layout`, then `layout\app\QuickNotes.exe --diagnose out.json`.
 
 Intentionally **not** in the freeze, because the installer downloads them as separate components into
 `<install>/resources/` (a sibling of the `app` folder, found by `utils/resources.py`):

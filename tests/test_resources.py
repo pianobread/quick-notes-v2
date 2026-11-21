@@ -143,3 +143,13 @@ def test_a_single_file_host_from_before_the_split_is_still_found(monkeypatch, tm
     assert default_command()[0] == str(old)
     new = _touch(tmp_path / "resources" / "native" / "webhost" / "QuickNotes.WebHost.exe")
     assert default_command()[0] == str(new)
+
+
+def test_launcher_layout_counts_as_installed(monkeypatch, tmp_path):
+    """<install>/app/QuickNotes.exe running src/main.py (embeddable Python, not a freeze): resources are the sibling folder."""
+    app = tmp_path / "app"
+    app.mkdir()
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(sys, "executable", str(app / "QuickNotes.exe"))
+    assert resources._frozen() is True
+    assert tmp_path / "resources" in resources.candidate_dirs()

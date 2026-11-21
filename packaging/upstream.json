@@ -1,0 +1,11 @@
+{
+  "python": {
+    "version": "3.12.10",
+    "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+  },
+  "wheels": [
+    { "pack": "pyside6",   "project": "PySide6-Essentials", "title": "Qt (PySide6)" },
+    { "pack": "shiboken6", "project": "shiboken6",          "title": "Qt bindings (shiboken6)" },
+    { "pack": "typst",     "project": "typst",              "title": "PDF layout engine (Typst)" }
+  ]
+}

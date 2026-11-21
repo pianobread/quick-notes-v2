@@ -185,9 +185,13 @@ public sealed class GitHubClient
         return await res.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task DownloadAssetAsync(AssetInfo asset, string destination, IProgress<long>? bytes, CancellationToken ct = default)
+    public Task DownloadAssetAsync(AssetInfo asset, string destination, IProgress<long>? bytes, CancellationToken ct = default) =>
+        DownloadUrlAsync(DownloadUrl(asset), destination, bytes, ct);
+
+    /// <summary>Downloads any address to a file. The token is only ever attached to requests to the GitHub API host (see <c>Request</c>).</summary>
+    public async Task DownloadUrlAsync(string url, string destination, IProgress<long>? bytes, CancellationToken ct = default)
     {
-        using var res = await SendAsync(DownloadUrl(asset), "application/octet-stream", ct).ConfigureAwait(false);
+        using var res = await SendAsync(url, "application/octet-stream", ct).ConfigureAwait(false);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
         var part = destination + ".part";
         try

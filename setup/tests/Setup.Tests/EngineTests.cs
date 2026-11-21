@@ -232,6 +232,50 @@ public sealed class EngineTests
         return packs;
     }
 
+    private const string WheelUrl = "https://files.pythonhosted.org/packages/x/typst-0.15.2-cp39-abi3-win_amd64.whl";
+
+    private static FakePack Wheel(bool corrupt = false, string hash = "w1") => new()
+    {
+        Id = "typst", InstallTo = "app/site-packages", Mode = "files", InputsHash = hash, Upstream = WheelUrl, Corrupt = corrupt,
+        Keep = new[] { "typst/__init__.py", "typst/_typst.pyd" },
+        Files = { ["typst/__init__.py"] = "init", ["typst/_typst.pyd"] = "pyd", ["typst/huge-unused.dll"] = "unused", ["typst-0.15.2.dist-info/METADATA"] = "m" },
+    };
+
+    [Test]
+    public async Task An_upstream_pack_is_downloaded_from_its_own_address_and_only_the_listed_files_are_installed()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var packs = FakeGitHub.StandardPacks(); packs.Add(Wheel());
+        var (r1, m1) = gh.Publish("main", 1, packs);
+        var req = new InstallRequest { InstallDir = t.Path, Release = r1, Manifest = m1, Selected = new HashSet<string>(), StartMenuShortcut = false };
+        await SetupFlows.InstallAsync(gh.Client("secret-token"), new NullPlatform(), req, null, CancellationToken.None);
+        Check.Equal("init", File.ReadAllText(t.Combine("app", "site-packages", "typst", "__init__.py")));
+        Check.Equal("pyd", File.ReadAllText(t.Combine("app", "site-packages", "typst", "_typst.pyd")));
+        Check.True(!File.Exists(t.Combine("app", "site-packages", "typst", "huge-unused.dll")), "an unlisted file was installed");
+        Check.True(!Directory.Exists(t.Combine("app", "site-packages", "typst-0.15.2.dist-info")), "metadata was installed");
+        Check.Equal(1, gh.Requests.Count(r => r == WheelUrl));
+        Check.True(gh.AuthHeaders.Single(h => h.StartsWith(WheelUrl)).EndsWith("(none)"), "the GitHub token was sent to another host");
+
+        // a later build with an unchanged dependency downloads nothing from upstream
+        var packs2 = FakeGitHub.StandardPacks(tweak: "2"); packs2.Add(Wheel());
+        var (r2, m2) = gh.Publish("main", 2, packs2);
+        gh.Requests.Clear();
+        await SetupFlows.UpdateAsync(gh.Client(), new NullPlatform(), t.Path, r2, m2, null, null, CancellationToken.None);
+        Check.Equal(0, gh.Requests.Count(r => r == WheelUrl));
+    }
+
+    [Test]
+    public async Task An_upstream_download_that_does_not_match_the_signed_hash_installs_nothing()
+    {
+        using var t = new TempDir();
+        var gh = new FakeGitHub();
+        var packs = FakeGitHub.StandardPacks(); packs.Add(Wheel(corrupt: true));
+        var (r1, m1) = gh.Publish("main", 1, packs);
+        await Check.ThrowsAsync(ErrorKind.BadData, () => Install(gh, t.Path, r1, m1), "checksum");
+        Check.True(!Directory.Exists(t.Combine("app", "site-packages")), "a file from a bad download was installed");
+    }
+
     [Test]
     public async Task A_new_exe_downloads_only_the_small_app_pack_when_the_libraries_are_unchanged()
     {

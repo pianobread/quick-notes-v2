@@ -5,8 +5,8 @@ Launching a second copy only brings the already-running one to the front (see
 copy therefore tells a later launch which build it is, and the launcher warns when they differ.
 
 CI stamps the number: the release workflow writes ``build_info.json`` (``number``, ``label``,
-``branch``, ``commit``) into the project root before freezing, which ends up beside ``utils`` (in
-``_internal`` of the frozen build), and it wins over the constants below. **The constants are only
+``branch``, ``commit``) into the project root (``app/src`` in an installed build, beside ``utils``), and it wins over
+the constants below. **The constants are only
 the fallback for a plain source checkout; raise them by hand there if you need to tell checkouts
 apart.** A missing or malformed stamp is ignored, never an error.
 """
@@ -60,8 +60,10 @@ if _stamp:
 
 
 def app_folder() -> str:
-    return str(Path(sys.argv[0] if getattr(sys, "frozen", False) else __file__).resolve().parent
-               if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+    """The folder the running copy lives in (used to tell two installed copies apart)."""
+    if getattr(sys, "frozen", False):
+        return str(Path(sys.argv[0]).resolve().parent)
+    return str(Path(__file__).resolve().parent.parent)
 
 
 def current() -> Dict[str, Any]:

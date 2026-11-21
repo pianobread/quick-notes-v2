@@ -17,10 +17,10 @@
       "id": "app",
       "title": "Quick Notes",
       "file": "app-42.zip",
-      "size": 275,
-      "sha256": "ef61b8b92e5cf5b7d1c49e5cf15d6088f28e37c5e27a091b1b0a9d9eec56cdb7",
-      "installedSize": 7,
-      "inputsHash": "5a5f445d9e417a0048f242d42582380faf8d4195a571ec4ad9276716657767b7",
+      "size": 1616,
+      "sha256": "6bedfadfda760465df7c39ac6af78e80218042789a837e155ea7bbf7f6541b7c",
+      "installedSize": 178,
+      "inputsHash": "fe2be9b61dd27da99cff44bff18305de54f18c7aa183d72e8b122afcbeb79748",
       "installTo": "app",
       "mode": "files",
       "required": true
@@ -33,45 +33,73 @@
       "sha256": "fcee74fbae7f0d0062d8492ab2d723c70dcdf0ddb8fb1b3c470b0923c625a97f",
       "installedSize": 123,
       "inputsHash": "084cf25b890bcc8a44c9f32002c552ef2b51ee9863d10b94b7facf180ba094db",
-      "installTo": "app/_internal",
+      "installTo": "app/src",
       "mode": "files",
       "required": true
     },
     {
-      "id": "runtime",
-      "title": "Python runtime and libraries",
-      "file": "runtime-42.zip",
-      "size": 148,
-      "sha256": "6dbd27c81ba99d32b168403ea05f2d646ab9926de74b2c28363de94179fab9e2",
-      "installedSize": 2,
-      "inputsHash": "b3410f36737da0515fdbc6d26d49f1c5fea4a766461089e267fb1bdd24c83201",
+      "id": "python",
+      "title": "Python runtime",
+      "size": 1000,
+      "sha256": "20f15cfb78a1c83af3bd7976a78952ea1b1ed435a706bb04ba2c83c7fd0a4965",
+      "installedSize": 2000,
+      "inputsHash": "817129b769ad07842b033fbc5f88e9809bc1c23b43fd4cfadcebe34151382e0d",
       "installTo": "app",
       "mode": "files",
-      "required": true
+      "required": true,
+      "url": "https://files.pythonhosted.org/python-1.whl",
+      "keep": [
+        "python/a.py",
+        "python/b.pyd"
+      ]
     },
     {
-      "id": "qt",
-      "title": "Qt libraries",
-      "file": "qt-42.zip",
-      "size": 288,
-      "sha256": "9b7cb3403ee558d8f597441b0506f5af8b527b330b581bf4898c4e8f5277d2ba",
-      "installedSize": 4,
-      "inputsHash": "37902881dfe938d860986032b5579d220d9a599bcf7210e8091d852920ec6216",
-      "installTo": "app",
+      "id": "pyside6",
+      "title": "Qt (PySide6)",
+      "size": 1000,
+      "sha256": "3b400575f013e826ebb339bf306a470a77a75d7c63c6987840f3ceb0551b9ddb",
+      "installedSize": 2000,
+      "inputsHash": "1cb4df6479cf0b2e3afd7b33e76e4efbc35c68df2ee6a4d4208f5e8039de91e6",
+      "installTo": "app/site-packages",
       "mode": "files",
-      "required": true
+      "required": true,
+      "url": "https://files.pythonhosted.org/pyside6-1.whl",
+      "keep": [
+        "pyside6/a.py",
+        "pyside6/b.pyd"
+      ]
+    },
+    {
+      "id": "shiboken6",
+      "title": "Qt bindings (shiboken6)",
+      "size": 1000,
+      "sha256": "76ed1d81ed6ca02ed9d3da8ac6c0b2b0a24cd0883f2229e100d847e4d2be389a",
+      "installedSize": 2000,
+      "inputsHash": "69d5a6268f92c1f77bc65e7c5b6342d372a781ce57f2fcf78d1294587d77674d",
+      "installTo": "app/site-packages",
+      "mode": "files",
+      "required": true,
+      "url": "https://files.pythonhosted.org/shiboken6-1.whl",
+      "keep": [
+        "shiboken6/a.py",
+        "shiboken6/b.pyd"
+      ]
     },
     {
       "id": "typst",
       "title": "PDF layout engine (Typst)",
-      "file": "typst-42.zip",
-      "size": 155,
-      "sha256": "2c874ec72a9d87bf80005c157479aa37079fab082dc512037257a94e8abff114",
-      "installedSize": 5,
-      "inputsHash": "e6d419ad74accca276fb9630b409195b5ba9b1151f555ade5a63246a636972f7",
-      "installTo": "app",
+      "size": 1000,
+      "sha256": "1cf33bfc2cd646d7679b3e9e83fa8609bd4863a3cd05f74b4a9e26d1fe8b5e6f",
+      "installedSize": 2000,
+      "inputsHash": "fffb21ab3031b475520766241cb2310ec0bd86fc297f7d5a46d469b0151d396d",
+      "installTo": "app/site-packages",
       "mode": "files",
-      "required": true
+      "required": true,
+      "url": "https://files.pythonhosted.org/typst-1.whl",
+      "keep": [
+        "typst/a.py",
+        "typst/b.pyd"
+      ]
     },
     {
       "id": "equations",
@@ -152,11 +180,11 @@
     }
   ],
   "units": {
-    "ratex": "b8bc4d4d128f0a70b760c18717a782bd5834534120f7d45a2095127a7efb0d52",
-    "web": "3f13bfab92bb2234ecbe1cb617c47f19997becfd87b41ff787103cf99353a8b2",
-    "host": "2a9ccceb4f42571db23796303d1f3bf4c7e7dde63be273b8cae50a5f21cf28ce",
-    "app": "9e3a249a1d27775e6d4d06c5404ed7d71d3b0c3383a357ee089fbf0e250e55a1",
-    "setup": "ec915441b07e7b1af423975784505ecb6c1cb44eecadb8ac56ac26677ae2288c",
-    "pytests": "bd84bc07279e462dbc6929bc163ae3b9d070c378d73ecbb26f923b1a8bf13b7c"
+    "ratex": "87bad9056990bc824da09854e0c2742c7a148150b0e583fdbe956df6f2fc5b9a",
+    "web": "127c35189d181d35467f719152b3567c794a432d92ef454758b6c60ec6859717",
+    "host": "5c8056af3cce242eede450b072b990347cae43c0aeec9d11cb9218a3e29c1562",
+    "app": "5f705f10ed3644fc330b8b85b9834095c652f9342520bd87b1eac37dea4b965f",
+    "setup": "6bb37ac3f25de4bf89dbeb934e0863761802eebc42e4b1f9dfa09a483f8ee8b5",
+    "pytests": "079ad77ebf01cd073fc62df5b6c19ef7094543473004a93790e5de3cd5e82c3c"
   }
 }

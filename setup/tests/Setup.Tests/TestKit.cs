@@ -26,6 +26,8 @@ public sealed class FakePack
     public string InputsHash = "";
     public Dictionary<string, string> Files = new();   // path in zip -> text content
     public bool Corrupt;                               // serve different bytes than the manifest's sha256 says
+    public string? Upstream;                           // set: served from this address, not attached to the release
+    public string[] Keep = new string[0];              // with Upstream: the manifest's keep list
 }
 
 /// <summary>An in-memory GitHub: releases, assets and the API around them, behind an HttpMessageHandler.</summary>
@@ -62,13 +64,21 @@ public sealed class FakeGitHub : HttpMessageHandler
             var zip = MakeZip(p.Files);
             var sha = Convert.ToHexString(SHA256.HashData(zip)).ToLowerInvariant();
             var file = $"{p.Id}-{build}.zip";
-            manifestPacks.Add(new Dictionary<string, object?>
+            var item = new Dictionary<string, object?>
             {
                 ["id"] = p.Id, ["title"] = p.Title.Length > 0 ? p.Title : p.Id, ["file"] = file, ["size"] = zip.Length, ["sha256"] = sha,
                 ["installedSize"] = p.Files.Sum(f => Encoding.UTF8.GetByteCount(f.Value)), ["inputsHash"] = p.InputsHash.PadRight(64, '0'),
                 ["installTo"] = p.InstallTo, ["mode"] = p.Mode, ["required"] = p.Required, ["group"] = p.Group,
-            });
-            AddAsset(assets, tag, file, p.Corrupt ? Flip(zip) : zip, ref idCounter);
+            };
+            if (p.Upstream is not null)
+            {
+                item.Remove("file");
+                item["url"] = p.Upstream;
+                item["keep"] = p.Keep;
+                _assetsByUrl[p.Upstream] = p.Corrupt ? Flip(zip) : zip;
+            }
+            else AddAsset(assets, tag, file, p.Corrupt ? Flip(zip) : zip, ref idCounter);
+            manifestPacks.Add(item);
         }
         var manifest = new Dictionary<string, object>
         {

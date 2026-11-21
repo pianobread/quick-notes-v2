@@ -102,7 +102,9 @@ public sealed class MarkerAndManifestTests
         var m = Manifest.Parse(File.ReadAllText(path));
         Check.Equal(42, m.Build);
         Check.Equal("main", m.Branch);
-        Check.Sequence(new[] { "app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "updater" }, m.Packs.Select(p => p.Id));
+        Check.Sequence(new[] { "app", "stamp", "python", "pyside6", "shiboken6", "typst", "equations", "host", "host-runtime", "web", "updater" }, m.Packs.Select(p => p.Id));
+        var qt = m.Packs.Single(p => p.Id == "pyside6");
+        Check.True(qt.Url!.StartsWith("https://files.pythonhosted.org/") && qt.File.Length == 0 && qt.Keep!.Count > 0 && qt.InstallTo == "app/site-packages");
         var host = m.Packs.Single(p => p.Id == "host");
         Check.True(!host.Required && host.Group == "editors" && host.Mode == "files" && host.InstallTo == "resources/native/webhost");
         Check.True(m.Packs.Single(p => p.Id == "host-runtime").Group == "editors");
@@ -293,6 +295,36 @@ public sealed class PathAndZipTests
         var list = ZipExtractor.Extract(zip, t.Combine("out"), 100);
         Check.Sequence(new[] { "b.txt", "d/c.txt" }, list);
         Check.Equal("C", File.ReadAllText(t.Combine("out", "d", "c.txt")));
+    }
+
+    [Test]
+    public async Task Extract_with_a_keep_list_installs_only_those_files_and_fails_on_a_stale_list()
+    {
+        using var t = new TempDir();
+        var zip = ZipWith(t, z => { Put(z, "pkg/a.py", "A"); Put(z, "pkg/big.dll", "BIG"); Put(z, "pkg/sub/b.pyd", "B"); });
+        var list = ZipExtractor.Extract(zip, t.Combine("out"), 100, new[] { "pkg/a.py", "pkg/sub/b.pyd" });
+        Check.Sequence(new[] { "pkg/a.py", "pkg/sub/b.pyd" }, list);
+        Check.True(!File.Exists(t.Combine("out", "pkg", "big.dll")), "an unlisted file was extracted");
+        await Check.ThrowsAsync(ErrorKind.BadData,
+            () => ZipExtractor.Extract(zip, t.Combine("out2"), 100, new[] { "pkg/a.py", "pkg/gone.pyd" }), "expected file");
+    }
+
+    [Test]
+    public async Task Manifest_accepts_an_upstream_pack_only_for_https_on_a_known_host_with_a_keep_list()
+    {
+        string Upstream(Action<Dictionary<string, object?>>? tweak = null) => WithPack(p =>
+        {
+            p["file"] = "";
+            p["url"] = "https://files.pythonhosted.org/packages/x/typst-0.15.2-cp39-abi3-win_amd64.whl";
+            p["keep"] = new[] { "typst/__init__.py", "typst/_typst.pyd" };
+            tweak?.Invoke(p);
+        });
+        var m = Manifest.Parse(Upstream());
+        Check.Sequence(new[] { "typst/__init__.py", "typst/_typst.pyd" }, m.Packs[0].Keep!);
+        await Check.ThrowsAsync(ErrorKind.BadData, () => Manifest.Parse(Upstream(p => p["url"] = "http://files.pythonhosted.org/a.whl")), "https address");
+        await Check.ThrowsAsync(ErrorKind.BadData, () => Manifest.Parse(Upstream(p => p["url"] = "https://evil.example/a.whl")), "host this program downloads from");
+        await Check.ThrowsAsync(ErrorKind.BadData, () => Manifest.Parse(Upstream(p => p["keep"] = new string[0])), "list the files");
+        await Check.ThrowsAsync(ErrorKind.BadData, () => Manifest.Parse(Upstream(p => p["keep"] = new[] { "../x.py" })), "keep entry");
     }
 
     [Test]

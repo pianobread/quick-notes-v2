@@ -1,9 +1,10 @@
 """Where the app's non-Python resources (native DLL, web host, web files) live.
 
-In a source checkout they are in ``<project>/resources``. In an installed (frozen) build the
+In a source checkout they are in ``<project>/resources``. In an installed build the
 installer downloads them as separate components into ``<install>/resources``, a SIBLING of the
 ``app`` folder that holds ``QuickNotes.exe``, so they can be updated without replacing the app.
-Data bundled *inside* the freeze (icons) is under ``sys._MEIPASS/resources``.
+The icons are part of the app's own source tree (``app/src/resources``), found by the source-checkout rule below.
+(Older PyInstaller builds bundled them under ``sys._MEIPASS/resources``; that lookup stays.)
 
 Every lookup goes through ``find()`` so each file is resolved independently: a missing web
 component never hides a present DLL. Nothing here imports Qt.
@@ -19,7 +20,9 @@ ENV_RESOURCES_DIR = "QUICKNOTES_RESOURCES_DIR"
 
 
 def _frozen() -> bool:
-    return bool(getattr(sys, "frozen", False))
+    """True when running from an installed build: the PyInstaller freeze, or ``<install>/app/QuickNotes.exe`` (the launcher
+    that starts the Python beside it and runs ``app/src/main.py``)."""
+    return bool(getattr(sys, "frozen", False)) or Path(sys.executable).name.lower() == "quicknotes.exe"
 
 
 def _source_resources() -> Path:

@@ -50,18 +50,23 @@ public sealed class InstallEngine
             {
                 ct.ThrowIfCancellationRequested();
                 var pack = item.Pack;
-                var asset = release.Asset(pack.File)
-                    ?? throw new SetupException(ErrorKind.BadData, $"Release {release.Tag} has no file {pack.File}.");
-                var zip = Path.Combine(stage, pack.File);
+                var zip = Path.Combine(stage, pack.Url is null ? pack.File : pack.Id + ".zip");
                 var baseBytes = doneBytes;
                 var p = new Progress<long>(b => progress?.Report(new SetupProgress("download",
                     $"Downloading {pack.Title}  ({Format(baseBytes + b)} of {Format(totalBytes)})", 0.8 * (baseBytes + b) / totalBytes)));
-                await _gh.DownloadAssetAsync(asset, zip, p, ct).ConfigureAwait(false);
+                if (pack.Url is not null)
+                    await _gh.DownloadUrlAsync(pack.Url, zip, p, ct).ConfigureAwait(false);
+                else
+                {
+                    var asset = release.Asset(pack.File)
+                        ?? throw new SetupException(ErrorKind.BadData, $"Release {release.Tag} has no file {pack.File}.");
+                    await _gh.DownloadAssetAsync(asset, zip, p, ct).ConfigureAwait(false);
+                }
                 doneBytes += pack.Size;
 
                 progress?.Report(new SetupProgress("verify", $"Checking {pack.Title}", 0.8 * doneBytes / totalBytes));
                 Verify(zip, pack);
-                unpacked[pack.Id] = ZipExtractor.Extract(zip, Path.Combine(stage, pack.Id), pack.InstalledSize);
+                unpacked[pack.Id] = ZipExtractor.Extract(zip, Path.Combine(stage, pack.Id), pack.InstalledSize, pack.Keep);
                 File.Delete(zip);
             }
 

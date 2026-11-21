@@ -15,6 +15,21 @@ from utils import build_info, resources
 from utils.paths import get_profile
 
 
+def _imports(*names: str) -> Dict[str, Any]:
+    """Whether each third-party module imports. CI fails the build when one does not: this is what proves the downloaded
+    dependency files are complete."""
+    import importlib
+
+    out: Dict[str, Any] = {}
+    for name in names:
+        try:
+            importlib.import_module(name)
+            out[name] = True
+        except Exception as e:  # any failure, including a missing DLL, means the install is incomplete
+            out[name] = f"{type(e).__name__}: {e}"
+    return out
+
+
 def collect() -> Dict[str, Any]:
     # Imported here, not at module level: these pull in ctypes/subprocess helpers the
     # diagnose path should not depend on at import time.
@@ -25,6 +40,8 @@ def collect() -> Dict[str, Any]:
     return {
         "build": build_info.current(),
         "frozen": bool(getattr(sys, "frozen", False)),
+        "installed_layout": resources._frozen(),
+        "imports": _imports("PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "typst"),
         "executable": sys.executable,
         "python": sys.version,
         "resources_dir": str(resources.resources_dir()),

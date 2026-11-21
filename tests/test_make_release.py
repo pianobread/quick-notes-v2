@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "dev_tools"))
+import deps_lock  # noqa: E402
 import make_release as mr  # noqa: E402
 
 
@@ -53,7 +54,8 @@ REPO_FILES = ("main.py", "app/a.py", "ui/u.py", "storage/s.py", "equations/e.py"
               "webui/index.html", "webui/test/t.js", "setup/src/Updater/u.cs", "setup/src/Setup.Core/c.cs",
               "setup/src/Shared/s.cs", "setup/Directory.Build.props", "setup/tests/Setup.Tests/Fixtures/x.json",
               "tests/test_x.py", "dev_tools/d.py", "dev_tools/check_dll_exports.py", "dev_tools/make_release.py",
-              ".github/workflows/build.yml", "docs/a.md")
+              ".github/workflows/build.yml", "docs/a.md", "packaging/launcher/launcher.c", "packaging/upstream.json",
+              "dev_tools/deps_lock.py", "dev_tools/build_layout.py", "app/tests/test_skipped.py", "app/prototypes/p.py")
 
 
 @pytest.fixture
@@ -80,17 +82,30 @@ BUILT_FILES = {
     "webui-dist/index.html": b"<html>",
     "webui-dist/assets/x.js": b"js",
     "app/QuickNotes.exe": b"exe",
-    "app/_internal/python312.dll": b"py",
-    "app/_internal/PySide6/QtCore.pyd": b"qt",
-    "app/_internal/shiboken6/s.pyd": b"sh",
-    "app/_internal/typst/typst.pyd": b"typst",
-    "app/_internal/resources/icons/i.svg": b"icon",
-    "app/_internal/build_info.json": b"{\"number\": 0}",
+    "app/deps.lock.json": b"",           # filled in by _lock_bytes() below
     "updater/QuickNotesUpdater.exe": b"upd",
     "installer/QuickNotesSetup.exe": b"setup",
     "installer/installer.config.json": b'{"repository": "o/r"}',
 }
-PACK_IDS = ["app", "stamp", "runtime", "qt", "typst", "equations", "host", "host-runtime", "web", "updater"]
+PACK_IDS = ["app", "stamp", "python", "pyside6", "shiboken6", "typst", "equations", "host", "host-runtime", "web", "updater"]
+UPSTREAM_IDS = ["python", "pyside6", "shiboken6", "typst"]
+
+
+def _lock(tag="1"):
+    """What dev_tools/deps_lock.py writes, with made-up downloads."""
+    packs = []
+    for pid, to in (("python", "app"), ("pyside6", "app/site-packages"), ("shiboken6", "app/site-packages"),
+                    ("typst", "app/site-packages")):
+        p = {"id": pid, "title": pid, "url": f"https://files.pythonhosted.org/{pid}-{tag}.whl",
+             "sha256": hashlib.sha256(f"{pid}{tag}".encode()).hexdigest(), "size": 1000, "installedSize": 2000,
+             "keep": [f"{pid}/a.py", f"{pid}/b.pyd"], "installTo": to, "mode": "files", "required": True}
+        p["contentId"] = deps_lock.content_id(p)
+        packs.append(p)
+    return {"format": 1, "pythonDll": "python312.dll", "pythonVersion": "3.12.10", "packs": packs, "unmatched": {}}
+
+
+def _lock_bytes(tag="1"):
+    return json.dumps(_lock(tag)).encode()
 
 
 def _write_built(b, files):
@@ -103,7 +118,7 @@ def _write_built(b, files):
 
 @pytest.fixture
 def built(tmp_path):
-    return _write_built(tmp_path / "built", BUILT_FILES)
+    return _write_built(tmp_path / "built", {**BUILT_FILES, "app/deps.lock.json": _lock_bytes()})
 
 
 def run(built, repo, out, build=42, reuse=None):
@@ -125,6 +140,12 @@ def test_manifest_shape_and_values(built, repo, tmp_path):
     assert [c["id"] for c in on_disk["packs"]] == PACK_IDS
     assert set(on_disk["units"]) == set(mr.UNITS)
     for c in on_disk["packs"]:
+        if c["id"] in UPSTREAM_IDS:        # downloaded from upstream: no release file, the lock's hash and file list
+            lp = next(p for p in _lock()["packs"] if p["id"] == c["id"])
+            assert "file" not in c and c["url"] == lp["url"] and c["keep"] == lp["keep"]
+            assert c["sha256"] == lp["sha256"] and c["size"] == 1000 and c["inputsHash"] == lp["contentId"]
+            assert not (out / f"{c['id']}-42.zip").exists()
+            continue
         z = out / c["file"]
         assert c["file"] == f"{c['id']}-42.zip"
         assert c["size"] == z.stat().st_size
@@ -144,10 +165,12 @@ def test_manifest_shape_and_values(built, repo, tmp_path):
 def test_the_build_output_is_split_by_how_often_it_changes(built, repo, tmp_path):
     out = tmp_path / "out"
     run(built, repo, out)
-    assert names(out, "app") == ["QuickNotes.exe", "_internal/resources/icons/i.svg"]
-    assert names(out, "runtime") == ["_internal/python312.dll"]
-    assert names(out, "qt") == ["_internal/PySide6/QtCore.pyd", "_internal/shiboken6/s.pyd"]
-    assert names(out, "typst") == ["_internal/typst/typst.pyd"]
+    assert names(out, "app") == [
+        "QuickNotes.exe", "python312._pth", "src/app/a.py", "src/equations/e.py", "src/main.py", "src/models/m.py",
+        "src/pdfexport/p.py", "src/resources/icons/i.svg", "src/shortcuts/s.py", "src/storage/s.py", "src/ui/u.py",
+        "src/utils/u.py", "src/webhost/w.py"]
+    pth = zipfile.ZipFile(out / "app-42.zip").read("python312._pth").decode()
+    assert pth.splitlines() == ["python312.zip", ".", "site-packages", "src"]
     assert names(out, "stamp") == ["build_info.json"]
     assert names(out, "host") == ["QuickNotes.WebHost.deps.json", "QuickNotes.WebHost.dll", "QuickNotes.WebHost.exe"]
     assert names(out, "host-runtime") == ["Microsoft.Web.WebView2.Core.dll", "System.Private.CoreLib.dll"]
@@ -156,14 +179,12 @@ def test_the_build_output_is_split_by_how_often_it_changes(built, repo, tmp_path
     assert stamp["number"] == 42 and stamp["branch"] == "main"
 
 
-def test_every_built_file_lands_in_exactly_one_pack_except_the_dropped_ones(built, repo, tmp_path):
+def test_the_app_pack_holds_only_tracked_runtime_sources(built, repo, tmp_path):
     out = tmp_path / "out"
+    (repo / "app" / "untracked.py").write_text("x\n")          # not in git: must not ship
     run(built, repo, out)
-    seen = []
-    for pack in ("app", "runtime", "qt", "typst"):
-        seen += names(out, pack)
-    assert len(seen) == len(set(seen))
-    assert "_internal/build_info.json" not in seen   # replaced by the stamp pack
+    seen = names(out, "app")
+    assert not any("untracked" in n or "tests" in n or "prototypes" in n or "__pycache__" in n for n in seen)
     assert not any(n.endswith(".pdb") for p in ("host", "host-runtime") for n in names(out, p))
 
 
@@ -176,25 +197,9 @@ def test_zips_are_deterministic(built, repo, tmp_path):
     assert (a / "manifest.json").read_bytes() == (b / "manifest.json").read_bytes()
 
 
-def _base_library(order):
-    import io
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        for n in order:
-            z.writestr(zipfile.ZipInfo(n, (2026, 1, 1 + len(n), 0, 0, 0)), n.encode())
-    return buf.getvalue()
-
-
 def _hashes(built, repo, tmp_path, name):
     m = run(built, repo, tmp_path / name)
     return {c["id"]: c["inputsHash"] for c in m["packs"]}
-
-
-def test_base_library_zip_entry_order_does_not_change_the_runtime_pack(built, repo, tmp_path):
-    (built / "app/_internal/base_library.zip").write_bytes(_base_library(["a.pyc", "b.pyc", "c.pyc"]))
-    before = _hashes(built, repo, tmp_path, "o1")
-    (built / "app/_internal/base_library.zip").write_bytes(_base_library(["c.pyc", "a.pyc", "b.pyc"]))
-    assert _hashes(built, repo, tmp_path, "o2") == before
 
 
 def test_a_python_change_moves_the_app_pack_only(built, repo, tmp_path):
@@ -214,11 +219,28 @@ def test_the_stamp_pack_is_the_only_thing_that_differs_between_builds_of_the_sam
     assert {k for k in a if a[k] != b[k]} == {"stamp"}
 
 
-def test_a_library_change_moves_the_library_and_the_app_pack_that_depends_on_it(built, repo, tmp_path):
+def test_a_dependency_change_moves_that_pack_and_the_app_pack_that_depends_on_it(built, repo, tmp_path):
     before = _hashes(built, repo, tmp_path, "o1")
-    (built / "app/_internal/python312.dll").write_bytes(b"py2")
+    lock = _lock()
+    lock["packs"][0]["url"] += "?v=2"                        # the python download changes
+    lock["packs"][0]["contentId"] = deps_lock.content_id(lock["packs"][0])
+    (built / "app/deps.lock.json").write_text(json.dumps(lock))
     after = _hashes(built, repo, tmp_path, "o2")
-    assert {k for k in before if before[k] != after[k]} == {"runtime", "app"}
+    assert {k for k in before if before[k] != after[k]} == {"python", "app"}
+
+
+def test_a_lock_that_does_not_list_the_upstream_packs_is_refused(built, repo, tmp_path):
+    lock = _lock()
+    lock["packs"].pop()
+    (built / "app/deps.lock.json").write_text(json.dumps(lock))
+    with pytest.raises(mr.ReleaseError, match="deps.lock.json"):
+        run(built, repo, tmp_path / "out")
+
+
+def test_a_missing_lock_is_refused(built, repo, tmp_path):
+    (built / "app/deps.lock.json").unlink()
+    with pytest.raises(mr.ReleaseError, match="deps_lock"):
+        run(built, repo, tmp_path / "out")
 
 
 def test_host_runtime_change_moves_host_too(built, repo, tmp_path):
@@ -311,7 +333,9 @@ def test_unbuilt_units_are_copied_from_the_release_they_were_built_in(built, rep
     by = {c["id"]: c for c in m["packs"]}
     old_by = {c["id"]: c for c in old_manifest["packs"]}
     assert by["web"]["file"] == "web-11.zip" and by["web"]["sha256"] != old_by["web"]["sha256"]
-    for pid in ("app", "runtime", "qt", "typst", "host", "host-runtime", "equations", "updater"):
+    for pid in UPSTREAM_IDS:               # nothing to copy: the manifest entry itself is carried over
+        assert by[pid] == old_by[pid] and "file" not in by[pid]
+    for pid in ("app", "host", "host-runtime", "equations", "updater"):
         assert by[pid]["file"] == old_by[pid]["file"] == f"{pid}-10.zip"
         assert by[pid]["sha256"] == old_by[pid]["sha256"] and by[pid]["inputsHash"] == old_by[pid]["inputsHash"]
         assert (out / by[pid]["file"]).read_bytes() == (old / by[pid]["file"]).read_bytes()
@@ -326,7 +350,7 @@ def test_a_reused_pack_that_does_not_match_its_recorded_checksum_is_refused(buil
     reuse = tmp_path / "reuse"
     for unit in mr.ARTIFACTS:
         shutil.copytree(old, reuse / unit)
-    (reuse / "app" / "qt-10.zip").write_bytes(b"tampered")
+    (reuse / "app" / "app-10.zip").write_bytes(b"tampered")
     only_web = _write_built(tmp_path / "only-web", {"webui-dist/index.html": b"<html>new"})
     with pytest.raises(mr.ReleaseError, match="checksum"):
         run(only_web, repo, tmp_path / "out", build=11, reuse=reuse)

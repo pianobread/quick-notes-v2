@@ -48,15 +48,15 @@ Nothing is committed back to the branch. Pull requests from forks build and test
 
 ## Why updates are small
 
-A build is not one big pack. The PyInstaller folder becomes `app` (the exe, which holds all the Python code, plus the
-icons), `runtime` (Python and other libraries), `qt`, `typst`, and `stamp` (just `build_info.json`); the web host becomes
-`host` (its own few files) and `host-runtime` (the .NET runtime). Library packs are identified by a hash of their
-*content*, so they are downloaded again only when a library really changed; `app` and `host` are the only ones that
-change with the code. A Python edit therefore costs a few MB plus a tiny stamp instead of ~60 MB.
+A build is not one big pack. Our own Python source plus the small launcher is `app`; the build number is `stamp` (just
+`build_info.json`); the web host becomes `host` (its own few files) and `host-runtime` (the .NET runtime). Python, Qt and typst
+are **not stored in releases at all**: the manifest points at python.org and PyPI with a SHA-256 and a list of the files to
+unpack, and the installer downloads them itself (see "Upstream packs" in `installer-and-updater.md`). Content-identified packs
+are downloaded again only when they really changed; `app` and `host` are the only ones that change with the code. A Python
+edit therefore costs a few MB plus a tiny stamp, and a release is a few tens of MB instead of ~260 MB.
 
-For that to work the libraries must be byte-identical between builds, which is why the Python version and packages are
-pinned (`packaging/constraints.txt`; raise a pin on purpose, in its own commit, and expect one bigger update) and why
-`base_library.zip` is rewritten with a fixed entry order when packed. If an update ever re-downloads a library pack
+Wheels are immutable, so nothing needs to be rebuilt byte-identically: the Python version and packages are pinned
+(`packaging/constraints.txt`; raise a pin on purpose, in its own commit, and expect one bigger download). If an update ever re-downloads a library pack
 without a dependency change, some file in it is not reproducible: compare two builds' pack contents.
 
 ## Needs and limits

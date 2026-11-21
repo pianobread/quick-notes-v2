@@ -13,7 +13,10 @@ def test_diagnose_writes_the_documented_shape(tmp_path):
     out = tmp_path / "sub" / "d.json"
     diagnose.diagnose(out)
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert set(data) == {"build", "frozen", "executable", "python", "resources_dir", "found", "activation_pipe"}
+    assert set(data) == {"build", "frozen", "installed_layout", "imports", "executable", "python", "resources_dir", "found",
+                         "activation_pipe"}
+    assert data["installed_layout"] is False
+    assert data["imports"] == {"PySide6.QtCore": True, "PySide6.QtGui": True, "PySide6.QtWidgets": True, "typst": True}
     assert set(data["found"]) == {"ratex_dll", "webhost_exe", "web_index"}
     assert all(isinstance(v, bool) for v in data["found"].values())
     assert data["frozen"] is False

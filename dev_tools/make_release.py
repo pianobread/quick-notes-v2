@@ -13,12 +13,13 @@ restructure its fields without bumping ``FORMAT`` and teaching ``setup/`` about 
 
 Two ideas keep updates small and CI quick.
 
-**Packs are split by how often they change.** The PyInstaller folder is one build but five packs: ``app`` (the exe, which
-holds all the Python code, plus the icons), ``runtime`` (Python and the other libraries), ``qt``, ``typst`` and ``stamp``
-(the build number, which changes every build and is therefore kept out of everything big). The web host is split the same
-way (``host`` and ``host-runtime``). A change to the Python code ships the few-MB ``app`` pack and nothing else. A library
-pack's ``inputsHash`` is a hash of its *content*, so it changes only when a library really changed; the ``app`` and
-``host`` packs also mix their libraries' hashes in, so an exe is never paired with libraries it was not built against.
+**Third-party code is not re-hosted.** The ``app`` pack is our own source tree (a few MB) plus the tiny ``QuickNotes.exe``
+launcher. Python, Qt (PySide6, shiboken6) and typst are *upstream packs*: the manifest records the address of the python.org
+or PyPI file, its SHA-256 and the list of files the app really uses (``dev_tools/deps_lock.py`` finds them with PyInstaller),
+and the installer downloads and unpacks exactly those. Nothing of them is stored in a release. The build number is the
+``stamp`` pack, kept out of everything else because it changes every build. The web host is still split in ``host`` and
+``host-runtime``. A library pack's ``inputsHash`` is a hash of its *content* (for an upstream pack: address, hash and file
+list), so it changes only when a library really changed; ``app`` and ``host`` mix their libraries' hashes in.
 
 **A unit is built once per distinct input.** Each CI job is a *unit* with a key hashed from its sources, its tests, its
 toolchain and this tooling. ``plan`` compares the keys with the ``units`` recorded in earlier releases' manifests. A unit
@@ -50,18 +51,24 @@ GROUPS = {"editors": {"title": "Chemistry and diagram editors", "default": True}
 
 # -- units: what CI builds -------------------------------------------------------------------------------
 
+#: What the ``app`` pack ships, installed under ``app/src`` (git-tracked files only; see ``source_entries``).
+SOURCE_PATHS = ["main.py", "app", "ui", "storage", "equations", "models", "pdfexport", "shortcuts", "utils", "webhost",
+                "resources/icons"]
+#: Folders and files inside SOURCE_PATHS that are not part of the running program.
+SOURCE_SKIP_DIRS = {"tests", "prototypes", "__pycache__"}
+
 APP_SOURCES = ["main.py", "app", "ui", "storage", "equations", "models", "pdfexport", "shortcuts", "utils",
                "webhost", "requirements.txt", "packaging", "resources/icons"]
 
 #: Files whose change must rebuild every unit: how the outputs are built and split.
-TOOLING = ["dev_tools/make_release.py", ".github/workflows/build.yml"]
+TOOLING = ["dev_tools/make_release.py", "dev_tools/deps_lock.py", "dev_tools/build_layout.py", ".github/workflows/build.yml"]
 
 #: Per unit: what its CI job reads (tests included: a test-only change must run them) and the toolchain it runs on.
 UNITS: Dict[str, Dict[str, Any]] = {
     "ratex": {"paths": ["native/ratex_bridge", "dev_tools/check_dll_exports.py"], "toolchain": "rust-1.97.0 windows"},
     "web": {"paths": ["webui"], "toolchain": "node-20 vite"},
     "host": {"paths": ["native/webhost"], "toolchain": "dotnet-8.0 win-x64 self-contained"},
-    "app": {"paths": APP_SOURCES, "toolchain": "python-3.12.10 windows-x64 pyinstaller"},
+    "app": {"paths": APP_SOURCES, "toolchain": "python-3.12.10 embeddable pypi-wheels gcc-launcher"},
     "setup": {"paths": ["setup"], "toolchain": "dotnet-8.0 win-x64 self-contained"},
     # Tests only: nothing is built, but a passing run is recorded so the same inputs are not tested twice.
     "pytests": {"paths": APP_SOURCES + ["tests", "dev_tools", "setup/tests/Setup.Tests/Fixtures"],
@@ -78,15 +85,20 @@ ARTIFACTS = {"ratex": ["ratex-dll"], "web": ["webui-dist"], "host": ["webhost"],
 # (``PACK_INPUTS``) mixed with the content hashes of ``deps``.
 PACKS: List[Dict[str, Any]] = [
     {"id": "app", "title": "Quick Notes", "unit": "app", "installTo": "app", "mode": "files", "required": True,
-     "group": None, "must_contain": "QuickNotes.exe", "hash": "source", "deps": ["runtime", "qt", "typst"]},
-    {"id": "stamp", "title": "Build information", "unit": None, "installTo": "app/_internal", "mode": "files",
+     "group": None, "must_contain": "QuickNotes.exe", "hash": "source", "deps": ["python", "pyside6", "shiboken6", "typst"]},
+    {"id": "stamp", "title": "Build information", "unit": None, "installTo": "app/src", "mode": "files",
      "required": True, "group": None, "must_contain": "build_info.json", "hash": "content", "deps": []},
-    {"id": "runtime", "title": "Python runtime and libraries", "unit": "app", "installTo": "app", "mode": "files",
-     "required": True, "group": None, "must_contain": None, "hash": "content", "deps": []},
-    {"id": "qt", "title": "Qt libraries", "unit": "app", "installTo": "app", "mode": "files",
-     "required": True, "group": None, "must_contain": None, "hash": "content", "deps": []},
-    {"id": "typst", "title": "PDF layout engine (Typst)", "unit": "app", "installTo": "app", "mode": "files",
-     "required": True, "group": None, "must_contain": None, "hash": "content", "deps": []},
+    # Upstream packs: described by deps.lock.json (dev_tools/deps_lock.py); no file in the release.
+    {"id": "python", "title": "Python runtime", "unit": "app", "installTo": "app", "mode": "files", "required": True,
+     "group": None, "must_contain": None, "hash": "content", "deps": [], "upstream": True},
+    {"id": "pyside6", "title": "Qt (PySide6)", "unit": "app", "installTo": "app/site-packages", "mode": "files",
+     "required": True, "group": None, "must_contain": None, "hash": "content", "deps": [], "upstream": True},
+    {"id": "shiboken6", "title": "Qt bindings (shiboken6)", "unit": "app", "installTo": "app/site-packages",
+     "mode": "files", "required": True, "group": None, "must_contain": None, "hash": "content", "deps": [],
+     "upstream": True},
+    {"id": "typst", "title": "PDF layout engine (Typst)", "unit": "app", "installTo": "app/site-packages",
+     "mode": "files", "required": True, "group": None, "must_contain": None, "hash": "content", "deps": [],
+     "upstream": True},
     {"id": "equations", "title": "Equation engine", "unit": "ratex", "installTo": "resources/native", "mode": "files",
      "required": True, "group": None, "must_contain": "quick_notes_ratex_bridge.dll", "hash": "source", "deps": []},
     {"id": "host", "title": "Web editor host", "unit": "host", "installTo": "resources/native/webhost", "mode": "files",
@@ -242,26 +254,47 @@ def combine(*parts: str) -> str:
 
 # -- splitting the build outputs into packs -----------------------------------------------------------------
 
-#: Top-level names inside the PyInstaller ``_internal`` folder that belong to Qt (a package folder on Windows, loose
-#: libraries on Linux).
-_QT_PREFIXES = ("pyside6", "shiboken6", "libqt6", "qt6", "libpyside6", "libshiboken6")
+def source_entries(repo_root: Path) -> List[Entry]:
+    """The program's own files, as installed under ``app/src``: every git-tracked file below SOURCE_PATHS except tests,
+    prototypes and caches. Tracked files only, so a stray local file never ships."""
+    out = []
+    for path, _blob in _tracked(SOURCE_PATHS, repo_root, "the app sources"):
+        parts = path.split("/")
+        if SOURCE_SKIP_DIRS.intersection(parts[:-1]) or path.endswith(".pyc"):
+            continue
+        full = repo_root / path
+        if full.is_symlink():
+            raise ReleaseError(f"refusing to include a symlink: {path}")
+        out.append(Entry("src/" + path, full))
+    return out
 
 
-def app_pack_of(rel: str) -> Optional[str]:
-    """Which pack a file of the frozen app folder belongs to; ``None`` drops it (the stamp has its own pack)."""
-    parts = rel.split("/")
-    if parts[0] != "_internal":
-        return "app"                                   # the exe (it holds the compiled Python code)
-    if rel == "_internal/build_info.json":
-        return None
-    if len(parts) >= 2 and parts[1] == "resources":
-        return "app"                                   # the icons: part of the app, not of a library
-    top = parts[1].lower() if len(parts) > 1 else ""
-    if top.startswith(_QT_PREFIXES):
-        return "qt"
-    if top == "typst" or top.startswith("typst-"):
-        return "typst"
-    return "runtime"
+def read_lock(folder: Path) -> Dict[str, Any]:
+    f = folder / "deps.lock.json"
+    if not f.is_file():
+        raise ReleaseError(f"{f} is missing: the app build must run dev_tools/deps_lock.py")
+    lock = json.loads(f.read_text(encoding="utf-8"))
+    have = {p["id"] for p in lock.get("packs", [])}
+    want = {p["id"] for p in PACKS if p.get("upstream")}
+    if have != want:
+        raise ReleaseError(f"deps.lock.json has packs {sorted(have)}, the release expects {sorted(want)}")
+    return lock
+
+
+def pth_text(python_dll: str) -> str:
+    """Search path of the embeddable Python (it ignores PYTHONPATH when this file exists)."""
+    stem = python_dll.rsplit(".", 1)[0]
+    return f"{stem}.zip\n.\nsite-packages\nsrc\n"
+
+
+def app_entries(built_app: Path, repo_root: Path, lock: Dict[str, Any]) -> List[Entry]:
+    exe = built_app / "QuickNotes.exe"
+    if not exe.is_file():
+        raise ReleaseError(f"the launcher {exe} is missing")
+    stem = lock["pythonDll"].rsplit(".", 1)[0]
+    entries = [Entry("QuickNotes.exe", exe), Entry(f"{stem}._pth", blob=pth_text(lock["pythonDll"]).encode("ascii"))]
+    entries += source_entries(repo_root)
+    return entries
 
 
 def host_pack_of(rel: str) -> Optional[str]:
@@ -281,7 +314,7 @@ def split(entries: List[Entry], pack_of) -> Dict[str, List[Entry]]:
     return out
 
 
-def collect(unit: str, built: Path) -> Dict[str, List[Entry]]:
+def collect(unit: str, built: Path, repo_root: Optional[Path] = None) -> Dict[str, List[Entry]]:
     """The packs a freshly built unit yields, as lists of files."""
     d = {name: built / name for name in ARTIFACTS[unit]}
     if unit == "ratex":
@@ -291,7 +324,8 @@ def collect(unit: str, built: Path) -> Dict[str, List[Entry]]:
     if unit == "host":
         return split(list_entries(d["webhost"]), host_pack_of)
     if unit == "app":
-        return split(list_entries(d["app"]), app_pack_of)
+        root = repo_root or Path(__file__).resolve().parent.parent
+        return {"app": app_entries(d["app"], root, read_lock(d["app"]))}
     if unit == "setup":
         return {"updater": list_entries(d["updater"])}
     raise ReleaseError(f"unknown unit '{unit}'")
@@ -363,6 +397,15 @@ def _pack_item(pack_id: str, file: str, size: int, sha: str, installed: int, inp
     return item
 
 
+def _upstream_item(lock_pack: Dict[str, Any]) -> Dict[str, Any]:
+    item = _pack_item(lock_pack["id"], "", lock_pack["size"], lock_pack["sha256"], lock_pack["installedSize"],
+                      lock_pack["contentId"])
+    del item["file"]                       # not a release asset
+    item["url"] = lock_pack["url"]
+    item["keep"] = lock_pack["keep"]
+    return item
+
+
 def _built_state(built: Path, unit: str) -> str:
     present = [(built / n).is_dir() for n in ARTIFACTS[unit]]
     if all(present):
@@ -375,18 +418,26 @@ def _built_state(built: Path, unit: str) -> str:
 
 def _fresh_unit(unit: str, built: Path, out: Path, build: int, repo_root: Path,
                 extra: Optional[Dict[str, List[Entry]]] = None) -> List[Dict[str, Any]]:
-    packs = collect(unit, built)
+    packs = collect(unit, built, repo_root)
     if extra:
         packs.update(extra)
+    lock = read_lock(built / "app") if unit == "app" else None
+    upstream = {p["id"]: p for p in lock["packs"]} if lock else {}
     for pid in unit_packs(unit):
+        if pid in upstream:
+            continue
         if not packs.get(pid):
             raise ReleaseError(f"'{pid}' pack is empty: nothing in the '{unit}' build belongs to it")
         need = PACK_BY_ID[pid]["must_contain"]
         if need and need not in {e.name.rsplit("/", 1)[-1] for e in packs[pid]}:
             raise ReleaseError(f"'{pid}' pack is incomplete: {need} not found in the '{unit}' build")
     content = {pid: content_hash(es) for pid, es in packs.items() if PACK_BY_ID[pid]["hash"] == "content"}
+    content.update({pid: p["contentId"] for pid, p in upstream.items()})
     items = []
     for pid in unit_packs(unit):
+        if pid in upstream:
+            items.append(_upstream_item(upstream[pid]))
+            continue
         name = f"{pid}-{build}.zip"
         installed = make_zip(packs[pid], out / name)
         items.append(_pack_item(pid, name, (out / name).stat().st_size, sha256_file(out / name), installed,
@@ -406,6 +457,9 @@ def _reused_unit(unit: str, reuse: Optional[Path], out: Path) -> List[Dict[str, 
         o = have.get(pid)
         if o is None:
             raise ReleaseError(f"unit '{unit}': the release to reuse has no '{pid}' pack")
+        if "url" in o:                     # an upstream pack has no file to copy: the manifest entry is all there is
+            items.append(dict(o))
+            continue
         name = o["file"]
         if not PACK_FILE_RE.match(name) or not (src / name).is_file():
             raise ReleaseError(f"unit '{unit}': cannot reuse '{name}'")
@@ -502,7 +556,7 @@ def plan(manifests: List[Dict[str, Any]], branch: str, repo_root: Path) -> Dict[
         if source is not None and unit in ARTIFACTS:
             by_id = {p.get("id"): p for p in source.get("packs", []) if isinstance(p, dict)}
             entry["reuse"] = tag_for(source["branch"], source["build"])
-            entry["files"] = [by_id[pid]["file"] for pid in unit_packs(unit) if pid in by_id]
+            entry["files"] = [by_id[pid]["file"] for pid in unit_packs(unit) if pid in by_id and "file" in by_id[pid]]
             if unit == "setup":
                 entry["files"] += list(INSTALLER_FILES)
         elif source is not None:

@@ -7,7 +7,9 @@ public static class ZipExtractor
 {
     /// <summary>Extracts into <paramref name="destination"/> (which must be empty or absent). Returns the entry paths, forward slashes, sorted.</summary>
     /// <param name="maxTotalBytes">Refuse an archive that holds more than this once unpacked (the manifest declares the exact size).</param>
-    public static List<string> Extract(string zipPath, string destination, long maxTotalBytes)
+    /// <param name="keep">When given, only these entries are extracted, and every one of them must exist (a stale list is an error).</param>
+    public static List<string> Extract(string zipPath, string destination, long maxTotalBytes,
+        IReadOnlyCollection<string>? keep = null)
     {
         Directory.CreateDirectory(destination);
         var written = new List<string>();
@@ -16,10 +18,20 @@ public static class ZipExtractor
         try
         {
             using var zip = ZipFile.OpenRead(zipPath);
-            long declared = zip.Entries.Sum(e => e.Length);
+            var entries = zip.Entries.ToList();
+            if (keep is not null)
+            {
+                var wanted = new HashSet<string>(keep.Select(PathSafety.Normalize), StringComparer.Ordinal);
+                entries = entries.Where(e => wanted.Contains(PathSafety.Normalize(e.FullName))).ToList();
+                var missing = wanted.Except(entries.Select(e => PathSafety.Normalize(e.FullName))).ToList();
+                if (missing.Count > 0)
+                    throw new SetupException(ErrorKind.BadData,
+                        $"{Path.GetFileName(zipPath)} does not contain {missing.Count} expected file(s), for example \"{missing[0]}\".");
+            }
+            long declared = entries.Sum(e => e.Length);
             if (declared > maxTotalBytes)
                 throw new SetupException(ErrorKind.BadData, $"{Path.GetFileName(zipPath)} unpacks to more than the manifest says ({declared} > {maxTotalBytes} bytes).");
-            foreach (var entry in zip.Entries)
+            foreach (var entry in entries)
             {
                 var name = PathSafety.Normalize(entry.FullName);
                 if (name.EndsWith('/')) continue;                                  // directory entry

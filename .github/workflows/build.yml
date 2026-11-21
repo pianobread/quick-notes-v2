@@ -9,7 +9,9 @@
 #   resources/native/quick_notes_ratex_bridge.dll   the RaTeX equation engine (Rust)
 #   resources/native/webhost/                       the web host (C# / WebView2), a folder of files
 #   resources/web/                                  the Ketcher chemistry editor (Vite bundle)
-#   dist/QuickNotes/                                the app itself (PyInstaller, one folder)
+#   app/ (QuickNotes.exe + src/ + python + wheels) the app: our source and a small launcher; Python, Qt and typst are
+#                                                   NOT stored in releases, the installer downloads them from python.org
+#                                                   and PyPI (dev_tools/deps_lock.py; PyInstaller only detects which files)
 #   QuickNotesSetup.exe, QuickNotesUpdater.exe      the installer and the updater (C# / WPF, setup/)
 #
 # When something on the branch differs from its newest build, it publishes
@@ -88,6 +90,7 @@ jobs:
           cat plan.json
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: plan
           path: plan.json
 
@@ -117,6 +120,7 @@ jobs:
         run: python dev_tools/check_dll_exports.py resources/native/quick_notes_ratex_bridge.dll
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: ratex-dll
           path: resources/native/quick_notes_ratex_bridge.dll
           if-no-files-found: error
@@ -140,6 +144,7 @@ jobs:
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: webui-dist
           path: webui/dist
           if-no-files-found: error
@@ -166,6 +171,7 @@ jobs:
         run: dotnet publish native/webhost/src/WebHost.Windows -c Release -o native/webhost/out
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: webhost
           path: native/webhost/out
           if-no-files-found: error
@@ -194,14 +200,13 @@ jobs:
           tests/test_diagnose.py tests/test_make_release.py tests/test_fetch_prebuilt.py
 
   app:
-    name: Quick Notes app (PyInstaller)
+    name: Quick Notes app (launcher and dependency lock)
     needs: plan
     if: needs.plan.outputs.build_app == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # The Python version and every package are pinned (packaging/constraints.txt), so a rebuild of unchanged code
-      # gives byte-identical libraries and users do not re-download them.
+      # The Python version and every package are pinned (packaging/constraints.txt).
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.10"
@@ -210,20 +215,39 @@ jobs:
             requirements.txt
             packaging/constraints.txt
       - run: pip install -c packaging/constraints.txt -r requirements.txt -r packaging/build-requirements.txt
-      # No build number here: it changes every build and would make the whole app look new. The release job puts it
-      # in a pack of its own (stamp).
+      # PyInstaller is only a detector: it freezes the app once so we can see which files of Qt and typst the program
+      # really uses. Nothing it produces is shipped.
       - run: pyinstaller packaging/QuickNotes.spec --noconfirm
-      # Starts the frozen exe far enough to say what it is and where it looks for its files.
-      - name: Smoke test the frozen exe
+      # Maps those files onto the pinned PyPI wheels and the python.org embeddable zip: URLs, SHA-256, file lists.
+      - name: Work out the dependency downloads
         shell: bash
         run: |
-          dist/QuickNotes/QuickNotes.exe --diagnose diagnose.json
-          cat diagnose.json
-          python -c "import json; d = json.load(open('diagnose.json')); assert d['frozen'] is True, d"
+          mkdir -p build/app
+          python dev_tools/deps_lock.py --frozen dist/QuickNotes --out build/app/deps.lock.json --cache build/cache
+      - name: Build the launcher
+        shell: bash
+        run: |
+          gcc --version | head -1
+          pydll="$(python -c "import json; print(json.load(open('build/app/deps.lock.json'))['pythonDll'])")"
+          gcc -O2 -s -mwindows -municode "-DPY_DLL=L\"$pydll\"" packaging/launcher/launcher.c -o build/app/QuickNotes.exe
+          ls -l build/app
+      # Assembles the folder the installer would make (same file lists, same rules) and starts it. If a needed file
+      # were missing from the download lists, an import fails here, before anything is published.
+      - name: Assemble the installed layout
+        run: python dev_tools/build_layout.py --lock build/app/deps.lock.json --launcher build/app/QuickNotes.exe --out layout --cache build/cache
+      - name: Smoke test the installed layout
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "layout/app/QuickNotes.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--diagnose", "diagnose.json" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "QuickNotes.exe --diagnose exited with $($p.ExitCode)" }
+          Get-Content diagnose.json
+          python -c "import json; d = json.load(open('diagnose.json')); assert d['installed_layout'] is True, d; bad = {k: v for k, v in d['imports'].items() if v is not True}; assert not bad, bad"
       - uses: actions/upload-artifact@v4
         with:
           name: app
-          path: dist/QuickNotes
+          path: build/app
+          retention-days: 1
           if-no-files-found: error
 
   setup:
@@ -250,6 +274,7 @@ jobs:
           cp setup/src/Installer/installer.config.json setup/out/installer/
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: updater
           path: |
             setup/out/updater/QuickNotesUpdater.exe
@@ -257,6 +282,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: installer
           path: |
             setup/out/installer/QuickNotesSetup.exe
@@ -364,3 +390,20 @@ jobs:
             gh release delete "$old" --yes --cleanup-tag
           done < doomed.txt
 
+  # Artifacts only carry files from the jobs above to `release`; they count against the repository's Actions storage
+  # quota (500 MB on the free plan), so they are removed as soon as this run is over. (Re-running only the failed
+  # jobs after this has run is therefore not possible: re-run the whole workflow.)
+  cleanup:
+    name: Remove this run's artifacts
+    needs: [plan, python-tests, ratex-dll, webui, webhost, app, setup, release]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Delete the artifacts of this run
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
+          while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > /dev/null && echo "deleted artifact $id"; done
