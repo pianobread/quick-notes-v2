@@ -3,7 +3,7 @@ i will be taking a break for some time i got some other things on my hands and w
 
 on a side note i just realized how i never bothered having claude update the docs because i wanted to conserve my plan limit which already barely lasts 
 
-# Quick Notes documentation
+# Quick Notes documentation (really outdated)
 
 Checked against the code on 21 Oct 2026 (build 6); PDF export and app shell docs added 21 Oct. Baseline: `QT_QPA_PLATFORM=offscreen python -m pytest -q` gives 592 passed, 137 skipped.
 
@@ -50,12 +50,3 @@ main.py -> app/application.py (QuickNotesApp)
 | What is still broken or unchecked | `project/open-issues.md` |
 | Why something was done, what is fixed | `project/history.md`, `reports/` |
 
-## Not documented yet
-
-Nothing at subsystem level. Smaller gaps: `dev_tools/notes-app-perf-kit/` (measurement harnesses; has its own README), `native/ratex_bridge/` build steps beyond the equations doc, and `demo/`.
-
-## Cleaning the project root
-
-Once these folders are in the repo, these root files are covered and can be removed: `HANDOFF.md`, `PHASE0_NOTES.md`, `PHASE2_NOTES.md`, `UPDATE_NOTES.md`, `BACKDROP_UPDATE.md`, `EQUATION_IMPLEMENTATION_NOTES.md`, `new equation editor rough points.txt`, the two report files, `GOOGLE_DRIVE_SETUP.md`, `PDF_EXPORT_NOTES.md`, and `ui/README.md`. Keep `requirements*.txt` and the READMEs that sit beside code (`equations/wysiwyg/`, `native/ratex_bridge/`, `resources/`).
-
-Unrelated clutter in the zip: `resources/native/quick_notes_ratex_bridge.dll.bak` (pre-fork build), all `target/` Rust build folders, the duplicate `prototypes/` and `app/prototypes/` trees.
