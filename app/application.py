@@ -56,6 +56,7 @@ from ui.data_dialog import DataDialog
 from ui import message_box
 from ui.dialog_lifetime import run_modal
 from ui.message_box import ThemedMessageBox
+from utils.taskbar import restore_taskbar_visibility, toggle_taskbar_visibility
 from utils.paths import (
     get_google_client_path,
     get_google_token_path,
@@ -257,6 +258,7 @@ class QuickNotesApp:
                 failed.append(shortcut)
 
         bind("new_note", self.settings.shortcut_new_note, self.create_new_note)
+        bind("toggle_taskbar", "Ctrl+Alt+T", toggle_taskbar_visibility)
         bind(
             "toggle_window",
             self.settings.shortcut_toggle_window,
@@ -940,6 +942,7 @@ class QuickNotesApp:
         # current note is removed above. Other notes are never touched here.
         if self._shortcut_manager is not None:
             self._shortcut_manager.unregister_all()
+        restore_taskbar_visibility()
         self._snapshot_timer.stop()
         if getattr(self, "web_components", None) is not None:
             self.web_components.shutdown()
