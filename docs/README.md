@@ -3,6 +3,8 @@ i will be taking a break for some time i got some other things on my hands and w
 
 on a side note i just realized how i never bothered having claude update the docs because i wanted to conserve my plan limit which already barely lasts 
 
+i really need to redo the whole publishing and updates system especially with how the dumb old one basically has had my github storage quota maxed out for a month now and can't do anything because of it and it ain't refreshing until the end of the month
+
 # Quick Notes documentation (really outdated)
 
 Checked against the code on 21 Oct 2026 (build 6); PDF export and app shell docs added 21 Oct. Baseline: `QT_QPA_PLATFORM=offscreen python -m pytest -q` gives 592 passed, 137 skipped.
